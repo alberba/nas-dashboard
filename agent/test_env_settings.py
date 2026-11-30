@@ -56,7 +56,7 @@ CATALOG = {
         "secret": False,
     },
     "SECRET_SETTING": {
-        "scopes": {"instance": {"default": "", "required": False}},
+        "scopes": {"instance": {"default": "", "required": True}},
         "secret": True,
     },
     "UNREQUESTED": {
@@ -67,7 +67,7 @@ CATALOG = {
         "scopes": {
             "instance": {
                 "default": "",
-                "required": False,
+                "required": True,
                 "pattern": "[0-9a-fA-F]{64}",
             }
         },

@@ -297,6 +297,23 @@ Breaking changes: no
 
         self.assertEqual(snapshot["retained"][0]["manualSteps"], [])
 
+    def test_optional_catalog_setting_does_not_retain_a_release(self):
+        self.publish(
+            new_setting="NEW_SETTING",
+            files={
+                "env/catalog.json": json.dumps({
+                    "NEW_SETTING": {"scopes": {
+                        "instance": {"required": False, "default": "value"},
+                    }},
+                }),
+            },
+        )
+
+        snapshot = self.service().snapshot()
+
+        self.assertEqual(snapshot["retained"], [])
+        self.assertIsNone(snapshot["blocker"])
+
     def test_a_release_without_a_ci_manifest_is_retained_with_its_reason(self):
         self.publish(manifest=False, manual="- None.")
 
@@ -351,6 +368,30 @@ Breaking changes: no
 
         self.assertEqual(snapshot["retained"][0]["reason"], "previously-failed")
         self.assertIsNone(snapshot["blocker"])
+
+    def test_multiple_failed_releases_are_retained_for_the_current_configuration(self):
+        self.publish()
+        self.publish(release="v1.2.0")
+        self.publish(release="v1.3.0")
+        key = deployments.configuration_key(
+            self.checkout / ".env",
+            self.appdata / "security-monitor" / "images.compose.json",
+        )
+        write(
+            self.state / "failed-release.json",
+            json.dumps({
+                "release": "v1.3.0",
+                "configuration": key,
+                "attempts": {"v1.1.0": key, "v1.2.0": "old", "v1.3.0": key},
+            }),
+        )
+
+        snapshot = self.service().snapshot()
+
+        self.assertEqual(
+            [(entry["release"], entry["reason"]) for entry in snapshot["retained"]],
+            [("v1.3.0", "previously-failed"), ("v1.1.0", "previously-failed")],
+        )
 
     def test_a_disabled_compose_override_does_not_promise_services(self):
         self.publish(
