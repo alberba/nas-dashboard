@@ -67,7 +67,7 @@ No se inventan formatos: son los que escribe `media-stack`.
 | --- | --- | --- |
 | `security-monitor/merged-releases/installed.json` | `{ "release": "v2.4.1", "commit": "<sha>", "bootstrap": false }` | Release instalada y `installedAt` (mtime) |
 | `security-monitor/merged-releases/pending.json` | Transacción del seguidor: `release`, `status`, `previous_installed.release`, `changed`, `folder`, `environment`, `snapshots`… | Solo se publica `release`, `status`, `previousRelease`, `changed` y `since` |
-| `security-monitor/merged-releases/failed-release.json` | `{ "release": "v2.5.0", "configuration": "<sha256>" }` | Último intento fallido; se publica solo `release` y `since` |
+| `security-monitor/merged-releases/failed-release.json` | `{ "release": "v2.5.0", "configuration": "<sha256>", "attempts": { "v2.5.0": "<sha256>" } }` | Último intento fallido y configuración del último fallo por release. Del último intento se publica solo `release` y `since`. |
 | `security-monitor/images.compose.json` | `{ "services": { "radarr": { "image": "ref@sha256:…" } } }` | Pins de seguridad |
 | `security-monitor/active-update.json` | Transacción del actualizador (`service`, `status`, `candidate_ref`, `before_pins`, `snapshots`…) | Actualización pendiente; solo se publican campos seguros |
 | `security-monitor/comparisons/*.json` | Plan del escáner con `names`, `local_ref`, `remote_ref`, `pinned_ref`, `semver_diff`, `fixed`, `new_severe`, `verified_at` | Correcciones verificadas para revisión (`cves` es el número de CVEs corregidas) |
@@ -641,7 +641,7 @@ Cada release posterior a la instalada que no puede aplicarse aparece en `retaine
 | `dirty-checkout` | `git status` no está limpio | `blocker.files` |
 | `missing-manifest` | La etiqueta no tiene `docs/releases/<tag>.deploy.json` o no autoriza este rol | `sourceCommit: null` |
 | `invalid-manifest` | El `source_commit` no es ancestro de la etiqueta, o la etiqueta queda fuera de `origin/main` | `sourceCommit: null` |
-| `missing-configuration` | Claves de `.env.example` de la release ausentes en el `.env` | `missingSettings` |
+| `missing-configuration` | Claves de `.env.example` de la release ausentes en el `.env`, salvo las que el catálogo declara opcionales sin condición | `missingSettings` |
 | `previously-failed` | `failed-release.json` coincide con release y configuración actual | — |
 | `blocked-by-previous-release` | Una release anterior necesita ajustes o tiene un manifiesto inválido | `blockedBy` |
 

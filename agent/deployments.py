@@ -535,7 +535,7 @@ def _env_example(role):
     )
 
 
-def _missing_settings(git, release, role, env_path):
+def _missing_settings(git, release, role, env_path, catalog):
     example = git.text_at(release, _env_example(role))
     if not example:
         return []
@@ -543,8 +543,14 @@ def _missing_settings(git, release, role, env_path):
     missing = []
     for line in example.splitlines():
         match = ENV_ASSIGNMENT.match(line)
-        if match and match.group(1) not in present:
-            missing.append(match.group(1))
+        if not match:
+            continue
+        name = match.group(1)
+        setting = catalog_setting(catalog, name, role) or {}
+        if setting.get("required") is False and not setting.get("required_if"):
+            continue
+        if name not in present:
+            missing.append(name)
     return missing
 
 
@@ -849,12 +855,7 @@ class Deployments:
         pinned = configuration_key(
             env_path, self.appdata / "security-monitor" / "images.compose.json"
         )
-        failed = follower.get("failed") or {}
-        failed_release = failed.get("release") if isinstance(failed, dict) else None
-        same_failure = (
-            isinstance(pinned, str)
-            and _failed_configuration(self.appdata) == pinned
-        )
+        attempts = _failed_attempts(self.appdata)
         services_by_release = {
             entry["release"]: entry["services"] for entry in history
         }
@@ -879,7 +880,7 @@ class Deployments:
                 self.git, release, manifest, self.role
             )
             missing = _missing_settings(
-                self.git, release, self.role, env_path
+                self.git, release, self.role, env_path, catalog
             )
             reason = global_reason
             if reason is None and aborting:
@@ -890,7 +891,7 @@ class Deployments:
                 reason = "invalid-manifest"
             if reason is None and missing:
                 reason = "missing-configuration"
-            if reason is None and same_failure and failed_release == release:
+            if reason is None and pinned is not None and attempts.get(release) == pinned:
                 reason = "previously-failed"
             if reason is None:
                 continue
@@ -1020,7 +1021,7 @@ class Deployments:
         }
 
 
-def _failed_configuration(appdata):
+def _failed_attempts(appdata):
     try:
         value = json.loads(
             (
@@ -1029,5 +1030,13 @@ def _failed_configuration(appdata):
             ).read_text()
         )
     except (OSError, ValueError):
-        return None
-    return value.get("configuration") if isinstance(value, dict) else None
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    attempts = value.get("attempts")
+    if not isinstance(attempts, dict):
+        attempts = {}
+    release = value.get("release")
+    if isinstance(release, str):
+        attempts.setdefault(release, value.get("configuration"))
+    return attempts
