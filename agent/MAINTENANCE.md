@@ -70,8 +70,8 @@ No se inventan formatos: son los que escribe `media-stack`.
 | `security-monitor/merged-releases/failed-release.json` | `{ "release": "v2.5.0", "configuration": "<sha256>", "attempts": { "v2.5.0": "<sha256>" } }` | Último intento fallido y configuración del último fallo por release. Del último intento se publica solo `release` y `since`. |
 | `security-monitor/images.compose.json` | `{ "services": { "radarr": { "image": "ref@sha256:…" } } }` | Pins de seguridad |
 | `security-monitor/active-update.json` | Transacción del actualizador (`service`, `status`, `candidate_ref`, `before_pins`, `snapshots`…) | Actualización pendiente; solo se publican campos seguros |
-| `security-monitor/comparisons/*.json` | Plan del escáner con `names`, `local_ref`, `remote_ref`, `pinned_ref`, `semver_diff`, `fixed`, `new_severe`, `verified_at` | Correcciones verificadas para revisión (`cves` es el número de CVEs corregidas) |
-| `security-monitor/attempted-updates.json` | `{ "<hash>": { "service", "candidate", "result" } }` | Excluye comparaciones ya aplicadas y da el `reason` de las manuales |
+| `security-monitor/comparisons/*.json` | Plan del escáner con `names`, `local_ref`, `remote_ref`, `candidate_id`, `pinned_ref`, `semver_diff`, `fixed`, `new_severe`, `verified_at` | Correcciones verificadas para revisión (`cves` es el número de CVEs corregidas) |
+| `security-monitor/attempted-updates.json` | `{ "<hash>": { "service", "candidate", "result" } }` | Da el `reason` de las actualizaciones manuales |
 | `backup/last-status` | `ok <ISO>` o `failed <ISO>` | Última copia |
 
 Los JSON ausentes, ilegibles o mal formados no rompen la instantánea: su sección queda en
@@ -227,7 +227,7 @@ servicio puede haber quedado a medias. Nunca se reintenta solo.
 | --- | --- | --- |
 | Release | `follower.installed.release` | Si es `null`, «Sin datos». `installedAt` permite «desde …». |
 | Seguidor | `units` con `kind === "follower"` | `state`: `active` → Activo, `paused` → Pausado, `failed` → Fallo, `inactive` → Detenido. Mostrar `lastRun` y `nextRun`. |
-| Seguridad | `security.pins`, `security.pending`, `security.review` | Pins activos; pendiente en curso; `review` son correcciones verificadas pendientes (las ya aplicadas se excluyen y `reason` explica las manuales). |
+| Seguridad | `security.pins`, `security.pending`, `security.review` | Pins activos, actualización en curso y correcciones por revisar. Cada instantánea excluye de `review` los contenedores del proyecto Compose que ejecutan la imagen con el ID `candidate_id`. `reason` explica las actualizaciones manuales. |
 | Copia | `backup.status`, `backup.at` | `ok`/`failed`/`unknown`; `at` es la última ejecución. |
 | VPN | Fuera de esta instantánea | La aporta «Comprobar salud» (otro ticket). |
 | Reinicio | `reboot` | `available: false` → «No disponible»; `required: true` → «Pendiente»; `required: false` → «No hace falta». |
@@ -473,9 +473,13 @@ distinta de cero responde `502` y deja la operación pendiente de verificar.
 
 - La instantánea se cachea `MAINTENANCE_CACHE_SECONDS` (60 s por defecto). Varias
   peticiones seguidas devuelven el mismo `timestamp` y no repiten las lecturas.
-- Las lecturas de systemd, Docker, SMART y del estado se hacen en paralelo. Un fallo
-  aislado no oculta el resto: la sección queda en su valor vacío y su nombre aparece en
-  `degraded`. Un fallo de lectura SMART de un solo disco se limita a ese disco.
+- Las lecturas de systemd, Docker, SMART y del estado se hacen en paralelo. La
+  revisión de seguridad espera al inventario de contenedores. Si esa lectura falla,
+  los avisos siguen pendientes. Cuando falla una sección, se publica su valor vacío
+  y su nombre aparece en `degraded`. Un fallo de lectura SMART de un solo disco se
+  limita a ese disco.
+- Los informes del escáner identifican los contenedores por nombre. Si un
+  contenedor cambia de nombre, el aviso anterior queda pendiente.
 - `404 Host no configurado` lo produce el hub antes de llamar al agente. Si el agente no
   responde o rechaza, el hub devuelve `503`. Las lecturas nunca se reintentan desde el
   hub.

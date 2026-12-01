@@ -1,4 +1,5 @@
 from datetime import datetime
+import hashlib
 import http.client
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ import unittest
 import helper_cleanup
 import maintenance
 import server
+import updates
 
 
 class FakeHost:
@@ -82,6 +84,20 @@ class FakeContainers:
 
     def invalidate(self, reference=None):
         self.invalidated.append(reference)
+
+
+class DockerInventory:
+    def __init__(self):
+        self.items = []
+
+    def call(self, method, path, **kwargs):
+        if (method, path) == ("GET", "/containers/json?all=1"):
+            if self.items is None:
+                raise OSError("docker unavailable")
+            return self.items
+        if method == "GET" and path.startswith("/images/"):
+            return {}
+        raise AssertionError((method, path))
 
 
 class SnapshotTest(unittest.TestCase):
@@ -262,9 +278,10 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(security["pending"]["service"], "radarr")
         self.assertEqual(security["pending"]["status"], "deploying")
         self.assertEqual(security["pending"]["candidate"], "5.28.0")
-        self.assertEqual(len(security["review"]), 1)
+        self.assertEqual(len(security["review"]), 2)
         self.assertEqual(security["review"][0]["names"], ["media-stack-radarr-1"])
         self.assertEqual(security["review"][0]["cves"], 2)
+        self.assertEqual(security["review"][1]["names"], ["media-stack-sonarr-1"])
         self.assertEqual(
             security["review"][0]["reason"], "major version: manual review"
         )
@@ -273,6 +290,134 @@ class SnapshotTest(unittest.TestCase):
         self.assertNotIn("snapshots", serialized)
         self.assertNotIn("hidden", serialized)
         self.assertNotIn("/appdata/private", serialized)
+
+    def test_running_candidate_hides_radarr_review_until_the_image_rolls_back(self):
+        state = self.appdata / "security-monitor"
+        comparisons = state / "comparisons"
+        comparisons.mkdir(parents=True)
+        candidate = "sha256:" + "a" * 64
+        original = "sha256:" + "b" * 64
+        target = "lscr.io/linuxserver/radarr:7.0.3.10918-ls329"
+        report = comparisons / "radarr.json"
+        plan = {
+            "names": ["radarr"],
+            "local_id": original,
+            "local_ref": "lscr.io/linuxserver/radarr:6.4.4.10685-ls325",
+            "remote_ref": target,
+            "candidate_id": candidate,
+            "pinned_ref": target + "@sha256:" + "d" * 64,
+            "fixed": {"CVE-2026-0001": "HIGH"},
+        }
+        report.write_text(json.dumps(plan))
+        docker = DockerInventory()
+        container = {
+            "Id": "c" * 64,
+            "Names": ["/radarr"],
+            "State": "running",
+            "Image": target,
+            "ImageID": candidate,
+            "Labels": {
+                "com.docker.compose.project": "media-stack",
+                "com.docker.compose.service": "radarr",
+            },
+        }
+        docker.items = [container]
+        self.snapshot.container_reader = updates.ContainerUpdates(docker)
+
+        snapshot = self.snapshot.snapshot()
+        self.assertEqual(snapshot["security"]["review"], [])
+        self.assertNotIn(candidate, json.dumps(snapshot))
+        self.assertEqual(json.loads(report.read_text()), plan)
+
+        (state / "attempted-updates.json").write_text(json.dumps({
+            hashlib.sha256(("radarr" + candidate).encode()).hexdigest(): {
+                "service": "radarr",
+                "candidate": plan["pinned_ref"],
+                "result": "actualizada",
+            },
+        }))
+        for label, items in (
+            ("rollback", [{**container, "Image": plan["local_ref"], "ImageID": original}]),
+            ("same tag", [{**container, "Image": target, "ImageID": original}]),
+            ("stopped", [{**container, "State": "exited"}]),
+            ("Docker unavailable", None),
+            ("image ID missing", [{**container, "ImageID": None}]),
+            ("different project", [{
+                **container,
+                "Labels": {**container["Labels"], "com.docker.compose.project": "other"},
+            }]),
+        ):
+            with self.subTest(label=label):
+                docker.items = items
+                self.ticks[0] += 60
+                review = self.snapshot.snapshot()["security"]["review"]
+                self.assertEqual(
+                    [(item["names"], item["to"]) for item in review],
+                    [(["radarr"], "7.0.3.10918-ls329")],
+                )
+
+    def test_keeps_unconfirmed_containers_and_candidates_on_the_apps_host(self):
+        comparisons = self.appdata / "security-monitor" / "comparisons"
+        comparisons.mkdir(parents=True)
+        candidate = "sha256:" + "a" * 64
+        other_candidate = "sha256:" + "b" * 64
+        pinned = "example/dash:2@sha256:" + "f" * 64
+        (comparisons / "shared.json").write_text(json.dumps({
+            "names": ["dash", "dash-preview"],
+            "candidate_id": candidate,
+            "remote_ref": "example/dash:2",
+            "pinned_ref": pinned,
+            "fixed": {"CVE-2026-0001": "HIGH"},
+        }))
+        (comparisons / "other.json").write_text(json.dumps({
+            "names": ["dash"],
+            "candidate_id": other_candidate,
+            "remote_ref": "example/dash:3",
+            "pinned_ref": "example/dash:3@sha256:" + "e" * 64,
+            "fixed": {"CVE-2026-0001": "HIGH"},
+        }))
+        (comparisons.parent / "attempted-updates.json").write_text(json.dumps({
+            hashlib.sha256(("dashboard" + candidate).encode()).hexdigest(): {
+                "service": "dashboard",
+                "candidate": pinned,
+                "result": "manual: health check",
+            },
+            hashlib.sha256(("dashboard" + other_candidate).encode()).hexdigest(): {
+                "service": "dashboard",
+                "candidate": "example/dash:3@sha256:" + "e" * 64,
+                "result": "manual: major upgrade",
+            },
+        }))
+        docker = DockerInventory()
+        docker.items = [
+            {
+                "Id": ident * 64,
+                "Names": ["/" + name],
+                "State": "running",
+                "ImageID": image,
+                "Labels": {
+                    "com.docker.compose.project": "media-stack-apps",
+                    "com.docker.compose.service": service,
+                },
+            }
+            for name, service, ident, image in (
+                ("dash", "dashboard", "d", candidate),
+                ("dash-preview", "dashboard-preview", "e", "sha256:" + "c" * 64),
+            )
+        ]
+        snapshot = maintenance.Maintenance(
+            appdata=self.appdata,
+            role="apps-server",
+            host_reader=self.host,
+            docker_reader=self.docker,
+            container_reader=updates.ContainerUpdates(docker, role="apps-server"),
+        )
+
+        review = snapshot.snapshot()["security"]["review"]
+        self.assertEqual(
+            {item["to"]: (item["names"], item["reason"]) for item in review},
+            {"2": (["dash-preview"], None), "3": (["dash"], "major upgrade")},
+        )
 
     def test_reads_the_last_backup_result(self):
         backup = self.appdata / "backup"
