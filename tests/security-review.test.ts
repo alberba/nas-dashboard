@@ -25,8 +25,9 @@ describe("security comparison decisions", () => {
     expect(html).toContain('data-reason="major"');
     expect(html).toContain('data-cves-fixed="4"');
     expect(html).toContain('data-cves-new="3"');
-    expect(html).toContain('data-review-freshness="unconfirmed"');
     expect(html).toContain('aria-pressed="true"');
+    expect(html).toMatch(/<details[^>]*data-review-analysis=""/);
+    expect(html).not.toMatch(/<details[^>]*\bopen\b/);
   });
   it("keeps operational blockers when no new severe CVEs were detected", () => {
     const html = render(state([{ ...comparison, newSevere: 0, reason: "App data is shared with another running container" }]));
@@ -46,13 +47,17 @@ describe("security comparison decisions", () => {
     expect(html).toContain('data-security-review-empty');
     expect(html).not.toContain('data-security-review-detail');
   });
-  it("preserves distinct candidates and duplicate records, with stable keys across polling reorder", () => {
-    const other = { ...comparison, to: "3.09.00" };
-    const initial = securityReviewRows([comparison, other, comparison]);
-    expect(new Set(initial.map((row) => row.id)).size).toBe(3);
-    const reordered = securityReviewRows([other, comparison]);
-    expect(reordered[0].id).toBe(initial[1].id);
-    expect(reordered[1].id).toBe(initial[0].id);
+  it("shows each container once with its latest candidate when an older agent sends overlaps", () => {
+    const shared = { ...comparison, names: ["tdarr", "tdarr-worker"] };
+    const latest = { ...comparison, to: "3.09.00", verifiedAt: "2026-11-15T10:00:00Z" };
+    const reviews = [shared, comparison, latest];
+    expect(securityReviewRows(reviews).map(({ name, review }) => [name, review.to])).toEqual([
+      ["tdarr", "3.09.00"],
+      ["tdarr-worker", "3.08.00"],
+    ]);
+    const html = render(state(reviews));
+    expect(html.match(/data-security-review="tdarr"/g)).toHaveLength(1);
+    expect(html.match(/data-security-review="tdarr-worker"/g)).toHaveLength(1);
   });
   it("distinguishes unrecorded reasons from unfamiliar reasons without inventing a classification", () => {
     expect(securityReviewReason(null).code).toBe("unrecorded");

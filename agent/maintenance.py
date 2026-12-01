@@ -194,25 +194,39 @@ def security_section(appdata, compose_containers):
     review = []
     attempted_raw = _read_json(state / "attempted-updates.json")
     attempts = attempted_raw if isinstance(attempted_raw, dict) else {}
-    for path in (state / "comparisons").glob("*.json"):
+    plans = []
+    for path in sorted((state / "comparisons").glob("*.json")):
         plan = _read_json(path)
-        if not isinstance(plan, dict) or not isinstance(plan.get("fixed"), dict):
-            continue
-        if not plan["fixed"]:
-            continue
+        if isinstance(plan, dict) and isinstance(plan.get("fixed"), dict) and plan["fixed"]:
+            plans.append((_iso_from_text(plan.get("verified_at")), plan))
+    plans.sort(key=lambda entry: entry[0] or "", reverse=True)
+
+    covered = set()
+    for verified_at, plan in plans:
         names = plan.get("names")
         names = names if isinstance(names, list) else []
-        names = [name for name in names if isinstance(name, str) and name]
         candidate_id = plan.get("candidate_id")
+        local_id = plan.get("local_id")
+        if not isinstance(local_id, str) or not updates.DIGEST.fullmatch(local_id):
+            local_id = None
+        pending_names = []
+        for name in names:
+            if not isinstance(name, str) or not name or name in covered:
+                continue
+            _, running_id = compose_containers.get(name, (None, None))
+            if isinstance(running_id, str) and updates.DIGEST.fullmatch(running_id):
+                if running_id == candidate_id or (local_id and running_id != local_id):
+                    continue
+            pending_names.append(name)
+            covered.add(name)
+            if len(pending_names) == 20:
+                break
+        if not pending_names:
+            continue
         if isinstance(candidate_id, str) and updates.DIGEST.fullmatch(candidate_id):
-            names = [
-                name
-                for name in names
-                if compose_containers.get(name, (None, None))[1] != candidate_id
-            ]
             # media-stack records attempts by SHA-256 of the service and candidate ID.
             services = [
-                compose_containers[name][0] for name in names[:20]
+                compose_containers[name][0] for name in pending_names
                 if name in compose_containers
             ]
             related = (
@@ -225,8 +239,6 @@ def security_section(appdata, compose_containers):
                 entry for entry in attempts.values()
                 if isinstance(entry, dict) and entry.get("candidate") == pinned_ref
             )
-        if not names:
-            continue
         reason = None
         for entry in related:
             result = _text(entry.get("result"), 200) if isinstance(entry, dict) else None
@@ -235,7 +247,7 @@ def security_section(appdata, compose_containers):
                 break
         review.append(
             {
-                "names": [name[:100] for name in names[:20]],
+                "names": [name[:100] for name in pending_names],
                 "from": _image_version(plan.get("local_ref")),
                 "to": _image_version(plan.get("remote_ref")),
                 "semver": _text(plan.get("semver_diff"), 20),
@@ -243,12 +255,13 @@ def security_section(appdata, compose_containers):
                 "newSevere": len(plan["new_severe"])
                 if isinstance(plan.get("new_severe"), list)
                 else 0,
-                "verifiedAt": _iso_from_text(plan.get("verified_at")),
+                "verifiedAt": verified_at,
                 "reason": reason,
             }
         )
-    review.sort(key=lambda item: item["verifiedAt"] or "", reverse=True)
-    return {"pins": pins, "pending": pending, "review": review[:20]}
+        if len(review) == 20:
+            break
+    return {"pins": pins, "pending": pending, "review": review}
 
 
 def backup_section(appdata):

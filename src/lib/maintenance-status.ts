@@ -1,4 +1,5 @@
 import type { MaintenanceFailedUnit, MaintenanceSnapshot } from "./maintenance";
+import { securityReviewRows } from "./security-review";
 
 /** Tones of `StatusDot`; kept here so the module has no UI import. */
 export type StatusTone =
@@ -115,6 +116,7 @@ export function statusCells(snapshot: MaintenanceSnapshot): StatusCells {
 
   const securityReadable = !degraded(snapshot, "security");
   const { pins, pending, review } = snapshot.security;
+  const reviewCount = securityReadable ? securityReviewRows(review).length : 0;
   const security: SecurityCell = !securityReadable
     ? {
         state: "absent",
@@ -124,10 +126,10 @@ export function statusCells(snapshot: MaintenanceSnapshot): StatusCells {
         pendingService: null,
       }
     : {
-        state: pending ? "pending" : review.length ? "review" : "ok",
-        tone: pending ? "accent" : review.length ? "peach" : "gain",
+        state: pending ? "pending" : reviewCount ? "review" : "ok",
+        tone: pending ? "accent" : reviewCount ? "peach" : "gain",
         pins: pins.length,
-        review: review.length,
+        review: reviewCount,
         pendingService: pending?.service ?? null,
       };
 
