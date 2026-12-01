@@ -162,24 +162,32 @@ def follower_section(appdata):
     }
 
 
+def _pin_reason(entry, image, plans):
+    """Why the security updater pinned `image`.
+
+    New pins carry `x-security-pin`; older ones fall back to the comparison
+    that proposed the same reference. None when neither exists.
+    """
+    recorded = entry.get("x-security-pin")
+    if isinstance(recorded, dict) and isinstance(recorded.get("fixed"), dict):
+        fixed, source, since = recorded["fixed"], recorded.get("from"), recorded.get("pinned_at")
+    else:
+        plan = next(
+            (plan for _, plan in plans if plan.get("pinned_ref") == image), None
+        )
+        if plan is None:
+            return None
+        fixed, source, since = plan["fixed"], plan.get("local_ref"), plan.get("verified_at")
+    return {
+        "from": _image_version(source),
+        "cves": len(fixed),
+        "critical": sum(1 for level in fixed.values() if level == "CRITICAL"),
+        "since": _iso_from_text(since),
+    }
+
+
 def security_section(appdata, compose_containers):
     state = appdata / "security-monitor"
-    pins_raw = _read_json(state / "images.compose.json")
-    pins = []
-    services = pins_raw.get("services") if isinstance(pins_raw, dict) else None
-    if isinstance(services, dict):
-        for service, entry in sorted(services.items())[:100]:
-            image = _text(entry.get("image"), 500) if isinstance(entry, dict) else None
-            if not image:
-                continue
-            pins.append(
-                {
-                    "service": _text(service, 100),
-                    "image": image,
-                    "version": _image_version(image),
-                    "digest": _image_digest(image),
-                }
-            )
     pending_raw = _read_json(state / "active-update.json")
     pending = None
     if isinstance(pending_raw, dict) and _text(pending_raw.get("service"), 100):
@@ -200,6 +208,24 @@ def security_section(appdata, compose_containers):
         if isinstance(plan, dict) and isinstance(plan.get("fixed"), dict) and plan["fixed"]:
             plans.append((_iso_from_text(plan.get("verified_at")), plan))
     plans.sort(key=lambda entry: entry[0] or "", reverse=True)
+
+    pins_raw = _read_json(state / "images.compose.json")
+    pins = []
+    services = pins_raw.get("services") if isinstance(pins_raw, dict) else None
+    if isinstance(services, dict):
+        for service, entry in sorted(services.items())[:100]:
+            image = _text(entry.get("image"), 500) if isinstance(entry, dict) else None
+            if not image:
+                continue
+            pins.append(
+                {
+                    "service": _text(service, 100),
+                    "image": image,
+                    "version": _image_version(image),
+                    "digest": _image_digest(image),
+                    "reason": _pin_reason(entry, image, plans),
+                }
+            )
 
     covered = set()
     for verified_at, plan in plans:

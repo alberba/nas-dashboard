@@ -1,4 +1,4 @@
-import type { MaintenanceReview } from "./maintenance";
+import type { MaintenancePinReason, MaintenanceReview } from "./maintenance";
 
 const reasons = {
   "major version: manual review": ["major", "Cambio de versión principal", "Revisa la compatibilidad y las migraciones antes de actualizar."],
@@ -38,6 +38,19 @@ export function securityReviewRows(reviews: MaintenanceReview[]) {
     }
   }
   return Array.from(rows, ([name, review]) => ({ name, review }));
+}
+
+/** One line on why a security pin exists, for older pins too. */
+export function securityPinReason(reason: MaintenancePinReason | null | undefined) {
+  if (!reason) return "Motivo no registrado";
+  const cves = reason.cves === 1 ? "1 CVE" : `${reason.cves} CVE`;
+  const critical = reason.critical
+    ? `, ${reason.critical} ${reason.critical === 1 ? "crítica" : "críticas"}`
+    : "";
+  const parts = [reason.cves ? `Corrige ${cves}${critical}` : "Sin CVE registradas"];
+  if (reason.from) parts.push(`sustituye a ${reason.from}`);
+  if (reason.since) parts.push(maintenanceDate(reason.since));
+  return parts.join(" · ");
 }
 
 export function maintenanceDate(value: string | null) {

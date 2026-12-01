@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { SecurityReviewContent } from "../src/components/views/security-review";
-import { securityReviewReason, securityReviewRows } from "../src/lib/security-review";
+import { securityPinReason, securityReviewReason, securityReviewRows } from "../src/lib/security-review";
 import type { MaintenanceReview, MaintenanceSnapshot } from "../src/lib/maintenance";
 import type { SnapshotState } from "../src/lib/maintenance-polling";
 
@@ -63,5 +63,17 @@ describe("security comparison decisions", () => {
     expect(securityReviewReason(null).code).toBe("unrecorded");
     expect(securityReviewReason("new upstream condition").code).toBe("unknown");
     expect(securityReviewReason("manual: stale comparison").code).toBe("stale");
+  });
+});
+
+describe("security pin reasons", () => {
+  it("says what the pin fixes and which version it replaced", () => {
+    expect(securityPinReason({ from: "2.7.0.5723-ls166", cves: 1, critical: 0, since: "2026-11-05T05:08:43Z" }))
+      .toBe("Corrige 1 CVE · sustituye a 2.7.0.5723-ls166 · 5/11/26, 6:08 · Madrid");
+    expect(securityPinReason({ from: null, cves: 43, critical: 2, since: null })).toBe("Corrige 43 CVE, 2 críticas");
+  });
+
+  it("flags pins without a recorded reason", () => {
+    expect(securityPinReason(undefined)).toBe("Motivo no registrado");
   });
 });

@@ -203,6 +203,14 @@ const maintenancePin = z.looseObject({
   image: z.string(),
   version: nullableText,
   digest: nullableText,
+  reason: z
+    .looseObject({
+      from: nullableText,
+      cves: z.number().int().nonnegative(),
+      critical: z.number().int().nonnegative(),
+      since: nullableText,
+    })
+    .nullish(),
 });
 
 const maintenancePendingUpdate = z.looseObject({
