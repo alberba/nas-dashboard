@@ -419,6 +419,54 @@ class SnapshotTest(unittest.TestCase):
             {"2": (["dash-preview"], None), "3": (["dash"], "major upgrade")},
         )
 
+    def test_security_review_keeps_the_latest_applicable_candidate_per_container(self):
+        comparisons = self.appdata / "security-monitor" / "comparisons"
+        comparisons.mkdir(parents=True)
+        running = "sha256:" + "a" * 64
+        previous = "sha256:" + "b" * 64
+        for day, source, tag, names in (
+            (1, running, "2", ["radarr", "radarr-vo"]),
+            (2, running, "3", ["radarr"]),
+            (3, previous, "4", ["radarr"]),
+        ):
+            (comparisons / f"{day}.json").write_text(json.dumps({
+                "names": names,
+                "local_id": source,
+                "candidate_id": "sha256:" + str(day) * 64,
+                "remote_ref": f"example/radarr:{tag}",
+                "verified_at": f"2026-12-0{day}T08:00:00Z",
+                "fixed": {"CVE-2026-0001": "HIGH"},
+            }))
+        docker = DockerInventory()
+        docker.items = [
+            {
+                "Id": ident * 64,
+                "Names": ["/" + name],
+                "State": "running",
+                "ImageID": running,
+                "Labels": {
+                    "com.docker.compose.project": "media-stack",
+                    "com.docker.compose.service": name,
+                },
+            }
+            for name, ident in (("radarr", "d"), ("radarr-vo", "e"))
+        ]
+        self.snapshot.container_reader = updates.ContainerUpdates(docker)
+
+        review = self.snapshot.snapshot()["security"]["review"]
+        self.assertEqual(
+            [(item["names"], item["to"]) for item in review],
+            [(["radarr"], "3"), (["radarr-vo"], "2")],
+        )
+
+        docker.items = None
+        self.ticks[0] += 60
+        review = self.snapshot.snapshot()["security"]["review"]
+        self.assertEqual(
+            [(item["names"], item["to"]) for item in review],
+            [(["radarr"], "4"), (["radarr-vo"], "2")],
+        )
+
     def test_reads_the_last_backup_result(self):
         backup = self.appdata / "backup"
         backup.mkdir()

@@ -11,7 +11,7 @@ import { useSensitiveAction } from "../sensitive-action/sensitive-action";
 import { Panel, StatusStrip } from "../ui";
 import { useMaintenanceSnapshot } from "./use-maintenance-snapshot";
 import { SecurityReview, SecurityPins } from "./security-review";
-import { maintenanceDate } from "@/lib/security-review";
+import { maintenanceDate, securityReviewRows } from "@/lib/security-review";
 import { useHostRead } from "./use-host-read";
 import styles from "./maintenance-extra.module.css";
 const reasons: Record<string, string> = {
@@ -190,10 +190,11 @@ export function ReleaseDetails({ children }: { children?: React.ReactNode }) {
           },
           {
             id: "security",
-            label: "Comparaciones de seguridad",
-            value: maintenance.snapshot?.degraded.includes("security") ? "Sin datos" : maintenance.snapshot?.security.review.length ?? "Sin datos",
-            detail: maintenance.stale ? "Datos anteriores · vigencia sin confirmar" : "Vigencia sin confirmar",
-            tone: "peach",
+            label: "Candidatos de seguridad",
+            value: !maintenance.snapshot || maintenance.snapshot.degraded.includes("security")
+              ? "Sin datos"
+              : securityReviewRows(maintenance.snapshot.security.review).length,
+            detail: maintenance.stale ? "Datos anteriores" : undefined,
           },
           {
             id: "pins",

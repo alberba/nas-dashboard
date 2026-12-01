@@ -204,9 +204,9 @@ Mantenimiento lleva en la cabecera el selector de host (`NAS-HOME` / `Apps`): to
 
 Decisión del usuario: 14 de noviembre de 2026. Fuente primaria del prototipo: rama local `prototype/maintenance-clarity`, commit `def04e6`, archivo `src/components/views/deployments.prototype.html`. La implementación conserva la identidad visual de este documento.
 
-- La lista de comparaciones ocupa la columna estrecha y el detalle seleccionado la ancha; en móvil se apilan. La lista tiene desplazamiento propio para que hasta 20 registros no releguen el detalle al final de una página muy larga.
-- Cada fila muestra nombres, versiones analizada/candidata, motivo y fecha del análisis. Se preservan candidatos distintos y registros repetidos; el contador mide comparaciones, sin prometer decisiones vigentes.
-- El detalle separa CVEs corregidas de CVEs nuevas o agravadas del candidato, explica el motivo en español y muestra el siguiente paso manual. La vigencia sin confirmar permanece visible. El motivo técnico original se puede expandir.
+- Un panel reúne la lista de contenedores y el detalle seleccionado. En móvil se apilan. La lista tiene desplazamiento propio para mantener el detalle al alcance.
+- Cada contenedor aparece una vez, con su comparación pendiente más reciente. El contador mide contenedores con candidatas.
+- El detalle muestra las versiones, las CVE graves corregidas, las nuevas o agravadas y el motivo de revisión. La fecha y el motivo técnico original se pueden consultar en «Detalles del análisis».
 - Versiones fijadas y revisiones pendientes son secciones diferentes. Los errores, datos anteriores y lecturas parciales se explican; un cero no significa «sin vulnerabilidades».
 - Los bloqueos operativos se muestran antes de la revisión. La actividad se abre inicialmente si hay releases retenidas, conservando sus formularios y confirmaciones existentes. Las acciones de PR se identifican como operaciones del repositorio.
 - No se añaden aprobaciones, forzados ni retiradas de pins que el backend no soporte.
