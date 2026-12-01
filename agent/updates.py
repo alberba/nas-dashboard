@@ -424,7 +424,9 @@ class ContainerUpdates:
         if not isinstance(items, list):
             raise OSError("Docker devolvió una lista de contenedores no válida")
         compose_containers = {}
+        names = set()
         for item in items:
+            names.add(lifecycle.name_of(item))
             service = lifecycle.service_of(item)
             if service and lifecycle.project_of(item) == DEFAULT_PROJECTS[self.role]:
                 image_id = (
@@ -436,6 +438,7 @@ class ContainerUpdates:
         return {
             "available": True,
             "composeContainers": compose_containers,
+            "containerNames": names,
             "items": sorted(
                 (entry for entry in entries if entry), key=lambda entry: entry["name"]
             ),

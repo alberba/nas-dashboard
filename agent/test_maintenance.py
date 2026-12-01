@@ -372,6 +372,12 @@ class SnapshotTest(unittest.TestCase):
                     [(["radarr"], "7.0.3.10918-ls329")],
                 )
 
+        # A container removed from the host no longer asks for review; its report stays.
+        docker.items = [{**container, "Names": ["/sonarr"]}]
+        self.ticks[0] += 60
+        self.assertEqual(self.snapshot.snapshot()["security"]["review"], [])
+        self.assertEqual(json.loads(report.read_text()), plan)
+
     def test_keeps_unconfirmed_containers_and_candidates_on_the_apps_host(self):
         comparisons = self.appdata / "security-monitor" / "comparisons"
         comparisons.mkdir(parents=True)
