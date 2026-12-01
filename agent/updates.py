@@ -423,10 +423,19 @@ class ContainerUpdates:
         items = self.docker.call("GET", "/containers/json?all=1")
         if not isinstance(items, list):
             raise OSError("Docker devolvió una lista de contenedores no válida")
+        compose_containers = {}
+        for item in items:
+            service = lifecycle.service_of(item)
+            if service and lifecycle.project_of(item) == DEFAULT_PROJECTS[self.role]:
+                image_id = (
+                    item.get("ImageID") if lifecycle.state_of(item) == "running" else None
+                )
+                compose_containers[lifecycle.name_of(item)] = (service, image_id)
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             entries = list(pool.map(self._entry, items))
         return {
             "available": True,
+            "composeContainers": compose_containers,
             "items": sorted(
                 (entry for entry in entries if entry), key=lambda entry: entry["name"]
             ),

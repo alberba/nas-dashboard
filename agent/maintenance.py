@@ -5,6 +5,7 @@ import concurrent.futures
 import contextlib
 import http.client
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -161,7 +162,7 @@ def follower_section(appdata):
     }
 
 
-def security_section(appdata):
+def security_section(appdata, compose_containers):
     state = appdata / "security-monitor"
     pins_raw = _read_json(state / "images.compose.json")
     pins = []
@@ -192,11 +193,7 @@ def security_section(appdata):
         }
     review = []
     attempted_raw = _read_json(state / "attempted-updates.json")
-    attempts = (
-        [entry for entry in attempted_raw.values() if isinstance(entry, dict)]
-        if isinstance(attempted_raw, dict)
-        else []
-    )
+    attempts = attempted_raw if isinstance(attempted_raw, dict) else {}
     for path in (state / "comparisons").glob("*.json"):
         plan = _read_json(path)
         if not isinstance(plan, dict) or not isinstance(plan.get("fixed"), dict):
@@ -205,29 +202,40 @@ def security_section(appdata):
             continue
         names = plan.get("names")
         names = names if isinstance(names, list) else []
-        names = [
-            name for name in (_text(item, 100) for item in names[:20]) if name
-        ]
+        names = [name for name in names if isinstance(name, str) and name]
+        candidate_id = plan.get("candidate_id")
+        if isinstance(candidate_id, str) and updates.DIGEST.fullmatch(candidate_id):
+            names = [
+                name
+                for name in names
+                if compose_containers.get(name, (None, None))[1] != candidate_id
+            ]
+            # media-stack records attempts by SHA-256 of the service and candidate ID.
+            services = [
+                compose_containers[name][0] for name in names[:20]
+                if name in compose_containers
+            ]
+            related = (
+                attempts.get(hashlib.sha256((service + candidate_id).encode()).hexdigest())
+                for service in services
+            )
+        else:
+            pinned_ref = plan.get("pinned_ref")
+            related = (
+                entry for entry in attempts.values()
+                if isinstance(entry, dict) and entry.get("candidate") == pinned_ref
+            )
         if not names:
-            continue
-        pinned_ref = plan.get("pinned_ref")
-        related = [
-            entry for entry in attempts if entry.get("candidate") == pinned_ref
-        ]
-        if any(
-            str(entry.get("result") or "").startswith("actualizada")
-            for entry in related
-        ):
             continue
         reason = None
         for entry in related:
-            result = _text(entry.get("result"), 200)
+            result = _text(entry.get("result"), 200) if isinstance(entry, dict) else None
             if result and result.startswith("manual:"):
                 reason = result[len("manual:") :].strip() or None
                 break
         review.append(
             {
-                "names": names,
+                "names": [name[:100] for name in names[:20]],
                 "from": _image_version(plan.get("local_ref")),
                 "to": _image_version(plan.get("remote_ref")),
                 "semver": _text(plan.get("semver_diff"), 20),
@@ -865,7 +873,6 @@ class Maintenance:
         }
         readers = {
             "follower": lambda: follower_section(self.appdata),
-            "security": lambda: security_section(self.appdata),
             "backup": lambda: backup_section(self.appdata),
             "disks": self.smart_reader.read
             if self.smart_reader
@@ -881,14 +888,29 @@ class Maintenance:
             "docker": self.docker_reader.usage,
         }
         sections = {}
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(readers)) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(readers) + 1) as pool:
             futures = {name: pool.submit(reader) for name, reader in readers.items()}
+
+            def read_security(container_inventory):
+                try:
+                    containers = container_inventory.result()
+                except Exception:
+                    containers = defaults["containers"]
+                return security_section(
+                    self.appdata, containers.get("composeContainers", {})
+                )
+
+            futures["security"] = pool.submit(read_security, futures["containers"])
             for name, future in futures.items():
                 try:
                     sections[name] = future.result()
                 except Exception:
                     errors.append(name)
                     sections[name] = defaults[name]
+        # Keep the Compose inventory local to the agent.
+        containers = dict(sections["containers"])
+        containers.pop("composeContainers", None)
+        sections["containers"] = containers
         return {
             "timestamp": now,
             "role": self.role,
