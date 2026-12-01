@@ -186,7 +186,8 @@ def _pin_reason(entry, image, plans):
     }
 
 
-def security_section(appdata, compose_containers):
+def security_section(appdata, compose_containers, present=None):
+    """`present`: every container name on the host, or None when Docker is unreadable."""
     state = appdata / "security-monitor"
     pending_raw = _read_json(state / "active-update.json")
     pending = None
@@ -238,6 +239,9 @@ def security_section(appdata, compose_containers):
         pending_names = []
         for name in names:
             if not isinstance(name, str) or not name or name in covered:
+                continue
+            if present is not None and name not in present:
+                # Removed container: its report stays on disk but asks for nothing.
                 continue
             _, running_id = compose_containers.get(name, (None, None))
             if isinstance(running_id, str) and updates.DIGEST.fullmatch(running_id):
@@ -936,7 +940,9 @@ class Maintenance:
                 except Exception:
                     containers = defaults["containers"]
                 return security_section(
-                    self.appdata, containers.get("composeContainers", {})
+                    self.appdata,
+                    containers.get("composeContainers", {}),
+                    containers.get("containerNames"),
                 )
 
             futures["security"] = pool.submit(read_security, futures["containers"])
@@ -949,6 +955,7 @@ class Maintenance:
         # Keep the Compose inventory local to the agent.
         containers = dict(sections["containers"])
         containers.pop("composeContainers", None)
+        containers.pop("containerNames", None)
         sections["containers"] = containers
         return {
             "timestamp": now,
