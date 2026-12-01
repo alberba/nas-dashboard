@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { and, desc, eq, inArray, isNotNull, isNull, lt } from "drizzle-orm";
 import { incidentHref, routeHref } from "../components/views/routes";
 import type { RuntimeConfig } from "./runtime-config";
-import { madridClock } from "./madrid-day";
+import { madridClock, madridDateOf } from "./madrid-day";
 import * as schema from "./schema";
 import {
   incidents,
@@ -369,8 +369,18 @@ async function loadIncident(
 function openingText(incident: typeof incidents.$inferSelect): string {
   const lines = [incident.title];
   if (incident.detail) lines.push(incident.detail);
+  if (incident.key === "stack-unit-failed")
+    lines.push(...stackIncidentTimes(incident));
   lines.push(`${incident.hostId} · ${incident.severity}`);
   return lines.join("\n");
+}
+
+function stackIncidentTimes(incident: typeof incidents.$inferSelect): string[] {
+  const { at, resolvedAt } = incident;
+  const lines = [`Detectado · ${madridDateOf(at)} ${madridClock(at)} (Madrid)`];
+  if (resolvedAt)
+    lines.push(`Resuelto · ${madridDateOf(resolvedAt)} ${madridClock(resolvedAt)} (Madrid)`);
+  return lines;
 }
 
 async function suppressJob(
@@ -1094,6 +1104,8 @@ function editText(
 ): string {
   const lines = [incident.title];
   if (incident.detail) lines.push(incident.detail);
+  if (incident.key === "stack-unit-failed")
+    lines.push(...stackIncidentTimes(incident));
   // Only an open, acknowledged episode shows the moment it was read; a
   // resolved notice carries its closure state instead.
   if (!incident.resolvedAt && incident.acknowledgedAt)

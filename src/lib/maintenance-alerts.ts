@@ -1,5 +1,6 @@
 import type { DeploymentsSnapshot } from "./deployments";
 import type { MaintenanceSnapshot } from "./maintenance";
+import { madridClock, madridDateOf } from "./madrid-day";
 
 export type AlertSeverity = "warning" | "critical";
 
@@ -35,6 +36,20 @@ function names(values: string[], limit = 5) {
   const shown = unique.slice(0, limit).join(", ");
   return unique.length > limit ? `${shown} (+${unique.length - limit})` : shown;
 }
+
+const automationLabels = {
+  follower: "Despliegue automático de media-stack",
+  security: "Actualizaciones de seguridad",
+  backup: "Copia de seguridad",
+  automation: null,
+};
+
+const systemdResults: Readonly<Record<string, string>> = {
+  "exit-code": "El proceso terminó con un código de error.",
+  timeout: "La ejecución agotó el tiempo de espera.",
+  signal: "El proceso terminó por una señal.",
+  "oom-kill": "El proceso se detuvo por falta de memoria.",
+};
 
 const stableRelease = /^v(\d+)\.(\d+)\.(\d+)$/;
 
@@ -149,17 +164,50 @@ export function maintenanceAlertSignals(
     Array.isArray(failedUnits.stack)
   ) {
     // Only the stack list is an alert source. Foreign units never leak here.
-    const stack = failedUnits.stack
-      .map((unit) => (record(unit) ? text(unit.name) : null))
-      .filter((name): name is string => Boolean(name));
-    const failing = stack.length > 0;
+    const stack = new Map<string, { label: string | null; detail: string }>();
+    const units =
+      !degraded.has("units") && Array.isArray(snapshot.units) ? snapshot.units : [];
+    for (const failed of failedUnits.stack) {
+      if (!record(failed)) continue;
+      const name = text(failed.name);
+      if (!name || stack.has(name)) continue;
+      const unit = units.find((unit) => record(unit) && unit.service === name);
+      const label = unit ? automationLabels[unit.kind] ?? null : null;
+      const description = text(failed.description);
+      const result = text(unit?.result);
+      const lastRun = Date.parse(text(unit?.lastRun) ?? "");
+      const summary = label ?? description;
+      const lines = [summary ? `${summary} (${name})` : name];
+      if (result && result !== "success") {
+        lines.push(
+          Object.hasOwn(systemdResults, result)
+            ? systemdResults[result]
+            : `Resultado de systemd · ${result}`,
+        );
+        if (Number.isFinite(lastRun)) {
+          lines.push(
+            `Última ejecución registrada · ${madridDateOf(lastRun)} ${madridClock(lastRun)} (Madrid)`,
+          );
+        }
+      }
+      stack.set(name, { label, detail: lines.join("\n") });
+    }
+    const details = [...stack.values()];
+    const failing = details.length > 0;
+    const label = details.length === 1 ? details[0].label : null;
+    const omitted = Math.max(0, details.length - 5);
     signals.push({
       key: "stack-unit-failed",
       failing,
-      title: failing
-        ? `Unidades del stack fallidas en ${hostName}`
-        : "Unidades del stack recuperadas",
-      detail: failing ? names(stack) : "",
+      title: label
+        ? `${label} · Fallo en ${hostName}`
+        : failing
+          ? `${details.length === 1 ? "Falló una unidad" : `Fallaron ${details.length} unidades`} de media-stack en ${hostName}`
+          : "Unidades del stack recuperadas",
+      detail: [
+        ...details.slice(0, 5).map((unit) => unit.detail),
+        ...(omitted ? [`+${omitted} más`] : []),
+      ].join("\n\n"),
       severity: "critical",
     });
   }

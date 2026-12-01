@@ -20,6 +20,7 @@ import {
   type TestDatabase,
 } from "./database";
 import type { RuntimeConfig } from "@/lib/runtime-config";
+import { madridClock, madridDateOf } from "@/lib/madrid-day";
 import {
   TELEGRAM_MAX_RETRY_AFTER_MS,
   type TelegramTransport,
@@ -800,6 +801,37 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
     } finally {
       await safeEnd(owner);
     }
+  });
+
+  it("keeps the detection time and adds the resolution time to the stack notice", async () => {
+    const key = "stack-unit-failed";
+    await openCritical(key);
+    const owner = await lockOwner();
+    const provider = fakeProvider();
+    const resolvedAt = START + 120_000;
+    const detectionTime = `${madridDateOf(START)} ${madridClock(START)}`;
+    const resolutionTime = `${madridDateOf(resolvedAt)} ${madridClock(resolvedAt)}`;
+    const dispatchAt = (now: number) => dispatch.runDispatchOnce({
+      client: owner,
+      config,
+      now: () => now,
+      fetchImpl: provider.transport,
+    });
+
+    expect(await dispatchAt(START + 1_000)).toMatchObject({ action: "sent" });
+    expect(provider.calls[0].body.text).toContain(detectionTime);
+    expect(provider.calls[0].body.text).not.toContain(resolutionTime);
+
+    await store.recordIncidentObservation({
+      hostId: "nas-home",
+      key,
+      failing: false,
+      now: resolvedAt,
+      closedBy: "collector",
+    });
+    expect(await dispatchAt(resolvedAt + 1_000)).toMatchObject({ action: "edited" });
+    expect(provider.calls[1].body.text).toContain(detectionTime);
+    expect(provider.calls[1].body.text).toContain(resolutionTime);
   });
 
   it("never edits after an uncertain opening", async () => {

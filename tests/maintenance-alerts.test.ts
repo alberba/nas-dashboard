@@ -302,6 +302,39 @@ describe("maintenance alert signals", () => {
     expect(stackSignal?.detail).not.toContain("logrotate.service");
   });
 
+  it("reports evidence from the matching service in Madrid time", () => {
+    const service = "media-stack-merged-updates.service";
+    const snapshot = maintenance({
+      failedUnits: { stack: [{ name: service, description: null }], other: [] },
+      units: [{
+        name: "media-stack-merged-updates",
+        kind: "follower",
+        service,
+        timer: "media-stack-merged-updates.timer",
+        activeState: "active",
+        subState: "waiting",
+        unitFileState: "enabled",
+        result: "resources",
+        state: "failed",
+        paused: false,
+        lastRun: "2026-11-30T23:10:00Z",
+        nextRun: null,
+      }],
+    });
+
+    const getSignal = (value: MaintenanceSnapshot) =>
+      signal(maintenanceAlertSignals(value, "NAS-HOME"), "stack-unit-failed");
+    const failure = getSignal(snapshot);
+    expect(failure?.detail).toContain(service);
+    expect(failure?.detail).toContain("resources");
+    expect(failure?.detail).toContain("2026-12-01 00:10");
+
+    const degraded = getSignal({ ...snapshot, degraded: ["units"] });
+    expect(degraded?.failing).toBe(true);
+    expect(degraded?.detail).not.toContain("resources");
+    expect(degraded?.detail).not.toContain("00:10");
+  });
+
   it("ignores malformed or degraded snapshots instead of resolving alerts", () => {
     expect(maintenanceAlertSignals(null, "NAS-HOME")).toEqual([]);
     expect(maintenanceAlertSignals(undefined, "NAS-HOME")).toEqual([]);
