@@ -2,7 +2,7 @@
 import { useId, useState } from "react";
 import type { MaintenanceReview } from "@/lib/maintenance";
 import type { SnapshotState } from "@/lib/maintenance-polling";
-import { maintenanceDate, securityReviewReason, securityReviewRows } from "@/lib/security-review";
+import { maintenanceDate, securityPinReason, securityReviewReason, securityReviewRows } from "@/lib/security-review";
 import { Panel } from "../ui";
 import { useHostScope } from "../host-context";
 import { useMaintenanceSnapshot } from "./use-maintenance-snapshot";
@@ -99,7 +99,7 @@ export function SecurityPins() {
       {!snapshot ? <p>{phase === "loading" ? "Cargando…" : "No se pudieron obtener las versiones fijadas."}</p> : <>
         <p>Estas imágenes sustituyen a las de la Plantilla. Su presencia no significa que haya una revisión pendiente ni confirma qué imagen está ejecutándose.</p>
         {snapshot.degraded.includes("security") && <p role="status">Datos de seguridad incompletos.</p>}
-        <ul className={styles.list}>{snapshot.security.pins.map((pin) => <li className={styles.pin} key={pin.service} data-security-pin={pin.service}><strong>{pin.service}</strong><span className="mono">{pin.version ?? pin.image}</span><details className={styles.technical}><summary>Referencia de imagen</summary><p className="mono">{pin.image}</p></details></li>)}</ul>
+        <ul className={styles.list}>{snapshot.security.pins.map((pin) => <li className={styles.pin} key={pin.service} data-security-pin={pin.service}><strong>{pin.service}</strong><span className="mono">{pin.version ?? pin.image}</span><p className={styles.pinReason} data-pin-reason={pin.reason ? "recorded" : "unrecorded"}>{securityPinReason(pin.reason)}</p><details className={styles.technical}><summary>Referencia de imagen</summary><p className="mono">{pin.image}</p></details></li>)}</ul>
         {!snapshot.security.pins.length && <p>No hay versiones fijadas en los datos recibidos.</p>}
       </>}
     </div>

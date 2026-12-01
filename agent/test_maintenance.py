@@ -197,7 +197,13 @@ class SnapshotTest(unittest.TestCase):
                     "services": {
                         "radarr": {
                             "image": "lscr.io/linuxserver/radarr:5.27.0-ls325@sha256:"
-                            + "c" * 64
+                            + "c" * 64,
+                            "x-security-pin": {
+                                "from": "lscr.io/linuxserver/radarr:5.27.0-ls324",
+                                "to": "lscr.io/linuxserver/radarr:5.27.0-ls325",
+                                "fixed": {"CVE-2026-0009": "CRITICAL", "CVE-2026-0010": "HIGH"},
+                                "pinned_at": "2026-11-05T05:10:00+00:00",
+                            },
                         },
                         "sonarr": {
                             "image": "lscr.io/linuxserver/sonarr:4.0.16@sha256:"
@@ -275,6 +281,16 @@ class SnapshotTest(unittest.TestCase):
         )
         self.assertEqual(security["pins"][0]["version"], "5.27.0-ls325")
         self.assertEqual(security["pins"][0]["digest"], "sha256:" + "c" * 64)
+        # Recorded by the updater, then inferred from the comparison that proposed it.
+        self.assertEqual(
+            [pin["reason"] for pin in security["pins"]],
+            [
+                {"from": "5.27.0-ls324", "cves": 2, "critical": 1,
+                 "since": "2026-11-05T05:10:00Z"},
+                {"from": "4.0.15", "cves": 1, "critical": 0,
+                 "since": "2026-11-13T09:00:00Z"},
+            ],
+        )
         self.assertEqual(security["pending"]["service"], "radarr")
         self.assertEqual(security["pending"]["status"], "deploying")
         self.assertEqual(security["pending"]["candidate"], "5.28.0")

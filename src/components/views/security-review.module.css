@@ -42,7 +42,8 @@
 .technical p { overflow-wrap: anywhere; padding-block-end: 12px; }
 .pin { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; padding-block: 12px; border-block-end: 1px solid var(--row-line); }
 .pin > strong { flex: 1 1 140px; }
-.pin > details { flex-basis: 100%; }
+.pin > details, .pin > .pinReason { flex-basis: 100%; }
+.pinReason { color: var(--muted); }
 @media (hover: hover) and (pointer: fine) {
   .candidate:hover, .disclosure > summary:hover, .technical summary:hover { background: var(--row-hover); }
 }

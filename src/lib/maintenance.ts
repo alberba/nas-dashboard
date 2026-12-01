@@ -28,11 +28,21 @@ export type MaintenanceFailedRelease = {
   since: string | null;
 };
 
+/** Why the security updater pinned an image; absent from older agents. */
+export type MaintenancePinReason = {
+  /** Version the pin replaced. */
+  from: string | null;
+  cves: number;
+  critical: number;
+  since: string | null;
+};
+
 export type MaintenancePin = {
   service: string;
   image: string;
   version: string | null;
   digest: string | null;
+  reason?: MaintenancePinReason | null;
 };
 
 export type MaintenancePendingUpdate = {

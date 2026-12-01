@@ -103,7 +103,8 @@ el valor vacío documentado y `degraded` puede indicar el fallo de lectura.
           "service": "radarr",
           "image": "lscr.io/linuxserver/radarr:5.27.0-ls325@sha256:…",
           "version": "5.27.0-ls325",
-          "digest": "sha256:…"
+          "digest": "sha256:…",
+          "reason": { "from": "5.27.0-ls324", "cves": 1, "critical": 0, "since": "2026-11-05T05:10:00Z" }
         }
       ],
       "pending": null,
@@ -227,7 +228,7 @@ servicio puede haber quedado a medias. Nunca se reintenta solo.
 | --- | --- | --- |
 | Release | `follower.installed.release` | Si es `null`, «Sin datos». `installedAt` permite «desde …». |
 | Seguidor | `units` con `kind === "follower"` | `state`: `active` → Activo, `paused` → Pausado, `failed` → Fallo, `inactive` → Detenido. Mostrar `lastRun` y `nextRun`. |
-| Seguridad | `security.pins`, `security.pending`, `security.review` | Pins activos, actualización en curso y correcciones por revisar. La lista conserva la última comparación pendiente por contenedor. Si Docker da el ID en ejecución, se descartan las candidatas ya instaladas y los análisis cuyo `local_id` corresponde a otra imagen. `reason` explica las actualizaciones manuales. |
+| Seguridad | `security.pins`, `security.pending`, `security.review` | Pins activos con su motivo, actualización en curso y correcciones por revisar. El motivo sale de `x-security-pin` en `images.compose.json`; en pins anteriores, de la comparación que propuso esa imagen, y si no hay ninguna es `null`. La lista conserva la última comparación pendiente por contenedor. Si Docker da el ID en ejecución, se descartan las candidatas ya instaladas y los análisis cuyo `local_id` corresponde a otra imagen. `reason` explica las actualizaciones manuales. |
 | Copia | `backup.status`, `backup.at` | `ok`/`failed`/`unknown`; `at` es la última ejecución. |
 | VPN | Fuera de esta instantánea | La aporta «Comprobar salud» (otro ticket). |
 | Reinicio | `reboot` | `available: false` → «No disponible»; `required: true` → «Pendiente»; `required: false` → «No hace falta». |
