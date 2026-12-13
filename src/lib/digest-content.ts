@@ -268,6 +268,11 @@ type DigestQueryRow = {
 /**
  * Cohorts, counters and bounded detail rows from one statement.
  *
+ * `temperature` episodes never contribute, in any cohort or counter: they are
+ * immediate criticals notified at the moment, and the NVMe sensor that drives
+ * them idles just below the threshold, so its brief excursions would otherwise
+ * make almost every digest non-empty with activity that needs no summary.
+ *
  * The detail set follows the durable opening disposition, not today's policy:
  * `incident-open` recorded as `channel=digest`, `status=suppressed` and
  * `reason=digest_pending`, or an opening or escalation a live silence withheld
@@ -290,6 +295,7 @@ async function readSnapshot(
     `WITH watched AS MATERIALIZED (
        SELECT i.id,
               i."hostId" AS "hostId",
+              i.key,
               i.title,
               i.severity,
               i.at,
@@ -326,12 +332,14 @@ async function readSnapshot(
               (w.at AT TIME ZONE 'UTC' >= $1::timestamptz
                 AND w.at AT TIME ZONE 'UTC' < $2::timestamptz) AS "newInPeriod",
               (w.origin <> 'legacy'
-                AND w."openChannel" IN ('digest', 'telegram', 'push')) AS visible,
-              ((w."openChannel" = 'digest'
+                AND w."openChannel" IN ('digest', 'telegram', 'push')
+                AND w.key <> 'temperature') AS visible,
+              (w.key <> 'temperature'
+               AND ((w."openChannel" = 'digest'
                 AND w."openStatus" = 'suppressed'
                 AND w."openReason" = 'digest_pending')
                OR (w."openStatus" = 'suppressed'
-                   AND w."openReason" = 'snoozed')) AS "digestOpen"
+                   AND w."openReason" = 'snoozed'))) AS "digestOpen"
          FROM watched w
      ),
      totals AS (
@@ -371,6 +379,7 @@ async function readSnapshot(
          FROM incident_events e
          JOIN flagged f ON f.id = e."incidentId"
         WHERE e.kind IN ('opened', 'severity')
+          AND f.key <> 'temperature'
           AND e.severity = 'critical'
           AND e.at AT TIME ZONE 'UTC' >= $1::timestamptz
           AND e.at AT TIME ZONE 'UTC' < $2::timestamptz

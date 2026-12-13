@@ -296,4 +296,48 @@ describe.skipIf(!baseUrl)("digest acknowledgement labels", () => {
     expect(built!.text.endsWith(ALERTS_URL)).toBe(true);
     expect(built!.counts.openNow).toBe(40);
   });
+
+  /** One immediate critical temperature episode, opened and closed in period. */
+  async function temperatureEpisode(at = DAY_START + 3_600_000) {
+    const opened = await store.recordIncidentObservation({
+      hostId: HOST,
+      key: "temperature",
+      failing: true,
+      severity: "critical",
+      title: "Temperatura elevada",
+      detail: "Algún sensor supera 85 °C.",
+      now: at,
+      delivery: { channel: "telegram", reason: "policy_immediate" },
+    });
+    expect(opened.action).toBe("opened");
+    const closed = await store.recordIncidentObservation({
+      hostId: HOST,
+      key: "temperature",
+      failing: false,
+      now: at + 30_000,
+    });
+    expect(closed.action).toBe("resolved");
+    return opened.incidentId;
+  }
+
+  it("leaves a period whose only activity is temperature empty", async () => {
+    await temperatureEpisode();
+
+    expect(await snapshot()).toBeNull();
+  });
+
+  it("does not count temperature episodes next to digest activity", async () => {
+    const incidentId = await digestEpisode("condition:disk");
+    const previous = await snapshot();
+    expect(previous).not.toBeNull();
+
+    const temperatureId = await temperatureEpisode(DAY_START + 7_200_000);
+    const built = await snapshot();
+    expect(built).not.toBeNull();
+    expect(built!.counts).toEqual(previous!.counts);
+    expect(built!.listed).toEqual(previous!.listed);
+    expect(built!.listed).toContain(incidentId);
+    expect(built!.listed).not.toContain(temperatureId);
+    expect(lineOf(built!.text, "Temperatura elevada")).toBeNull();
+  });
 });
