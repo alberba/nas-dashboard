@@ -151,6 +151,7 @@ export const routeManifest = {
   "renovate/progress": { GET: "read" },
   overview: { GET: "read" },
   "container-history": { GET: "read" },
+  "containers-history": { GET: "read" },
   presence: { POST: exempt("Latido de la pestaña visible, no actúa sobre nada") },
   action: { POST: perItem(actionPolicies) },
   files: { GET: "read" },

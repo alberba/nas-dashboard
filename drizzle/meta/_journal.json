@@ -78,6 +78,13 @@
       "when": 1795860558509,
       "tag": "0010_history_rollups",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797187915019,
+      "tag": "0011_storage_history",
+      "breakpoints": true
     }
   ]
 }

@@ -145,6 +145,7 @@ export const sampleRollups = pgTable(
     readAwait: doublePrecision(),
     writeAwait: doublePrecision(),
     utilization: doublePrecision(),
+    storage: doublePrecision(),
   },
   (t) => [
     primaryKey({ columns: [t.hostId, t.bucket] }),

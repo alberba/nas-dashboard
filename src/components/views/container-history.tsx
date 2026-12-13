@@ -1,33 +1,61 @@
 "use client";
-import { useEffect, useState } from "react";
-import type { ContainerHistoryPoint, Overview } from "@/lib/types";
+import { useEffect, useMemo, useState } from "react";
+import type { Overview } from "@/lib/types";
 import { Chart } from "../chart";
 import { Panel } from "../ui";
 import styles from "./overview.module.css";
-import { SeriesKey, describeChart } from "./shared";
-import type { History, Series } from "./series";
+import {
+  containerColor,
+  formatSeries,
+  pivotContainers,
+  rankedContainers,
+  type ContainerHistoryRow,
+  type Series,
+} from "./series";
 
-const cpu: Series = {
-  field: "containerCpu",
-  label: "CPU",
-  color: "var(--accent)",
-};
-const memory: Series = {
-  field: "containerMemory",
-  label: "RAM",
-  color: "var(--lilac)",
-};
-const received: Series = {
-  field: "containerRx",
-  label: "Entrada",
-  color: "var(--gain)",
-};
-const sent: Series = {
-  field: "containerTx",
-  label: "Salida",
-  color: "var(--peach)",
-};
+/** Spoken summary of a stacked chart: the total is what the layers add up to. */
+function stackedDescription(points: ReturnType<typeof pivotContainers>, series: Series[]) {
+  if (!series.length) return "Ningún contenedor coincide con el filtro";
+  const totals = points
+    .map((point) =>
+      series.reduce((sum, s) => {
+        const value = point[s.field];
+        return sum + (typeof value === "number" && Number.isFinite(value) ? value : 0);
+      }, 0),
+    )
+    .filter((_, i) =>
+      series.some((s) => typeof points[i][s.field] === "number"),
+    );
+  if (!totals.length) return "Sin datos de contenedores en este periodo";
+  const average = totals.reduce((a, b) => a + b, 0) / totals.length;
+  const peak = Math.max(...totals);
+  return `${series.length} contenedores apilados: total medio ${formatSeries(series[0].field, average, series[0].kind)}, pico ${formatSeries(series[0].field, peak, series[0].kind)}`;
+}
 
+const dockerCharts = [
+  { id: "containers-cpu", metric: "cpu", title: "Uso de CPU de Docker" },
+  { id: "containers-memory", metric: "memory", title: "Uso de memoria de Docker" },
+] as const;
+
+function stackedSeries(
+  points: ReturnType<typeof pivotContainers>,
+  metric: (typeof dockerCharts)[number]["metric"],
+  filter: string,
+): Series[] {
+  const names = rankedContainers(points, metric, filter);
+  return names.map((name, rank) => ({
+    field: `${metric}:${name}`,
+    label: name,
+    color: containerColor(rank, names.length),
+    kind: metric === "cpu" ? ("percent" as const) : ("bytes" as const),
+  }));
+}
+
+/**
+ * Docker containers, Beszel-style: every container stacked into CPU and
+ * memory charts side by side, heaviest at the bottom, with a name filter.
+ * The per-container endpoint stays for other callers.
+ */
 export function ContainerHistoryPanel({
   data,
   range,
@@ -35,109 +63,84 @@ export function ContainerHistoryPanel({
   data: Overview;
   range: string;
 }) {
-  const running = (data.latest?.containers ?? []).filter(
-    (container) => container.state === "running",
-  );
-  const first = running[0]?.name ?? "";
-  const [selected, setSelected] = useState("");
-  const [history, setHistory] = useState<ContainerHistoryPoint[]>([]);
+  const [rows, setRows] = useState<ContainerHistoryRow[]>([]);
   const [error, setError] = useState(false);
-  const active = selected || first;
+  const [filter, setFilter] = useState("");
 
   useEffect(() => {
-    if (!active) return;
     const controller = new AbortController();
     fetch(
-      `/api/container-history?host=${encodeURIComponent(data.host.id)}&name=${encodeURIComponent(active)}&range=${range}`,
+      `/api/containers-history?host=${encodeURIComponent(data.host.id)}&range=${range}`,
       { signal: controller.signal },
     )
       .then((response) => {
-        if (!response.ok) throw new Error("container history");
+        if (!response.ok) throw new Error("containers history");
         return response.json();
       })
       .then((body) => {
-        setHistory(body.history ?? []);
+        setRows(body.history ?? []);
         setError(false);
       })
       .catch(() => {
         if (!controller.signal.aborted) {
-          setHistory([]);
+          setRows([]);
           setError(true);
         }
       });
     return () => controller.abort();
-  }, [active, data.host.id, range]);
+  }, [data.host.id, range]);
 
-  const points: History = history.map((point) => ({
-    at: point.at,
-    containerCpu: point.cpu,
-    containerMemory: point.memory,
-    containerRx: point.rx,
-    containerTx: point.tx,
-  }));
+  const points = useMemo(() => pivotContainers(rows), [rows]);
 
   return (
     <Panel
       id="containers-history-title"
       title="Contenedores"
       tools={
-        <select
-          aria-label="Contenedor"
-          value={active}
-          onChange={(event) => setSelected(event.target.value)}
-          className={styles.containerSelect}
-        >
-          {running.map((container) => (
-            <option key={container.name} value={container.name}>
-              {container.name}
-            </option>
-          ))}
-        </select>
+        <input
+          type="search"
+          aria-label="Filtrar contenedores"
+          placeholder="Filtrar…"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+          className={styles.containerFilter}
+          data-container-filter=""
+        />
       }
     >
-      {running.length ? (
+      {points.length ? (
         <div className={styles.historyGrid} data-container-history="">
-          <div className={styles.chartCell}>
-            <div className={styles.seriesKeys}>
-              <SeriesKey history={points} series={cpu} />
-            </div>
-            <Chart
-              id="container-cpu"
-              history={points}
-              series={[cpu]}
-              description={describeChart(points, [cpu], range)}
-            />
-          </div>
-          <div className={styles.chartCell}>
-            <div className={styles.seriesKeys}>
-              <SeriesKey history={points} series={memory} />
-            </div>
-            <Chart
-              id="container-memory"
-              history={points}
-              series={[memory]}
-              description={describeChart(points, [memory], range)}
-            />
-          </div>
-          <div className={styles.chartCell}>
-            <div className={styles.seriesKeys}>
-              <SeriesKey history={points} series={received} measure="peak" />
-              <SeriesKey history={points} series={sent} measure="peak" />
-            </div>
-            <Chart
-              id="container-network"
-              history={points}
-              series={[received, sent]}
-              description={describeChart(points, [received, sent], range)}
-            />
-          </div>
+          {dockerCharts.map((chart) => {
+            const series = stackedSeries(points, chart.metric, filter);
+            return (
+              <div
+                className={styles.chartCell}
+                data-container-chart={chart.metric}
+                key={chart.id}
+              >
+                <div>
+                  <h3 className={styles.chartTitle}>{chart.title}</h3>
+                </div>
+                <Chart
+                  id={chart.id}
+                  history={points}
+                  series={series}
+                  stacked
+                  large
+                  description={stackedDescription(points, series)}
+                />
+              </div>
+            );
+          })}
         </div>
       ) : (
-        <p className={styles.emptyNote}>Sin contenedores en ejecución.</p>
+        <p className={styles.emptyNote} data-container-history="">
+          Sin datos de contenedores en este periodo.
+        </p>
       )}
       {error && (
         <p className={styles.emptyNote} data-container-history-error="">
-          No se pudo leer el histórico de este contenedor.
+          No se pudo leer el histórico de contenedores.
         </p>
       )}
     </Panel>

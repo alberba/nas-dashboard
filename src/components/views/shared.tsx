@@ -92,6 +92,7 @@ export function SeriesKey({
         {formatSeries(
           series.field,
           measure === "peak" ? summary.peak : summary.average,
+          series.kind,
         )}
       </span>
     </span>

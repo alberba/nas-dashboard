@@ -38,6 +38,7 @@ const OVERVIEW_COLUMNS = [
   "readAwait",
   "writeAwait",
   "utilization",
+  "storage",
 ] as const;
 
 type Row = Record<string, unknown>;
@@ -63,6 +64,11 @@ async function seedSamples(executor: Executor, hostId: string, days: number) {
         'latency', CASE WHEN gap THEN NULL ELSE jsonb_build_object(
           'readMs', (g % 7) * 0.5, 'writeMs', (g % 5) * 0.75, 'utilization', (g % 17) * 5) END),
       'load', jsonb_build_array((g % 19) / 4.0, (g % 23) / 5.0, (g % 31) / 6.0),
+      'disks', jsonb_build_array(
+        jsonb_build_object('name', 'Volumen 1', 'root', '/volume1', 'total', 1000,
+          'used', 400 + (g % 50) * 10, 'free', 600 - (g % 50) * 10),
+        jsonb_build_object('name', 'Volumen 2', 'root', '/volume2', 'total', 2000,
+          'used', 500 + (g % 80) * 10, 'free', 1500 - (g % 80) * 10)),
       'containers', jsonb_build_array(
         jsonb_build_object('name', 'alpha', 'cpu', (g % 21) * 1.5, 'memory', 100 + (g % 33) * 4,
           'network', jsonb_build_object('rx', g % 61, 'tx', g % 43)),
@@ -104,11 +110,15 @@ async function rawOverview(
           avg((data->'load'->>2)::float) AS "load15",
           avg((data->'io'->'latency'->>'readMs')::float) AS "readAwait",
           avg((data->'io'->'latency'->>'writeMs')::float) AS "writeAwait",
-          avg((data->'io'->'latency'->>'utilization')::float) AS "utilization"
+          avg((data->'io'->'latency'->>'utilization')::float) AS "utilization",
+          avg((SELECT sum((d->>'used')::float) / nullif(sum((d->>'total')::float), 0) * 100
+            FROM jsonb_array_elements(
+              CASE WHEN jsonb_typeof(data->'disks') = 'array'
+                THEN data->'disks' ELSE '[]'::jsonb END) d)) AS storage
           FROM samples WHERE "hostId" = ${hostId} AND at > now() - make_interval(secs => ${seconds}) GROUP BY 1)
         SELECT series.at, grouped.cpu, grouped.memory, grouped.swap, grouped.rx, grouped.tx,
           grouped."ioRead", grouped."ioWrite", grouped."load1", grouped."load5", grouped."load15",
-          grouped."readAwait", grouped."writeAwait", grouped."utilization"
+          grouped."readAwait", grouped."writeAwait", grouped."utilization", grouped.storage
         FROM series LEFT JOIN grouped USING(at) ORDER BY series.at`);
   return result.rows as Row[];
 }
@@ -333,6 +343,31 @@ describe.skipIf(!baseUrl)("history rollups", () => {
     },
   );
 
+  it("equivale: el historial de todos los contenedores coincide por contenedor con su agregación cruda", async () => {
+    const [seconds, bucket] = HISTORY_RANGES["7d"];
+    const rows = await rollups.readContainersHistory(db, "nas-home", "7d");
+    expect(new Set(rows.map((row) => row.container))).toEqual(new Set(["alpha", "beta"]));
+    for (const name of ["alpha", "beta"]) {
+      const mine = rows.filter((row) => row.container === name);
+      const oracle = await rawContainer(db, "nas-home", name, seconds, bucket);
+      expect(mine).toHaveLength(oracle.length);
+      mine.forEach((row, index) => {
+        expect(instant(row.at)).toBe(instant(oracle[index].at));
+        // The first bucket is partial in the raw query and whole in the
+        // rollup, as in expectEquivalent.
+        if (index === 0) return;
+        for (const column of CONTAINER_COLUMNS) {
+          if (oracle[index][column] === null) expect(row[column]).toBeNull();
+          else expect(Number(row[column])).toBeCloseTo(Number(oracle[index][column]), 6);
+        }
+      });
+    }
+    const response = await api("/api/containers-history?host=nas-home&range=7d");
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.history).toHaveLength(rows.length);
+  });
+
   it("equivale: un contenedor ausente en algunos cubos da huecos nulos, no ceros", async () => {
     // `beta` is missing from one bucket in three, `alpha` from none.
     const beta = await rollups.readContainerHistory(db, "nas-home", "beta", "7d");
@@ -371,6 +406,7 @@ describe.skipIf(!baseUrl)("history rollups", () => {
     expect(route).not.toContain("FROM samples");
     expect(route).toContain("readHistory");
     expect(route).toContain("readContainerHistory");
+    expect(route).toContain("readContainersHistory");
   });
 
   async function rollupContents() {

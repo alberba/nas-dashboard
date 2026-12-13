@@ -28,7 +28,11 @@ import {
 } from "./shared";
 import type { Series } from "./series";
 
-const charts: { series: Series[]; measure: "average" | "peak" }[] = [
+const charts: {
+  series: Series[];
+  measure: "average" | "peak";
+  stacked?: boolean;
+}[] = [
   {
     series: [{ field: "cpu", label: "CPU", color: "var(--accent)" }],
     measure: "average",
@@ -50,10 +54,17 @@ const charts: { series: Series[]; measure: "average" | "peak" }[] = [
   },
   {
     series: [
-      { field: "rx", label: "Red · entrada", color: "var(--gain)" },
-      { field: "tx", label: "Red · salida", color: "var(--peach)" },
+      { field: "rx", label: "Ancho de banda · entrada", color: "var(--gain)" },
+      { field: "tx", label: "Ancho de banda · salida", color: "var(--peach)" },
     ],
     measure: "peak",
+    stacked: true,
+  },
+  {
+    series: [
+      { field: "storage", label: "Almacenamiento", color: "var(--gain)" },
+    ],
+    measure: "average",
   },
   {
     series: [
@@ -61,6 +72,7 @@ const charts: { series: Series[]; measure: "average" | "peak" }[] = [
       { field: "ioWrite", label: "Disco · escritura", color: "var(--peach)" },
     ],
     measure: "peak",
+    stacked: true,
   },
   {
     series: [
@@ -167,7 +179,7 @@ export function ResourcesView({
         tools={<Range value={range} set={setRange} />}
       >
         <div className={styles.historyGrid}>
-          {charts.map(({ series, measure }) => (
+          {charts.map(({ series, measure, stacked }) => (
             <div className={styles.chartCell} key={series[0].field}>
               <div className={styles.seriesKeys}>
                 {series.map((item) => (
@@ -183,6 +195,7 @@ export function ResourcesView({
                 id={series[0].field}
                 history={data.history}
                 series={series}
+                stacked={stacked}
                 description={describeChart(data.history, series, range)}
               />
             </div>

@@ -42,7 +42,7 @@ export type HistoryRow = Record<string, unknown>;
 const ORIGIN = sql`timestamp '2000-01-01'`;
 const interval = (seconds: number) => sql`make_interval(secs => ${seconds})`;
 
-/** The 13 overview columns, in the order of the response. */
+/** The 14 overview columns, in the order of the response. */
 const OVERVIEW_COLUMNS = [
   "cpu",
   "memory",
@@ -57,6 +57,7 @@ const OVERVIEW_COLUMNS = [
   "readAwait",
   "writeAwait",
   "utilization",
+  "storage",
 ] as const;
 const CONTAINER_COLUMNS = ["cpu", "memory", "rx", "tx"] as const;
 
@@ -83,7 +84,11 @@ const sampleAverages = sql`
   avg((data->'load'->>2)::float) AS "load15",
   avg((data->'io'->'latency'->>'readMs')::float) AS "readAwait",
   avg((data->'io'->'latency'->>'writeMs')::float) AS "writeAwait",
-  avg((data->'io'->'latency'->>'utilization')::float) AS "utilization"`;
+  avg((data->'io'->'latency'->>'utilization')::float) AS "utilization",
+  avg((SELECT sum((d->>'used')::float) / nullif(sum((d->>'total')::float), 0) * 100
+    FROM jsonb_array_elements(
+      CASE WHEN jsonb_typeof(data->'disks') = 'array'
+        THEN data->'disks' ELSE '[]'::jsonb END) d)) AS storage`;
 
 const series = (seconds: number, bucket: number) => sql`
   SELECT generate_series(
@@ -93,7 +98,7 @@ const series = (seconds: number, bucket: number) => sql`
 const overviewSelect = sql`
   SELECT series.at, grouped.cpu, grouped.memory, grouped.swap, grouped.rx, grouped.tx,
     grouped."ioRead", grouped."ioWrite", grouped."load1", grouped."load5", grouped."load15",
-    grouped."readAwait", grouped."writeAwait", grouped."utilization"
+    grouped."readAwait", grouped."writeAwait", grouped."utilization", grouped.storage
   FROM series LEFT JOIN grouped USING(at) ORDER BY series.at`;
 
 const containerSelect = sql`
@@ -318,6 +323,77 @@ export async function readContainerHistory(
       select: containerSelect,
     }),
   );
+  return result.rows as HistoryRow[];
+}
+
+async function rawAllContainersHistory(
+  executor: HistoryExecutor,
+  hostId: string,
+  seconds: number,
+  bucket: number,
+) {
+  const result = await executor.execute(sql`
+    WITH series AS (${series(seconds, bucket)}),
+    containers AS (
+      SELECT DISTINCT c->>'name' AS container FROM samples s ${containerElements}
+      WHERE s."hostId" = ${hostId} AND s.at > now() - ${interval(seconds)}
+        AND c->>'name' IS NOT NULL),
+    grouped AS (SELECT date_bin(${interval(bucket)}, s.at, ${ORIGIN}) AS at,
+      c->>'name' AS container,
+      avg((c->>'cpu')::float) AS cpu,
+      avg((c->>'memory')::float) AS memory,
+      avg((c->'network'->>'rx')::float) AS rx,
+      avg((c->'network'->>'tx')::float) AS tx
+      FROM samples s ${containerElements}
+      WHERE s."hostId" = ${hostId}
+        AND s.at > now() - ${interval(seconds)}
+        AND c->>'name' IS NOT NULL
+      GROUP BY 1, 2)
+    SELECT series.at, containers.container, grouped.cpu, grouped.memory, grouped.rx, grouped.tx
+    FROM series CROSS JOIN containers
+    LEFT JOIN grouped ON grouped.at = series.at AND grouped.container = containers.container
+    ORDER BY series.at, containers.container`);
+  return result.rows as HistoryRow[];
+}
+
+/**
+ * Every container of one host on one range (the stacked Docker charts):
+ * one row per bucket and container, null where a container is absent from
+ * a bucket. Same range policy as `readContainerHistory`.
+ */
+export async function readContainersHistory(
+  executor: HistoryExecutor,
+  hostId: string,
+  range: HistoryRange,
+): Promise<HistoryRow[]> {
+  const [seconds, bucket] = HISTORY_RANGES[range];
+  if (range !== "7d" && range !== "30d")
+    return rawAllContainersHistory(executor, hostId, seconds, bucket);
+  const stored = bucket === ROLLUP_BUCKET_SECONDS;
+  const measures = stored
+    ? columnList(CONTAINER_COLUMNS)
+    : sql.join(
+        CONTAINER_COLUMNS.map(
+          (name) =>
+            sql`sum(${quoted(name)} * n) / nullif(sum(n) FILTER (WHERE ${quoted(name)} IS NOT NULL), 0) AS ${quoted(name)}`,
+        ),
+        sql`, `,
+      );
+  const result = await executor.execute(sql`
+    WITH series AS (${series(seconds, bucket)}),
+    containers AS (
+      SELECT DISTINCT container FROM container_rollups
+      WHERE "hostId" = ${hostId}
+        AND bucket >= date_bin(${interval(bucket)}, now() - ${interval(seconds)}, ${ORIGIN})),
+    grouped AS (SELECT date_bin(${interval(bucket)}, bucket, ${ORIGIN}) AS at, container, ${measures}
+      FROM container_rollups
+      WHERE "hostId" = ${hostId}
+        AND bucket >= date_bin(${interval(bucket)}, now() - ${interval(seconds)}, ${ORIGIN})
+      ${stored ? sql`` : sql`GROUP BY 1, 2`})
+    SELECT series.at, containers.container, grouped.cpu, grouped.memory, grouped.rx, grouped.tx
+    FROM series CROSS JOIN containers
+    LEFT JOIN grouped ON grouped.at = series.at AND grouped.container = containers.container
+    ORDER BY series.at, containers.container`);
   return result.rows as HistoryRow[];
 }
 
