@@ -513,6 +513,7 @@ export type Overview = {
     readAwait?: number | null;
     writeAwait?: number | null;
     utilization?: number | null;
+    storage?: number | null;
   }[];
   settings: Settings;
 };

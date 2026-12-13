@@ -1773,8 +1773,8 @@ describe.skipIf(!baseUrl)("history rollups migration 0010", () => {
       expect(await rollupsPresent(client)).toEqual(rollupTables);
 
       // The tables, their columns, nullability and indexes match the snapshot.
-      const current = snapshot("0010_history_rollups");
-      expect(current.prevId).toBe(snapshot("0009_ingest_events").id);
+      const current = snapshot("0011_storage_history");
+      expect(current.prevId).toBe(snapshot("0010_history_rollups").id);
       for (const table of rollupTables) {
         const expected = current.tables[`public.${table}`];
         expect(expected).toBeDefined();
@@ -1838,10 +1838,11 @@ describe.skipIf(!baseUrl)("history rollups migration 0010", () => {
     const client = new Client({ connectionString: context.url });
     await client.connect();
     try {
-      await migrateAll(client);
+      // Scoped to 0010: since 0011 landed, 0010 is no longer the last advance.
+      await migrateThrough(client, 10);
       const before = await seedBefore0010(client);
       // The guard reads the real `when` of the 0010 entry, never a guess.
-      const last = journal().entries.at(-1)!;
+      const last = journal().entries.find((entry) => entry.idx === 10)!;
       expect(last.tag).toBe("0010_history_rollups");
       expect((await journalWhens(client)).at(-1)).toBe(last.when);
       expect(readFileSync("scripts/rollback/0010_history_rollups.sql", "utf8")).toContain(
@@ -1852,17 +1853,21 @@ describe.skipIf(!baseUrl)("history rollups migration 0010", () => {
 
       expect(await rollupsPresent(client)).toEqual([null, null]);
       expect(await journalWhens(client)).toEqual(
-        journal().entries.slice(0, -1).map((entry) => entry.when),
+        journal()
+          .entries.filter((entry) => entry.idx < 10)
+          .map((entry) => entry.when),
       );
       expect((await client.query("SELECT * FROM samples ORDER BY id")).rows).toEqual(
         before.samples,
       );
 
-      await migrateAll(client);
+      await migrateThrough(client, 10);
 
       expect(await rollupsPresent(client)).toEqual(rollupTables);
       expect(await journalWhens(client)).toEqual(
-        journal().entries.map((entry) => entry.when),
+        journal()
+          .entries.filter((entry) => entry.idx <= 10)
+          .map((entry) => entry.when),
       );
       expect((await client.query("SELECT * FROM samples ORDER BY id")).rows).toEqual(
         before.samples,
@@ -1881,11 +1886,11 @@ describe.skipIf(!baseUrl)("history rollups migration 0010", () => {
     const client = new Client({ connectionString: context.url });
     await client.connect();
     try {
-      await migrateAll(client);
+      await migrateThrough(client, 10);
       await client.query(
         `INSERT INTO sample_rollups ("hostId", bucket, n) VALUES ('nas-home', '2026-01-01 00:00', 3)`,
       );
-      const future = journal().entries.at(-1)!.when + 1;
+      const future = journal().entries.find((entry) => entry.idx === 10)!.when + 1;
       await client.query(
         `INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('future-migration', $1)`,
         [future],
@@ -1904,9 +1909,107 @@ describe.skipIf(!baseUrl)("history rollups migration 0010", () => {
       const rows = await client.query(`SELECT count(*)::int AS count FROM sample_rollups`);
       expect(rows.rows[0].count).toBe(1);
       expect(await journalWhens(client)).toEqual([
-        ...journal().entries.map((entry) => entry.when),
+        ...journal()
+          .entries.filter((entry) => entry.idx <= 10)
+          .map((entry) => entry.when),
         future,
       ]);
+    } finally {
+      await client.end();
+      await dropTestDatabase(context);
+    }
+  });
+});
+
+describe.skipIf(!baseUrl)("storage migration 0011", () => {
+  async function journalWhens(client: Client) {
+    const { rows } = await client.query<{ created_at: string }>(
+      "SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY id",
+    );
+    return rows.map((row) => Number(row.created_at));
+  }
+
+  async function storageColumn(client: Client) {
+    const { rows } = await client.query<{ is_nullable: string }>(
+      `SELECT is_nullable FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'sample_rollups'
+         AND column_name = 'storage'`,
+    );
+    return rows[0] ?? null;
+  }
+
+  async function runRollback0011(client: Client) {
+    await client.query(
+      readFileSync("scripts/rollback/0011_storage_history.sql", "utf8"),
+    );
+  }
+
+  it("rehearses 0011 → rollback → 0011 and leaves the rollup rows untouched", async () => {
+    const context = await createTestDatabase(baseUrl!);
+    const client = new Client({ connectionString: context.url });
+    await client.connect();
+    try {
+      await migrateAll(client);
+      await client.query(
+        `INSERT INTO sample_rollups ("hostId", bucket, n, storage)
+         VALUES ('nas-home', '2026-01-01 00:00', 3, 42.5)`,
+      );
+      const last = journal().entries.at(-1)!;
+      expect(last.tag).toBe("0011_storage_history");
+      expect((await journalWhens(client)).at(-1)).toBe(last.when);
+      expect(
+        readFileSync("scripts/rollback/0011_storage_history.sql", "utf8"),
+      ).toContain(String(last.when));
+      expect(await storageColumn(client)).toEqual({ is_nullable: "YES" });
+
+      await runRollback0011(client);
+
+      expect(await storageColumn(client)).toBeNull();
+      const rows = await client.query(
+        `SELECT count(*)::int AS count, max(n) AS n FROM sample_rollups`,
+      );
+      expect(rows.rows[0]).toEqual({ count: 1, n: 3 });
+      expect(await journalWhens(client)).toEqual(
+        journal()
+          .entries.slice(0, -1)
+          .map((entry) => entry.when),
+      );
+
+      await migrateAll(client);
+
+      expect(await storageColumn(client)).toEqual({ is_nullable: "YES" });
+      const again = await client.query("SELECT storage FROM sample_rollups");
+      expect(again.rows).toEqual([{ storage: null }]);
+      expect(await journalWhens(client)).toEqual(
+        journal().entries.map((entry) => entry.when),
+      );
+    } finally {
+      await client.end();
+      await dropTestDatabase(context);
+    }
+  });
+
+  it("refuses to run when 0011 is not the last applied advance", async () => {
+    const context = await createTestDatabase(baseUrl!);
+    const client = new Client({ connectionString: context.url });
+    await client.connect();
+    try {
+      await migrateAll(client);
+      const future = journal().entries.at(-1)!.when + 1;
+      await client.query(
+        `INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('future-migration', $1)`,
+        [future],
+      );
+
+      let message = "";
+      try {
+        await runRollback0011(client);
+      } catch (error) {
+        message = (error as Error).message;
+        await client.query("ROLLBACK");
+      }
+      expect(message).toContain("no es el último avance");
+      expect(await storageColumn(client)).toEqual({ is_nullable: "YES" });
     } finally {
       await client.end();
       await dropTestDatabase(context);

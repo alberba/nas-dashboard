@@ -144,7 +144,7 @@ Icono en su color, título en Unbounded `21px`, lista de consecuencias con icono
 - **Rollback**: avisa de que no deshace migraciones de base de datos.
 
 ### Gráficas
-Línea de `2px` con área al 14 %, dos o tres líneas guía en `--line`, eje temporal en `--muted`. Cada panel de gráfica muestra en su cabecera el punto de la serie, el nombre y un valor resumen (`media 13 %`, `pico 38 MB/s`). Selector de periodo `1h · 6h · 24h · 7d · 30d`. `role="img"` con una descripción de lo que muestra.
+Estilo Beszel sobre los tokens del hub: curvas suaves, escala automática con ticks «bonitos» etiquetados a la izquierda (4–5 líneas guía en `--line`) y 6–8 marcas temporales abajo en `--muted`. El área se rellena al 24 % (una serie) o 18 % (varias solapadas), con línea de `2px`. Al pasar el ratón —o con ←/→ sobre la gráfica enfocada— aparecen la línea guía, un punto por serie y una tarjeta oscura anclada a la posición: fecha, filas ordenadas de mayor a menor con pastilla de color, nombre y valor, y una fila `Total` separada si la gráfica es apilada. El apilado (capas al 34 % con línea de `1,4px`, la serie mayor abajo) se usa solo cuando las series suman un total: contenedores, red entrada+salida y disco lectura+escritura. Con más de seis series —los contenedores— la paleta es espectral `hsl` por rango (la mayor en rojo, barriendo el espectro); el color nunca va solo porque la tarjeta siempre nombra cada serie. Cada panel muestra en su cabecera el punto de la serie, el nombre y un valor resumen (`media 13 %`, `pico 38 MB/s`). Selector de periodo `1h · 6h · 24h · 7d · 30d`. `role="img"` con una descripción de lo que muestra.
 
 ## Vocabulario de estados
 

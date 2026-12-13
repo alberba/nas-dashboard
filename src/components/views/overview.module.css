@@ -365,6 +365,23 @@
   min-block-size: 2.25rem;
   font-size: 0.8rem;
 }
+.containerFilter {
+  inline-size: min(13rem, 100%);
+  min-block-size: 2.25rem;
+  padding-inline: 0.9rem;
+  border: 1px solid var(--ctrl-line);
+  border-radius: 999px;
+  background: var(--panel2);
+  color: var(--text);
+  font-size: 0.8rem;
+}
+.containerFilter::placeholder {
+  color: var(--muted);
+}
+.chartTitle {
+  font-size: 1.05rem;
+  font-weight: 800;
+}
 
 @container (inline-size < 36rem) {
   /* Segmented controls take the whole width in equal columns. */

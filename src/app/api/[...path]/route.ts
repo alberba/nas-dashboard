@@ -70,7 +70,11 @@ import {
   relatePullRequests,
 } from "@/lib/github";
 import { projectDigestOverview, type DigestOverview } from "@/lib/digest-runs";
-import { readContainerHistory, readHistory } from "@/lib/history-rollups";
+import {
+  readContainerHistory,
+  readContainersHistory,
+  readHistory,
+} from "@/lib/history-rollups";
 import { deployProgressForHost } from "@/lib/deploy-progress";
 import { mergeRenovatePullRequest } from "@/lib/renovate-merge";
 import type { Metrics, RenovateContainer, Settings } from "@/lib/types";
@@ -532,6 +536,22 @@ async function handle(
       return json({
         host: publicHost(host),
         name: name.data,
+        history,
+      });
+    }
+    if (route === "containers-history" && !mutation) {
+      const hosts = getHosts();
+      const host = resolveHost(
+        hosts,
+        request.nextUrl.searchParams.get("host"),
+      );
+      const range = z
+        .enum(["1h", "6h", "24h", "7d", "30d"])
+        .catch("1h")
+        .parse(request.nextUrl.searchParams.get("range"));
+      const history = await readContainersHistory(db, host.id, range);
+      return json({
+        host: publicHost(host),
         history,
       });
     }

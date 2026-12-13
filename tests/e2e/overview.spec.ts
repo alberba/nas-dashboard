@@ -38,6 +38,18 @@ const containerHistory = Array.from({ length: 13 }, (_, i) => ({
   rx: 1_000 * i,
   tx: 100 * i,
 }));
+const containerRows = containerHistory.flatMap((point) => [
+  { at: point.at, container: "jellyfin", cpu: point.cpu, memory: point.memory, rx: point.rx, tx: point.tx },
+  {
+    at: point.at,
+    container: "qbittorrent",
+    cpu: point.cpu === null ? null : point.cpu * 3,
+    memory: point.memory === null ? null : point.memory * 2,
+    rx: point.rx,
+    tx: point.tx,
+  },
+  { at: point.at, container: "radarr", cpu: 0.2, memory: 0.1 * GB, rx: 100, tx: 50 },
+]);
 const history = Array.from({ length: 13 }, (_, i) => ({
   at: new Date(start + i * 5 * 60 * 1000).toISOString(),
   cpu: i === 4 ? null : 10 + i,
@@ -53,6 +65,7 @@ const history = Array.from({ length: 13 }, (_, i) => ({
   readAwait: i === 4 ? null : 1 + i / 10,
   writeAwait: i === 4 ? null : 2 + i / 10,
   utilization: i === 4 ? null : 5 + i,
+  storage: i === 4 ? null : 55 + i,
 }));
 
 const host = { id: "nas-home", name: "NAS-HOME", role: "instance" };
@@ -256,9 +269,9 @@ async function open(page: Page, path = "/") {
     ranges.push(new URL(route.request().url()).searchParams.get("range") ?? "");
     return route.fulfill({ json: overview });
   });
-  await page.route("**/api/container-history*", (route) =>
+  await page.route("**/api/containers-history*", (route) =>
     route.fulfill({
-      json: { host: host, name: "jellyfin", history: containerHistory },
+      json: { host: host, history: containerRows },
     }),
   );
   await page.goto(path);
@@ -327,7 +340,7 @@ test("summary shows the activity chart, the busiest services and the open alerts
   await expect(page.locator('[data-view="maintenance"]')).toBeVisible();
 });
 
-test("resources shows current values, six described charts and the hardware tables", async ({
+test("resources shows current values, seven described charts and the hardware tables", async ({
   page,
 }) => {
   const ranges = await open(page, "/?view=resources");
@@ -340,7 +353,7 @@ test("resources shows current values, six described charts and the hardware tabl
   const charts = view.locator(
     'section[aria-labelledby="history-title"] [data-chart]',
   );
-  await expect(charts).toHaveCount(6);
+  await expect(charts).toHaveCount(7);
   const descriptions = new Set<string | null>();
   for (const chart of await charts.all()) {
     const image = chart.getByRole("img");
@@ -349,7 +362,7 @@ test("resources shows current values, six described charts and the hardware tabl
     descriptions.add(await image.getAttribute("aria-label"));
   }
   // Each description is built from its own series, so no two are alike.
-  expect(descriptions.size).toBe(6);
+  expect(descriptions.size).toBe(7);
 
   await expect(view.locator("[data-cpu-core]")).toHaveCount(8);
   await expect(view.locator("[data-cpu-breakdown]")).toBeVisible();
@@ -360,13 +373,19 @@ test("resources shows current values, six described charts and the hardware tabl
   await expect(view.locator('[data-raid="md1"]')).toBeVisible();
   await expect(view.locator("[data-system]")).toBeVisible();
   await expect(view.locator("[data-container-history]")).toBeVisible();
-  await expect(
-    view.locator('select[aria-label="Contenedor"] option'),
-  ).toHaveCount(6);
+  await expect(view.locator("[data-container-filter]")).toBeVisible();
   await expect(
     view.locator("[data-container-history] [data-chart]"),
-  ).toHaveCount(3);
-  await expect(view.locator('[data-chart="container-cpu"]')).toBeVisible();
+  ).toHaveCount(2);
+  const dockerCpu = view.locator('[data-chart="containers-cpu"]');
+  await expect(dockerCpu).toBeVisible();
+  await expect(dockerCpu).toHaveAttribute("data-series", "3");
+  await expect(dockerCpu).toHaveAttribute("data-stacked", "true");
+  await expect(view.locator('[data-chart="containers-memory"]')).toBeVisible();
+  await view.locator("[data-container-filter]").fill("jelly");
+  await expect(dockerCpu).toHaveAttribute("data-series", "1");
+  await view.locator("[data-container-filter]").fill("");
+  await expect(dockerCpu).toHaveAttribute("data-series", "3");
 
 
 
