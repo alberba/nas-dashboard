@@ -1492,7 +1492,7 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
         title: "Nueva ya cerrada",
       }),
       pushed: await digestEpisode({
-        key: "temperature",
+        key: "condition:pushed",
         at: DIGEST_PERIOD_START + 6 * HOUR,
         channel: "push",
         title: "Aviso entregado por push",
