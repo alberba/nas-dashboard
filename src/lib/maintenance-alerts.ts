@@ -70,6 +70,27 @@ function count(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+/**
+ * Wear the operator already knows about. The panel shows it, but it only
+ * notifies through `disk-pending-increase`, when the count grows.
+ */
+const standingDiskIssues = new Set([
+  "pending_sectors",
+  "pending_increase",
+  "uncorrectable_sectors",
+  "self_test_failed",
+]);
+
+function onlyStandingIssues(disk: unknown): boolean {
+  return (
+    record(disk) &&
+    disk.status === "watch" &&
+    Array.isArray(disk.issues) &&
+    disk.issues.length > 0 &&
+    disk.issues.every((issue) => standingDiskIssues.has(issue))
+  );
+}
+
 function diskReason(disk: unknown): string {
   if (!record(disk)) return "disco: unknown";
   const pending = count(disk.pendingSectors);
@@ -121,7 +142,8 @@ export function maintenanceAlertSignals(
         record(disk) && typeof disk.status === "string" ? disk.status : null;
       const unhealthy = devices.filter(
         (disk) =>
-          status(disk) === "watch" || status(disk) === "fail",
+          (status(disk) === "watch" && !onlyStandingIssues(disk)) ||
+          status(disk) === "fail",
       );
       const failing = unhealthy.length > 0;
       const critical = unhealthy.some((disk) => status(disk) === "fail");
@@ -145,8 +167,7 @@ export function maintenanceAlertSignals(
           severity: critical ? "critical" : "warning",
         });
       }
-      // Growth is its own episode: `disk-health` stays open for as long as a
-      // worn disk has pending sectors, so it could never announce a new rise.
+      // Growth is its own episode, so each new rise can notify again.
       // Agents that do not report the count carry no evidence either way.
       const growing = devices.flatMap((disk) => {
         if (!record(disk)) return [];
