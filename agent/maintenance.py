@@ -721,11 +721,14 @@ class HostReader:
         return result
 
     def reboot(self):
+        # A missing flag only means "no reboot" when a package that writes it is
+        # installed; unattended-upgrades does so on servers without the notifier.
         script = (
             "if [ -e /var/run/reboot-required ] || [ -e /run/reboot-required ]; "
             "then echo required; "
             "elif command -v dpkg-query >/dev/null 2>&1 && "
-            "dpkg-query -W -f='${Status}' update-notifier-common 2>/dev/null "
+            "dpkg-query -W -f='${Status}\\n' update-notifier-common "
+            "unattended-upgrades 2>/dev/null "
             "| grep -q 'install ok installed'; "
             "then echo available; else echo unavailable; fi"
         )
