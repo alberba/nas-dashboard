@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 SCAN_TIMEOUT = 15
 READ_TIMEOUT = 15
@@ -13,6 +14,8 @@ NVME_FAIL_TEMPERATURE = 85
 WEAR_WARN_PERCENT = 90
 WEAR_FAIL_PERCENT = 100
 DEFAULT_REALLOCATED_THRESHOLD = 0
+# A growth stays reported this long, so the hub opens one episode per burst.
+PENDING_INCREASE_WINDOW = 24 * 60 * 60
 
 DEVICE_PATH = re.compile(r"^/dev/(sd[a-z]+|nvme\d+(?:n\d+)?)$")
 DEVICE_TYPES = {"ata", "sat", "scsi", "nvme"}
@@ -116,6 +119,19 @@ def _temperature(payload):
     return _raw_attribute(_attributes(payload), 194)
 
 
+def _self_test(payload):
+    """Result of the newest finished self-test; running or aborted ones say nothing."""
+    log = payload.get("ata_smart_self_test_log")
+    standard = log.get("standard") if isinstance(log, dict) else None
+    table = standard.get("table") if isinstance(standard, dict) else None
+    for item in table if isinstance(table, list) else []:
+        status = item.get("status") if isinstance(item, dict) else None
+        passed = status.get("passed") if isinstance(status, dict) else None
+        if isinstance(passed, bool):
+            return "passed" if passed else "failed"
+    return None
+
+
 def _has_smart_data(payload):
     return (
         isinstance(payload.get("smart_status"), dict)
@@ -141,6 +157,10 @@ def describe(payload, scan_device):
         "size": size,
         "temperature": _temperature(payload),
         "reallocatedSectors": _raw_attribute(table, 5),
+        "pendingSectors": _raw_attribute(table, 197),
+        "pendingSectorsBefore": None,
+        "uncorrectableSectors": _raw_attribute(table, 198),
+        "selfTest": _self_test(payload),
         "wear": _int(log.get("percentage_used")),
     }
 
@@ -198,6 +218,15 @@ def classify(entry, payload, previous, reallocated_threshold):
         if reallocated > reallocated_threshold:
             note("watch", "reallocated_threshold")
 
+    if entry["pendingSectors"]:
+        note("watch", "pending_sectors")
+    if entry["pendingSectorsBefore"] is not None:
+        note("watch", "pending_increase")
+    if entry["uncorrectableSectors"]:
+        note("watch", "uncorrectable_sectors")
+    if entry["selfTest"] == "failed":
+        note("watch", "self_test_failed")
+
     entry.update({"status": status, "issues": issues})
     return entry
 
@@ -211,17 +240,52 @@ def unknown(scan_device, issue):
         "size": None,
         "temperature": None,
         "reallocatedSectors": None,
+        "pendingSectors": None,
+        "pendingSectorsBefore": None,
+        "uncorrectableSectors": None,
+        "selfTest": None,
         "wear": None,
         "status": "unknown",
         "issues": [issue],
     }
 
 
-class SmartMonitor:
-    """Reads SMART data with fixed, read-only commands and remembers the previous count."""
+class PendingHistory:
+    """Remembers the highest pending count per disk to tell growth from flapping."""
 
-    def __init__(self, *, executor, reallocated_threshold=DEFAULT_REALLOCATED_THRESHOLD):
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self._disks = {}
+
+    def observe(self, key, count):
+        """Returns the count before the recent growth, or None when it is stable."""
+        if count is None:
+            return None
+        now = self.clock()
+        disk = self._disks.setdefault(key, {"peak": count, "before": None, "at": now})
+        if disk["before"] is not None and now - disk["at"] >= PENDING_INCREASE_WINDOW:
+            disk["before"] = None
+        if count == 0:
+            disk.update({"peak": 0, "before": None})
+        elif count > disk["peak"]:
+            if disk["before"] is None:
+                disk["before"] = disk["peak"]
+            disk.update({"peak": count, "at": now})
+        return disk["before"]
+
+
+class SmartMonitor:
+    """Reads SMART data with fixed, read-only commands and remembers the previous counts."""
+
+    def __init__(
+        self,
+        *,
+        executor,
+        reallocated_threshold=DEFAULT_REALLOCATED_THRESHOLD,
+        clock=time.monotonic,
+    ):
         self.executor = executor
+        self._pending = PendingHistory(clock)
         self.reallocated_threshold = reallocated_threshold
         self._previous = {}
 
@@ -243,6 +307,9 @@ class SmartMonitor:
                     raise ValueError("smartctl no devolvió un objeto JSON")
                 entry = describe(payload, scan_device)
                 key = entry["serial"] or scan_device["name"]
+                entry["pendingSectorsBefore"] = self._pending.observe(
+                    key, entry["pendingSectors"]
+                )
                 entry = classify(
                     entry,
                     payload,

@@ -66,6 +66,20 @@ function newerRelease(left: string | null, right: string | null): boolean {
   return false;
 }
 
+function count(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function diskReason(disk: unknown): string {
+  if (!record(disk)) return "disco: unknown";
+  const pending = count(disk.pendingSectors);
+  return [
+    `${text(disk.device) ?? "disco"}: ${text(disk.status) ?? "unknown"}`,
+    ...(pending ? [`${pending} sectores pendientes`] : []),
+    ...(disk.selfTest === "failed" ? ["autotest fallido"] : []),
+  ].join(" · ");
+}
+
 /** Alerts derived from the read-only maintenance snapshot (#17/#18). */
 export function maintenanceAlertSignals(
   snapshot: MaintenanceSnapshot | null | undefined,
@@ -126,14 +140,39 @@ export function maintenanceAlertSignals(
             ? `Disco ${critical ? "con fallo" : "a vigilar"} en ${hostName}`
             : "Discos recuperados",
           detail: failing
-            ? names(
-                unhealthy.map(
-                  (disk) =>
-                    `${record(disk) && text(disk.device) ? text(disk.device) : "disco"}: ${status(disk) ?? "unknown"}`,
-                ),
-              )
+            ? names(unhealthy.map(diskReason))
             : "",
           severity: critical ? "critical" : "warning",
+        });
+      }
+      // Growth is its own episode: `disk-health` stays open for as long as a
+      // worn disk has pending sectors, so it could never announce a new rise.
+      // Agents that do not report the count carry no evidence either way.
+      const growing = devices.flatMap((disk) => {
+        if (!record(disk)) return [];
+        const before = count(disk.pendingSectorsBefore);
+        const pending = count(disk.pendingSectors);
+        return before === null || pending === null
+          ? []
+          : [`${text(disk.device) ?? "disco"}: de ${before} a ${pending}`];
+      });
+      const reported = devices.some(
+        (disk) => record(disk) && count(disk.pendingSectors) !== null,
+      );
+      // NVMe disks have no pending count, so an unreadable one hides nothing.
+      const hidden = devices.some(
+        (disk) =>
+          !record(disk) || (disk.status === "unknown" && disk.kind !== "nvme"),
+      );
+      if (growing.length || (reported && !hidden)) {
+        signals.push({
+          key: "disk-pending-increase",
+          failing: growing.length > 0,
+          title: growing.length
+            ? `Suben los sectores ilegibles en ${hostName}`
+            : "Sectores ilegibles estables",
+          detail: growing.length ? names(growing) : "",
+          severity: "critical",
         });
       }
     }

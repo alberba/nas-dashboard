@@ -195,6 +195,43 @@ describe("maintenance alert signals", () => {
     expect(healthy).toMatchObject({ failing: false });
   });
 
+  it("reports a growth of pending sectors apart from the disk that stays on watch", () => {
+    const base = maintenance().disks.devices[0];
+    const read = (...devices: Partial<typeof base>[]) =>
+      maintenanceAlertSignals(
+        maintenance({
+          disks: {
+            available: true,
+            devices: devices.map((disk) => ({ ...base, ...disk })),
+          },
+        }),
+        "NAS-HOME",
+      );
+    const stable = { status: "watch" as const, pendingSectors: 532, pendingSectorsBefore: null };
+    const grown = { ...stable, pendingSectors: 540, pendingSectorsBefore: 532 };
+    const unknown = { device: "sdb", status: "unknown" as const, pendingSectors: null };
+
+    expect(signal(read(stable), "disk-health")).toMatchObject({
+      failing: true,
+      severity: "warning",
+    });
+    expect(signal(read(stable), "disk-pending-increase")).toMatchObject({
+      failing: false,
+    });
+
+    const growth = signal(read(grown, unknown), "disk-pending-increase");
+    expect(growth).toMatchObject({ failing: true, severity: "critical" });
+    expect(growth?.detail).toContain("532");
+    expect(growth?.detail).toContain("540");
+
+    // Neither an unreadable disk nor an older agent proves that it stopped.
+    expect(signal(read(stable, unknown), "disk-pending-increase")).toBeUndefined();
+    expect(signal(read({}), "disk-pending-increase")).toBeUndefined();
+    expect(
+      signal(read(stable, { ...unknown, kind: "nvme" }), "disk-pending-increase"),
+    ).toMatchObject({ failing: false });
+  });
+
   it("does not touch disk alerts when the SMART section is absent", () => {
     const signals = maintenanceAlertSignals(
       maintenance({ disks: { available: false, devices: [] }, degraded: ["disks"] }),
@@ -546,6 +583,7 @@ describe("notification policy", () => {
       "backup-failed",
       "stack-unit-failed",
       "deploy-failed",
+      "disk-pending-increase",
     ]) {
       expect(notificationPolicy(key, "critical", { pushWarnings: false })).toMatchObject({
         channel: "telegram",

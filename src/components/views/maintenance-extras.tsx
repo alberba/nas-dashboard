@@ -229,7 +229,8 @@ export function DisksPanel() {
                   {d.temperature === null ? "—" : `${d.temperature} °C`} ·{" "}
                   {d.kind === "nvme"
                     ? `desgaste ${d.wear ?? "—"} %`
-                    : `reasignados ${d.reallocatedSectors ?? "—"}`}
+                    : `reasignados ${d.reallocatedSectors ?? "—"} · pendientes ${d.pendingSectors ?? "—"}`}
+                  {d.selfTest === "failed" && " · autotest fallido"}
                 </span>
               </li>
             ))}
