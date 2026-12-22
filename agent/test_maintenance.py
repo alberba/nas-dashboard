@@ -3,6 +3,7 @@ import hashlib
 import http.client
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -889,6 +890,51 @@ logrotate.service loaded failed failed Rotate logs
                 command, _ = executor.calls[0]
                 self.assertEqual(command[0], "/bin/sh")
                 self.assertIn("/var/run/reboot-required", command[2])
+
+    def test_a_missing_reboot_flag_is_trusted_only_when_something_writes_it(self):
+        installed = "install ok installed"
+        cases = [
+            (False, {"update-notifier-common": installed}, (True, False)),
+            (False, {"unattended-upgrades": installed}, (True, False)),
+            (False, {"unattended-upgrades": "deinstall ok config-files"}, (False, None)),
+            (False, {}, (False, None)),
+            (True, {}, (True, True)),
+        ]
+        for flagged, packages, (available, required) in cases:
+            with self.subTest(flagged=flagged, packages=packages):
+                with tempfile.TemporaryDirectory() as folder:
+                    flag = Path(folder) / "reboot-required"
+                    if flagged:
+                        flag.touch()
+                    # Prints the known packages and fails if any is unknown.
+                    query = Path(folder) / "dpkg-query"
+                    query.write_text(
+                        "#!/bin/sh\ncode=0\nfor name in \"$@\"; do case $name in\n-*) ;;\n"
+                        + "".join(
+                            f"{name}) echo '{status}' ;;\n"
+                            for name, status in packages.items()
+                        )
+                        + "*) code=1 ;;\nesac; done\nexit $code\n"
+                    )
+                    query.chmod(0o755)
+
+                    class Shell:
+                        def run(self, argv, timeout=8):
+                            script = argv[2].replace(
+                                "/var/run/reboot-required", str(flag)
+                            ).replace("/run/reboot-required", str(flag))
+                            return subprocess.run(
+                                [*argv[:2], script],
+                                env={"PATH": f"{folder}:/usr/bin:/bin"},
+                                capture_output=True,
+                                text=True,
+                                timeout=timeout,
+                            ).stdout
+
+                    self.assertEqual(
+                        maintenance.HostReader(executor=Shell()).reboot(),
+                        {"available": available, "required": required},
+                    )
 
 
 class FakeDockerSocket:

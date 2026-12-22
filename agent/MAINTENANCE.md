@@ -239,7 +239,7 @@ servicio puede haber quedado a medias. Nunca se reintenta solo.
 | Seguridad | `security.pins`, `security.pending`, `security.review` | Pins activos con su motivo, actualización en curso y correcciones por revisar. El motivo sale de `x-security-pin` en `images.compose.json`; en pins anteriores, de la comparación que propuso esa imagen, y si no hay ninguna es `null`. La lista conserva la última comparación pendiente por contenedor. Si Docker responde, se descartan los contenedores que ya no existen en el host. Si da el ID en ejecución, también las candidatas ya instaladas y los análisis cuyo `local_id` corresponde a otra imagen. `reason` explica las actualizaciones manuales. |
 | Copia | `backup.status`, `backup.at` | `ok`/`failed`/`unknown`; `at` es la última ejecución. |
 | VPN | Fuera de esta instantánea | La aporta «Comprobar salud» (otro ticket). |
-| Reinicio | `reboot` | `available: false` → «No disponible»; `required: true` → «Pendiente»; `required: false` → «No hace falta». |
+| Reinicio | `reboot` | `available: false` → «No disponible»; `required: true` → «Pendiente»; `required: false` → «No hace falta». Sin la marca, solo se da por bueno si el host tiene `update-notifier-common` o `unattended-upgrades`. |
 | Docker | `docker` | Mostrar `images.size` y `reclaimable`; `available: false` → «No disponible». |
 
 ### Automatismos
