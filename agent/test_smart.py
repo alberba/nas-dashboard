@@ -57,6 +57,9 @@ def sata(
     reallocated=0,
     passed=True,
     with_smart=True,
+    pending=0,
+    uncorrectable=0,
+    self_tests=(),
 ):
     payload = {
         "json_format_version": [1, 0],
@@ -107,7 +110,18 @@ def sata(
                     "flags": {},
                     "raw": {"value": temperature, "string": str(temperature)},
                 },
+                {"id": 197, "raw": {"value": pending, "string": str(pending)}},
+                {
+                    "id": 198,
+                    "raw": {"value": uncorrectable, "string": str(uncorrectable)},
+                },
             ],
+        }
+        payload["ata_smart_self_test_log"] = {
+            "standard": {
+                "revision": 1,
+                "table": [{"status": status} for status in self_tests],
+            }
         }
     return json.dumps(payload)
 
@@ -302,6 +316,91 @@ class SmartMonitorTest(unittest.TestCase):
         self.assertIn("reallocated_increase", increased["issues"])
         self.assertNotIn("reallocated_threshold", increased["issues"])
         self.assertEqual(unchanged["status"], "ok")
+
+    def pending_readings(self, *steps):
+        """Reads one disk once per (elapsed hours, output) step."""
+        outputs = []
+        for _, output in steps:
+            outputs += [scan(("/dev/sda", "ata")), output]
+        now = [0]
+        monitor = smart.SmartMonitor(
+            executor=QueueExecutor(*outputs), clock=lambda: now[0]
+        )
+        devices = []
+        for hours, _ in steps:
+            now[0] = hours * 3600
+            devices.append(monitor.read()["devices"][0])
+        return devices
+
+    def test_unreadable_sectors_are_a_warning_even_when_the_disk_says_it_passed(self):
+        cases = [
+            (sata(pending=532), "pending_sectors"),
+            (sata(uncorrectable=1), "uncorrectable_sectors"),
+        ]
+        for payload, issue in cases:
+            with self.subTest(issue=issue):
+                [device] = self.pending_readings((0, payload))
+                self.assertEqual(device["status"], "watch")
+                self.assertEqual(device["issues"], [issue])
+                self.assertIsNone(device["pendingSectorsBefore"])
+
+    def test_the_newest_finished_self_test_decides(self):
+        failed = {"value": 121, "passed": False}
+        passed = {"value": 0, "passed": True}
+        aborted = {"value": 25}
+        cases = [
+            ((failed, passed), "failed", "watch"),
+            ((passed, failed), "passed", "ok"),
+            ((aborted, failed), "failed", "watch"),
+            ((aborted,), None, "ok"),
+        ]
+        for tests, result, status in cases:
+            with self.subTest(tests=tests):
+                [device] = self.pending_readings((0, sata(self_tests=tests)))
+                self.assertEqual(device["selfTest"], result)
+                self.assertEqual(device["status"], status)
+
+    def test_a_pending_growth_is_reported_for_a_day_after_the_last_rise(self):
+        devices = self.pending_readings(
+            (0, sata(pending=532)),
+            (1, sata(pending=540)),
+            (20, sata(pending=560)),
+            (43, sata(pending=560)),
+            (44, sata(pending=560)),
+            (50, sata(pending=561)),
+        )
+
+        self.assertEqual(
+            [device["pendingSectorsBefore"] for device in devices],
+            [None, 532, 532, 532, None, 560],
+        )
+        self.assertIn("pending_increase", devices[1]["issues"])
+        self.assertNotIn("pending_increase", devices[4]["issues"])
+
+    def test_a_pending_count_that_flaps_below_its_peak_is_not_a_growth(self):
+        devices = self.pending_readings(
+            (0, sata(pending=3)), (1, sata(pending=2)), (2, sata(pending=3))
+        )
+
+        self.assertEqual(
+            [device["pendingSectorsBefore"] for device in devices], [None] * 3
+        )
+
+    def test_a_disk_that_recovers_starts_counting_from_zero(self):
+        devices = self.pending_readings(
+            (0, sata(pending=532)), (1, sata(pending=0)), (2, sata(pending=4))
+        )
+
+        self.assertEqual(devices[1]["status"], "ok")
+        self.assertEqual(devices[2]["pendingSectorsBefore"], 0)
+
+    def test_a_failed_read_does_not_lose_the_pending_history(self):
+        devices = self.pending_readings(
+            (0, sata(pending=532)), (1, OSError("timeout")), (2, sata(pending=540))
+        )
+
+        self.assertEqual(devices[1]["status"], "unknown")
+        self.assertEqual(devices[2]["pendingSectorsBefore"], 532)
 
     def test_sata_and_nvme_temperatures_classify_watch_and_failure(self):
         cases = [

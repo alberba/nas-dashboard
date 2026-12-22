@@ -240,6 +240,11 @@ const maintenanceDisk = z.looseObject({
   size: nullableNonNegative,
   temperature: nullableFinite,
   reallocatedSectors: z.number().int().nullable(),
+  // Absent on agents older than the pending-sector reading.
+  pendingSectors: z.number().int().nullable().optional(),
+  pendingSectorsBefore: z.number().int().nullable().optional(),
+  uncorrectableSectors: z.number().int().nullable().optional(),
+  selfTest: z.enum(["passed", "failed"]).nullable().optional(),
   wear: z.number().int().nullable(),
   status: z.enum(["ok", "watch", "fail", "unknown"]),
   issues: z.array(z.string()),

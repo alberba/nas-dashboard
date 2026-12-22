@@ -76,6 +76,12 @@ export type MaintenanceDisk = {
   size: number | null;
   temperature: number | null;
   reallocatedSectors: number | null;
+  /** Sectors the disk could not read; absent on older agents. */
+  pendingSectors?: number | null;
+  /** Count before the growth of the last 24 hours; null when stable. */
+  pendingSectorsBefore?: number | null;
+  uncorrectableSectors?: number | null;
+  selfTest?: "passed" | "failed" | null;
   wear: number | null;
   status: MaintenanceDiskStatus;
   /** Stable machine keys that explain a non-ok status, never user copy. */

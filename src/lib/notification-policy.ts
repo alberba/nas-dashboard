@@ -28,6 +28,7 @@ const CRITICAL_IMMEDIATE_KEYS = new Set([
   "backup-failed",
   "stack-unit-failed",
   "deploy-failed",
+  "disk-pending-increase",
 ]);
 
 const DIGEST_KEYS = new Set([

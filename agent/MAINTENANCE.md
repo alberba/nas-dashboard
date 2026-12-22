@@ -122,6 +122,10 @@ el valor vacío documentado y `degraded` puede indicar el fallo de lectura.
           "size": 4000787030016,
           "temperature": 34,
           "reallocatedSectors": 0,
+          "pendingSectors": 0,
+          "pendingSectorsBefore": null,
+          "uncorrectableSectors": 0,
+          "selfTest": "passed",
           "wear": null,
           "status": "ok",
           "issues": []
@@ -134,6 +138,10 @@ el valor vacío documentado y `degraded` puede indicar el fallo de lectura.
           "size": 2000398934016,
           "temperature": 41,
           "reallocatedSectors": null,
+          "pendingSectors": null,
+          "pendingSectorsBefore": null,
+          "uncorrectableSectors": null,
+          "selfTest": null,
           "wear": 3,
           "status": "ok",
           "issues": []
@@ -282,6 +290,10 @@ lectura es estrictamente pasiva. No hay un endpoint para lanzar comandos SMART.
 | `size` | Capacidad en bytes (`user_capacity.bytes`). |
 | `temperature` | Grados Celsius (`temperature.current`, el log NVMe o el atributo 194). |
 | `reallocatedSectors` | Raw del atributo ATA 5; `null` en NVMe. |
+| `pendingSectors` | Raw del atributo ATA 197: sectores que el disco no consigue leer; `null` en NVMe. |
+| `pendingSectorsBefore` | Pendientes antes de la subida de las últimas 24 horas; `null` si no han subido. |
+| `uncorrectableSectors` | Raw del atributo ATA 198; `null` en NVMe. |
+| `selfTest` | Último autotest ATA terminado: `passed`, `failed` o `null`. Los abortados o en curso no cuentan. |
 | `wear` | `percentage_used` del log NVMe; `null` en SATA. |
 | `status` | `ok`, `watch`, `fail` o `unknown`. |
 | `issues` | Claves estables que explican el estado; la UI las traduce. |
@@ -295,14 +307,20 @@ Clasificación:
   alcanza 65 °C en SATA u 85 °C en NVMe, o el desgaste llega al 100 %.
 - `watch`: la temperatura alcanza 50 °C en SATA o 75 °C en NVMe; el desgaste llega al
   90 %; los sectores reasignados superan el umbral (0 por defecto) o aumentan respecto de
-  la lectura anterior. Las claves son `temperature`, `wear`, `reallocated_threshold` y
-  `reallocated_increase`.
+  la lectura anterior; hay sectores pendientes o incorregibles; o el último autotest falló.
+  Las claves son `temperature`, `wear`, `reallocated_threshold`, `reallocated_increase`,
+  `pending_sectors`, `pending_increase`, `uncorrectable_sectors` y `self_test_failed`.
 - `ok`: ninguna de las condiciones anteriores.
 
 La lectura anterior se guarda en memoria por número de serie (o por dispositivo si no lo
 hay). Se actualiza en cada refresco de la instantánea; tras reiniciar el agente no existe
 una base anterior y la primera lectura solo aplica el umbral. No se escribe ningún estado
 en disco.
+
+Los pendientes se comparan con su máximo, no con la lectura anterior: un disco que oscila
+entre 2 y 3 no avisa cada vez. La subida se mantiene 24 horas desde el último aumento. El
+máximo vuelve a cero cuando el disco queda sin pendientes, y una lectura fallida no lo borra.
+Una subida que coincide con un reinicio del agente no se detecta.
 
 `disks.available` es `false` solo si falla el escaneo completo; entonces la sección queda
 vacía y `disks` aparece en `degraded`. Un fallo de un disco concreto no oculta los demás.
@@ -842,6 +860,7 @@ el mismo estado no crean otra fila ni otro push. El `tag` del push es
 | `deploy-failed` | `deployments.history` y `follower.failed` | El último despliegue es `rolled-back`, o queda un fallo sin un éxito posterior | Hay un éxito posterior o una release instalada estrictamente más nueva | `critical` |
 | `backup-failed` | `maintenance.backup` | `status: "failed"` | `status: "ok"` | `critical` |
 | `disk-health` | `maintenance.disks.devices` | Algún disco está `watch` o `fail` | Ninguno está `watch` ni `fail` | `warning` / `critical` si hay `fail` |
+| `disk-pending-increase` | `maintenance.disks.devices` | Algún disco trae `pendingSectorsBefore` | Ninguno lo trae y no hay discos `unknown` (salvo NVMe) | `critical` |
 | `reboot-pending` | `maintenance.reboot` | `available` y `required: true` | `required: false` | `warning` |
 | `stack-unit-failed` | `maintenance.failedUnits.stack` | Hay alguna unidad fallida del stack | La lista del stack queda vacía | `critical` |
 
@@ -855,7 +874,7 @@ Reglas de lectura:
   `failed-release.json` que `media-stack` conserva tras recuperarse no mantiene el aviso
   abierto: lo resuelve la historia o una instalada más nueva.
 - `backup-failed` no se evalúa con `status: "unknown"` ni con `degraded` incluyendo
-  `backup`; `disk-health`, con `disks.available: false` o `degraded` incluyendo `disks`;
+  `backup`; `disk-health` y `disk-pending-increase`, con `disks.available: false` o `degraded` incluyendo `disks`;
   `reboot-pending`, con `reboot.available: false`; `stack-unit-failed`, con `degraded`
   incluyendo `failedUnits`.
 - Una instantánea ausente o inválida no produce señales: los avisos abiertos siguen
