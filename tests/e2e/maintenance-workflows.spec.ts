@@ -9,6 +9,12 @@ const host = {
   lastAt: new Date().toISOString(),
 };
 const id = "a".repeat(64);
+/** A key pressed before hydration has no listener and is lost. */
+async function shortcutsReady(page: Page) {
+  await expect(
+    page.locator('[data-search-toggle][data-shortcuts="ready"]'),
+  ).toBeVisible();
+}
 const overview = {
   host,
   hosts: [host],
@@ -188,6 +194,7 @@ test("search toggles with Ctrl K, shortcuts ignore inputs and removal always ope
     return r.fulfill({ json: { status: "success" } });
   });
   await page.goto("/?view=maintenance&tab=status");
+  await shortcutsReady(page);
   await page.keyboard.press("Control+k");
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("dialog").getByRole("textbox").fill("b");
@@ -334,6 +341,7 @@ test("the Ctrl K search asks for verification exactly for the protected commands
 }) => {
   const { calls, native } = await watchCommands(page);
   await page.goto("/?view=maintenance&tab=status");
+  await shortcutsReady(page);
   const palette = page.locator("dialog[aria-label]");
   await page.keyboard.press("Control+k");
   await expect(palette).toBeVisible();
@@ -372,6 +380,7 @@ test("a check-health rejected from the search is reported in the panel notice", 
 }) => {
   const { calls } = await watchCommands(page, 500);
   await page.goto("/?view=maintenance&tab=status");
+  await shortcutsReady(page);
   await page.keyboard.press("Control+k");
   await page.locator('[data-command-option="check-health"]').click();
   await expect(page.locator("[data-toast]")).toBeVisible();

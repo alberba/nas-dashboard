@@ -195,7 +195,7 @@ describe("maintenance alert signals", () => {
     expect(healthy).toMatchObject({ failing: false });
   });
 
-  it("reports a growth of pending sectors apart from the disk that stays on watch", () => {
+  it("notifies about unreadable sectors only when they grow", () => {
     const base = maintenance().disks.devices[0];
     const read = (...devices: Partial<typeof base>[]) =>
       maintenanceAlertSignals(
@@ -207,14 +207,28 @@ describe("maintenance alert signals", () => {
         }),
         "NAS-HOME",
       );
-    const stable = { status: "watch" as const, pendingSectors: 532, pendingSectorsBefore: null };
-    const grown = { ...stable, pendingSectors: 540, pendingSectorsBefore: 532 };
+    const stable = {
+      status: "watch" as const,
+      issues: ["pending_sectors", "self_test_failed"],
+      pendingSectors: 532,
+      pendingSectorsBefore: null,
+    };
+    const grown = {
+      ...stable,
+      issues: ["pending_sectors", "pending_increase"],
+      pendingSectors: 540,
+      pendingSectorsBefore: 532,
+    };
     const unknown = { device: "sdb", status: "unknown" as const, pendingSectors: null };
 
-    expect(signal(read(stable), "disk-health")).toMatchObject({
-      failing: true,
-      severity: "warning",
-    });
+    expect(signal(read(stable), "disk-health")).toMatchObject({ failing: false });
+    // Any other reason on the same disk still opens the condition.
+    expect(
+      signal(
+        read({ ...stable, issues: ["pending_sectors", "temperature"] }),
+        "disk-health",
+      ),
+    ).toMatchObject({ failing: true, severity: "warning" });
     expect(signal(read(stable), "disk-pending-increase")).toMatchObject({
       failing: false,
     });

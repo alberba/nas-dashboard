@@ -102,7 +102,13 @@ export function CommandSearch({
       }
     };
     window.addEventListener("keydown", keydown);
-    return () => window.removeEventListener("keydown", keydown);
+    // The server renders the button before the shortcuts work.
+    const button = opener.current;
+    button?.setAttribute("data-shortcuts", "ready");
+    return () => {
+      window.removeEventListener("keydown", keydown);
+      button?.removeAttribute("data-shortcuts");
+    };
   }, []);
   const commands = (Object.keys(commandLabels) as HostCommand[]).filter(
     (c) =>

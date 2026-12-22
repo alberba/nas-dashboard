@@ -859,7 +859,7 @@ el mismo estado no crean otra fila ni otro push. El `tag` del push es
 | `release-retained` | `deployments.retained` | Hay alguna release retenida | La lista queda vacía | `warning` |
 | `deploy-failed` | `deployments.history` y `follower.failed` | El último despliegue es `rolled-back`, o queda un fallo sin un éxito posterior | Hay un éxito posterior o una release instalada estrictamente más nueva | `critical` |
 | `backup-failed` | `maintenance.backup` | `status: "failed"` | `status: "ok"` | `critical` |
-| `disk-health` | `maintenance.disks.devices` | Algún disco está `watch` o `fail` | Ninguno está `watch` ni `fail` | `warning` / `critical` si hay `fail` |
+| `disk-health` | `maintenance.disks.devices` | Algún disco está `fail`, o `watch` por algo más que sectores pendientes, incorregibles o autotest | Ningún disco cumple lo anterior | `warning` / `critical` si hay `fail` |
 | `disk-pending-increase` | `maintenance.disks.devices` | Algún disco trae `pendingSectorsBefore` | Ninguno lo trae y no hay discos `unknown` (salvo NVMe) | `critical` |
 | `reboot-pending` | `maintenance.reboot` | `available` y `required: true` | `required: false` | `warning` |
 | `stack-unit-failed` | `maintenance.failedUnits.stack` | Hay alguna unidad fallida del stack | La lista del stack queda vacía | `critical` |
