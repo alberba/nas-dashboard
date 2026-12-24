@@ -171,12 +171,17 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
 
   function fakePush(
     respond: (endpoint: string) => void | Promise<void> = () => {},
-  ): { calls: Array<{ endpoint: string; body: Record<string, unknown> }>; transport: PushTransport } {
-    const calls: Array<{ endpoint: string; body: Record<string, unknown> }> = [];
-    const transport: PushTransport = async (subscription, body) => {
+  ) {
+    const calls: Array<{
+      endpoint: string;
+      body: Record<string, unknown>;
+      urgency: string;
+    }> = [];
+    const transport: PushTransport = async (subscription, body, options) => {
       calls.push({
         endpoint: subscription.endpoint,
         body: JSON.parse(body) as Record<string, unknown>,
+        urgency: options.urgency,
       });
       return respond(subscription.endpoint);
     };
@@ -993,6 +998,7 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
         seq: 1,
         url: `/?view=alerts&host=nas-home&incident=${incidentId}`,
       });
+      expect(push.calls[0].urgency).toBe("normal");
 
       await store.recordIncidentObservation({
         hostId: "nas-home",
@@ -1147,6 +1153,7 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
       expect(push.calls[0].body.tag).toBe(
         `hub:incident:nas-home:${incidentId}`,
       );
+      expect(push.calls[0].urgency).toBe("high");
 
       const [opening] = await db
         .select()

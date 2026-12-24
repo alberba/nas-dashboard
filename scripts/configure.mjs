@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { writeFileSync, existsSync } from "node:fs";
 import { parseArgs } from "node:util";
-import webpush from "web-push";
+import * as webpush from "web-push";
 const { values } = parseArgs({
   options: {
     url: { type: "string" },

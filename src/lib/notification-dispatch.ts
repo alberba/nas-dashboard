@@ -1373,6 +1373,7 @@ async function dispatchPushJob(
     ownerUserId: job.ownerUserId ?? undefined,
     vapid: context.config.vapid,
     transport: context.options.pushTransport,
+    urgency: incident?.severity === "critical" ? "high" : "normal",
   });
   switch (result.state) {
     case "accepted":
