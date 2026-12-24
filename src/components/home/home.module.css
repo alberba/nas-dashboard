@@ -1,0 +1,16 @@
+/* Layout of Inicio. Each block owns its own module next to its component. */
+.home {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+@media (max-width: 1000px) {
+  .top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

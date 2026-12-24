@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import "@fontsource-variable/manrope";
 import "@fontsource-variable/unbounded";
 import "./globals.css";
 // Every page, including the generated 404, must render per request so the

@@ -1,0 +1,182 @@
+/* Inicio · Almacenamiento. The layout follows the width of the card. */
+.card {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  border-radius: 1rem;
+  background: var(--panel);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+/* Without open incidents the attention block is one line, so this one spans too. */
+[data-attention="clear"] + .card,
+[data-attention="offline"] + .card {
+  grid-column: 1 / -1;
+}
+.heading {
+  padding: 0.95rem 1.125rem 0.35rem;
+  font-size: 0.9375rem;
+  font-weight: 750;
+}
+.empty {
+  padding: 0.25rem 1.125rem 1.125rem;
+  color: var(--muted);
+}
+.volumes {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.volumes > li {
+  display: flex;
+}
+.volumes > li:first-child {
+  flex: 1;
+}
+.volumes > li + li {
+  border-block-start: 1px solid var(--row-line);
+}
+
+/* Name and free space on the first line, then the value, then the meter. */
+.volume {
+  flex: 1;
+  display: grid;
+  grid-template:
+    "name free" auto
+    "value value" 1fr
+    "meter meter" auto / minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding: 0.35rem 1.125rem 1.25rem;
+  border-radius: 0;
+  text-align: start;
+  font-weight: 500;
+}
+.volumes > li:last-child > .volume {
+  border-end-start-radius: 1rem;
+  border-end-end-radius: 1rem;
+}
+.volume:focus-visible {
+  outline-offset: -2px;
+}
+.name {
+  grid-area: name;
+  color: var(--soft);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.free {
+  grid-area: free;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.volume strong {
+  grid-area: value;
+  font-size: 3.25rem;
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+.volumes[data-count="1"] strong {
+  font-size: 4.5rem;
+}
+.volume small {
+  margin-inline-start: 0.2em;
+  font-size: 0.5em;
+  letter-spacing: 0;
+}
+.volume strong:not([class]) small {
+  color: var(--muted);
+}
+.meter {
+  grid-area: meter;
+  block-size: 0.375rem;
+  overflow: clip;
+  border-radius: 999px;
+  background: var(--panel2);
+}
+.meter > i {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: currentColor;
+}
+
+/* The other volumes are compact: the value sits at the end of the name line. */
+.volumes > li + li > .volume {
+  grid-template:
+    "name free value" auto
+    "meter meter meter" auto / minmax(0, 1fr) auto auto;
+  row-gap: 0.5rem;
+  padding-block: 0.75rem 0.95rem;
+}
+.volumes > li + li strong {
+  font-size: 1.25rem;
+  letter-spacing: -0.02em;
+}
+.volumes > li + li small {
+  font-size: 0.7em;
+}
+
+@container (inline-size > 44rem) {
+  .volumes {
+    flex-direction: row;
+  }
+  .volumes > li {
+    flex: 1;
+  }
+  .volumes > li + li {
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--row-line);
+  }
+  .volumes > li + li > .volume {
+    grid-template:
+      "name free" auto
+      "value value" 1fr
+      "meter meter" auto / minmax(0, 1fr) auto;
+    row-gap: 0.25rem;
+    padding-block: 0.35rem 1.25rem;
+  }
+  .volumes strong,
+  .volumes[data-count="1"] strong {
+    font-size: 2.25rem;
+  }
+  .volumes > li + li strong {
+    font-size: 1.625rem;
+  }
+  .volumes > li:not(:last-child) > .volume {
+    border-end-end-radius: 0;
+  }
+  .volumes > li:not(:first-child) > .volume {
+    border-end-start-radius: 0;
+  }
+  .volumes > li:first-child > .volume {
+    border-end-start-radius: 1rem;
+  }
+}
+
+/* Touch has no hover, so the free space stays visible there. */
+@media (hover: hover) {
+  .free {
+    opacity: 0;
+  }
+  .volume:is(:hover, :focus-visible) .free {
+    opacity: 1;
+  }
+  .volume:hover {
+    background: var(--row-hover);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .free {
+    transition: opacity 130ms;
+  }
+  .meter > i {
+    transition: inline-size 400ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}

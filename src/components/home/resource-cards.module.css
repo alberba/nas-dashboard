@@ -1,0 +1,198 @@
+.cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+}
+.card {
+  --inset: 1.125rem;
+  background: var(--panel);
+  border-radius: 1rem;
+}
+.card[data-resource="cpu"] {
+  --tone: var(--accent);
+}
+.card[data-resource="memory"] {
+  --tone: var(--lilac);
+}
+.card[data-resource="network"] {
+  --tone: var(--gain);
+}
+.card[data-resource="disks"] {
+  --tone: var(--peach);
+}
+/* The chart clips its own outline, so the card shows the focus. */
+.card:has(.chart:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 0.25rem;
+}
+
+.name {
+  display: block;
+  padding: 0.75rem var(--inset) 0;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+.name button {
+  position: relative;
+  display: flex;
+  gap: 3px;
+  padding: 0;
+  min-block-size: 1.625rem;
+  font-weight: 750;
+}
+/* Larger target than the text, without moving anything. */
+.name button::before {
+  content: "";
+  position: absolute;
+  inset: -0.6rem -0.75rem;
+}
+.chevron {
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+  color: var(--muted);
+  opacity: 0;
+  transform: translateX(-3px);
+  transition:
+    opacity 0.15s,
+    transform 0.15s;
+}
+.card:hover .chevron,
+.name button:focus-visible .chevron {
+  opacity: 1;
+  transform: none;
+}
+
+.figure {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 1px var(--inset) 0;
+  font-size: 1.875rem;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.figure small {
+  font-size: 0.9375rem;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+
+.chart {
+  position: relative;
+  block-size: 118px;
+  margin-block-start: 6px;
+  color: var(--tone);
+  /* Rounds the full-bleed chart but lets the glow and the pill go above. */
+  clip-path: inset(-60px 0 0 0 round 0 0 1rem 1rem);
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.plot {
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+.line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.usual {
+  fill: var(--text);
+  fill-opacity: 0.07;
+}
+.limits {
+  fill: none;
+  stroke: var(--text);
+  stroke-opacity: 0.3;
+}
+.halo {
+  fill: var(--panel);
+}
+.series {
+  animation: reveal 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+@keyframes reveal {
+  from {
+    clip-path: inset(-20px 100% -20px -5px);
+  }
+  to {
+    clip-path: inset(-20px -5px -20px -5px);
+  }
+}
+
+.pill {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  inline-size: max-content;
+  max-inline-size: calc(100% - 12px);
+  block-size: 30px;
+  padding-inline: 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel2);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.pill span {
+  flex: none;
+}
+.pill b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-weight: 700;
+}
+
+@media (max-width: 1000px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 760px) {
+  .cards {
+    gap: 0.75rem;
+  }
+  .card {
+    --inset: 0.875rem;
+  }
+  .name {
+    padding-block-start: 0.6875rem;
+  }
+  .figure {
+    gap: 3px;
+    padding-block-start: 0;
+    font-size: 1.625rem;
+  }
+  .figure small {
+    font-size: 0.8125rem;
+  }
+  .pill {
+    gap: 0.75rem;
+  }
+}
+@media (hover: none) {
+  .chevron {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .series {
+    animation: none;
+  }
+  .chevron {
+    transition: none;
+  }
+}

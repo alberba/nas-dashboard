@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -12,7 +11,6 @@ import { bytes, percent } from "@/lib/format";
 import type { Metrics } from "@/lib/types";
 import { Segmented, type Tone } from "../ui";
 import styles from "./overview.module.css";
-import { routeHref, type Navigate, type View } from "./routes";
 import {
   formatSeries,
   ranges,
@@ -42,33 +40,6 @@ export function Range({
         onSelect={set}
       />
     </div>
-  );
-}
-
-/** Link to another section that keeps the client-side navigation. */
-export function ViewLink({
-  view,
-  navigate,
-  children,
-  className,
-}: {
-  view: View;
-  navigate: Navigate;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <a
-      className={className ?? styles.viewLink}
-      href={routeHref({ view, tab: "status" })}
-      data-view-link={view}
-      onClick={(event) => {
-        event.preventDefault();
-        navigate(view);
-      }}
-    >
-      {children}
-    </a>
   );
 }
 

@@ -75,6 +75,7 @@ import {
   readContainersHistory,
   readHistory,
 } from "@/lib/history-rollups";
+import { readHome } from "@/lib/home-store";
 import { deployProgressForHost } from "@/lib/deploy-progress";
 import { mergeRenovatePullRequest } from "@/lib/renovate-merge";
 import type { Metrics, RenovateContainer, Settings } from "@/lib/types";
@@ -449,14 +450,26 @@ async function handle(
         .where(eq(samples.hostId, host.id))
         .orderBy(desc(samples.at))
         .limit(1);
-      const recentAlerts = await projectIncidents(
-        await db
-          .select()
-          .from(alerts)
-          .where(eq(alerts.hostId, host.id))
-          .orderBy(desc(alerts.at))
-          .limit(100),
-      );
+      const recentRows = await db
+        .select()
+        .from(alerts)
+        .where(eq(alerts.hostId, host.id))
+        .orderBy(desc(alerts.at))
+        .limit(100);
+      // An open episode is always sent, however many newer ones follow it.
+      const openRows =
+        recentRows.length < 100
+          ? []
+          : await db
+              .select()
+              .from(alerts)
+              .where(and(eq(alerts.hostId, host.id), isNull(alerts.resolvedAt)))
+              .orderBy(desc(alerts.at));
+      const recentIds = new Set(recentRows.map((row) => row.id));
+      const recentAlerts = await projectIncidents([
+        ...recentRows,
+        ...openRows.filter((row) => !recentIds.has(row.id)),
+      ]);
       const [openAlerts] = await db
         .select({ value: count() })
         .from(alerts)
@@ -509,6 +522,13 @@ async function handle(
         history,
         settings: publicSettings(settings),
       });
+    }
+    if (route === "home" && !mutation) {
+      const host = resolveHost(
+        getHosts(),
+        request.nextUrl.searchParams.get("host"),
+      );
+      return json(await readHome(db, host.id, await getSettings(host.id)));
     }
     if (route === "container-history" && !mutation) {
       const hosts = getHosts();
