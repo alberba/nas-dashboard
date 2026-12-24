@@ -34,7 +34,7 @@ jobs:
           cache: pnpm
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.14"
+          python-version: "3.15"
       - run: python -m pip install -r agent/requirements.txt
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
