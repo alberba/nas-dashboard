@@ -32,10 +32,13 @@ type PushSubscription = {
   keys: { p256dh: string; auth: string };
 };
 
+/** RFC 8030 urgency: `high` may wake a device that is saving battery. */
+export type PushUrgency = "normal" | "high";
+
 export type PushTransport = (
   subscription: PushSubscription,
   body: string,
-  options: { TTL: number; timeout: number },
+  options: { TTL: number; timeout: number; urgency: PushUrgency },
 ) => Promise<unknown>;
 
 export type PushOptions = {
@@ -44,6 +47,8 @@ export type PushOptions = {
   /** `undefined` reads the environment, `null` means the channel is off. */
   vapid?: VapidConfig | null;
   subject?: string;
+  /** Defaults to `normal`. */
+  urgency?: PushUrgency;
   transport?: PushTransport;
 };
 
@@ -131,7 +136,11 @@ export async function deliverPush(
         await transport(
           { endpoint: entry.endpoint, keys: entry.keys },
           body,
-          { TTL: PUSH_TTL_SECONDS, timeout: PUSH_TIMEOUT_MS },
+          {
+            TTL: PUSH_TTL_SECONDS,
+            timeout: PUSH_TIMEOUT_MS,
+            urgency: options.urgency ?? "normal",
+          },
         );
         accepted += 1;
       } catch (error) {
