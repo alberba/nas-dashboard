@@ -1,4 +1,6 @@
 import { expect, test, type Cookie, type Page } from "@playwright/test";
+import type { HomeOverview } from "../../src/lib/home-types";
+import { origin } from "./origin";
 const email = "ci@hub.invalid",
   password = "Ci-only-password-not-used-in-production!";
 
@@ -230,6 +232,68 @@ const overview = {
   },
 };
 
+/** Answer of /api/home: a day of buckets, one outage and three changes. */
+const quarter = 15 * 60 * 1000;
+const dayMs = 24 * 60 * 60 * 1000;
+const homeDays = Array.from({ length: 30 }, (_, i) => ({
+  date: new Date(Date.now() - (29 - i) * dayMs).toISOString().slice(0, 10),
+  uptime: i === 20 ? 98 : 100,
+  outages: i === 20 ? [{ container: "jellyfin", minutes: 29 }] : [],
+}));
+const homeChange = (id: string, unit: string, values: number[], trend: string) => ({
+  id,
+  container: null,
+  unit,
+  days: values.map((value, i) => ({
+    from: new Date(Date.now() - (7 - i) * dayMs).toISOString(),
+    to: new Date(Date.now() - (6 - i) * dayMs).toISOString(),
+    value,
+  })),
+  previous: values.map((value) => value / 2),
+  now: values[0],
+  before: values[0] / 2,
+  trend,
+});
+const home: HomeOverview = {
+  day: Array.from({ length: 96 }, (_, i) => ({
+    at: new Date(
+      Math.floor(Date.now() / quarter) * quarter - (95 - i) * quarter,
+    ).toISOString(),
+    cpu: i === 40 ? null : 10 + (i % 7),
+    memory: i === 40 ? null : 55 + (i % 3),
+    rx: 2_000_000 + i * 1000,
+    tx: 300_000,
+    ioRead: 5_000_000,
+    ioWrite: 1_000_000,
+    cpuUsual: { low: 5, high: 20 },
+    memoryUsual: { low: 50, high: 60 },
+    cpuCause: { name: "jellyfin", value: 40 },
+    networkCause: { name: "qbittorrent", value: 2_000_000 },
+  })),
+  week: [
+    homeChange("network", "rate", Array(7).fill(4_000_000), "up"),
+    homeChange("cpu", "percent", Array(7).fill(20), "up"),
+    homeChange("failures", "count", [0, 0, 0, 1, 0, 0, 0], "equal"),
+  ] as HomeOverview["week"],
+  availability: {
+    uptime: 99.93,
+    days: homeDays,
+    groups: [
+      {
+        id: "watch",
+        uptime: 99.93,
+        services: [
+          {
+            container: "jellyfin",
+            uptime: 99.93,
+            down: homeDays.map((day) => day.outages[0]?.minutes ?? 0),
+          },
+        ],
+      },
+    ],
+  },
+};
+
 let session: Cookie[] = [];
 
 test.describe.configure({ mode: "serial" });
@@ -237,7 +301,7 @@ test.beforeAll(async ({ request, browser }) => {
   const state = await (await request.get("/api/setup")).json();
   if (state.required) {
     const response = await request.post("/api/setup", {
-      headers: { Origin: "http://localhost:3000" },
+      headers: { Origin: origin },
       data: { token: process.env.SETUP_TOKEN, name: "Test", email, password },
     });
     expect(response.status()).toBe(200);
@@ -247,7 +311,7 @@ test.beforeAll(async ({ request, browser }) => {
   const context = await browser.newContext();
   for (let attempt = 0; ; attempt++) {
     const response = await context.request.post("/api/auth/sign-in/email", {
-      headers: { Origin: "http://localhost:3000" },
+      headers: { Origin: origin },
       data: { email, password },
     });
     if (response.status() !== 429 || attempt === 3) {
@@ -261,14 +325,15 @@ test.beforeAll(async ({ request, browser }) => {
   await context.close();
 });
 
-async function open(page: Page, path = "/") {
+async function open(page: Page, path = "/", answer: unknown = overview) {
   const ranges: string[] = [];
   await page.context().addCookies(session);
 
   await page.route("**/api/overview*", (route) => {
     ranges.push(new URL(route.request().url()).searchParams.get("range") ?? "");
-    return route.fulfill({ json: overview });
+    return route.fulfill({ json: answer });
   });
+  await page.route("**/api/home*", (route) => route.fulfill({ json: home }));
   await page.route("**/api/containers-history*", (route) =>
     route.fulfill({
       json: { host: host, history: containerRows },
@@ -281,63 +346,127 @@ async function open(page: Page, path = "/") {
 const range = (page: Page, id: string) =>
   page.locator(`button:has([data-range="${id}"])`);
 
-test("summary opens with a status strip and the period picker reloads the history", async ({
-  page,
-}) => {
-  const ranges = await open(page);
-  const view = page.locator('[data-view="summary"]');
-  for (const segment of [
-    "health",
-    "uptime",
-    "services",
-    "cpu",
-    "memory",
-    "network",
-    "temperature",
-  ])
-    await expect(
-      view.locator(`.status-strip [data-segment="${segment}"]`),
-    ).toBeVisible();
-  await expect(view.locator("[data-health-state]")).toHaveAttribute(
-    "data-health-state",
-    "attention",
-  );
-
-  await expect(range(page, "1h")).toHaveAttribute("aria-pressed", "true");
-  await range(page, "24h").click();
-  await expect(range(page, "24h")).toHaveAttribute("aria-pressed", "true");
-  await expect(range(page, "1h")).toHaveAttribute("aria-pressed", "false");
-  await expect.poll(() => ranges.at(-1)).toBe("24h");
-});
-
-test("summary shows the activity chart, the busiest services and the open alerts", async ({
+test("summary shows what fails, the volumes, the four resources, the week and the availability", async ({
   page,
 }) => {
   await open(page);
   const view = page.locator('[data-view="summary"]');
-  const chart = view.locator('[data-chart="activity"]').getByRole("img");
-  await expect(chart).toHaveCount(1);
-  await expect(chart).toHaveAttribute("aria-label", /\S/);
-
-  await expect(view.locator("[data-top-service]")).toHaveCount(5);
-  const order = await view
-    .locator("[data-top-service]")
-    .evaluateAll((rows) => rows.map((r) => r.getAttribute("data-top-service")));
-  expect(order).toEqual(["jellyfin", "qbittorrent", "radarr", "sonarr", "prowlarr"]);
-
-  await expect(view.locator("[data-alert]")).toHaveCount(1);
+  await expect(view.locator("[data-attention]")).toHaveAttribute(
+    "data-attention",
+    "alert",
+  );
   await expect(view.locator('[data-alert="1"]')).toBeVisible();
-  await expect(view.locator('[data-volume="/volume1"]')).toHaveAttribute(
+  await expect(view.locator("[data-volume]")).toHaveCount(2);
+  await expect(view.locator('[data-volume="Biblioteca"]')).toHaveAttribute(
     "data-level",
     "high",
   );
-  await expect(view.locator("[data-shortcut]").first()).toHaveAttribute(
-    "href",
-    /^https:\/\//,
+  await expect(view.locator("[data-resource]")).toHaveCount(4);
+  // Only CPU and memory have a usual range to compare with.
+  for (const [id, ranges] of [["cpu", 1], ["memory", 1], ["network", 0], ["disks", 0]]) {
+    await expect(view.locator(`[data-resource="${id}"]`).getByRole("slider")).toBeVisible();
+    await expect(
+      view.locator(`[data-resource="${id}"] [data-usual]`),
+    ).toHaveCount(Number(ranges));
+  }
+  await expect(view.locator('[data-change="network"]')).toHaveAttribute(
+    "data-trend",
+    "up",
   );
+  const availability = view.locator('[data-block="availability"]');
+  await expect(availability.locator("[data-day]")).toHaveCount(30);
+  await expect(availability.locator("[data-group]")).toHaveCount(0);
+  await availability.locator("button[aria-expanded]").first().click();
+  await expect(availability.locator('[data-group="watch"]')).toBeVisible();
+});
 
-  await view.locator('[data-view-link="maintenance"]').first().click();
+test("scrubbing one resource with the keyboard moves the four of them", async ({
+  page,
+}) => {
+  await open(page);
+  const block = page.locator("[data-scrub]");
+  await expect(block).toHaveAttribute("data-scrub", "now");
+  const cpu = page.locator('[data-resource="cpu"]');
+  const memory = page.locator('[data-resource="memory"]');
+  const present = await memory.getAttribute("data-value");
+  await cpu.getByRole("slider").focus();
+  await page.keyboard.press("Home");
+  await expect(block).toHaveAttribute("data-scrub", "0");
+  await expect(memory).not.toHaveAttribute("data-value", String(present));
+  await page.keyboard.press("ArrowRight");
+  await expect(block).toHaveAttribute("data-scrub", "1");
+  await page.keyboard.press("Escape");
+  await expect(block).toHaveAttribute("data-scrub", "now");
+  await expect(memory).toHaveAttribute("data-value", String(present));
+});
+
+test("a day of the week and of the availability can be read with the keyboard", async ({
+  page,
+}) => {
+  await open(page);
+  for (const block of ['[data-change="cpu"]', '[data-block="availability"]']) {
+    const slider = page.locator(block).getByRole("slider").first();
+    await slider.focus();
+    await page.keyboard.press("End");
+    await expect(slider.locator("[data-selected]")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(slider.locator("[data-selected]")).toHaveCount(0);
+  }
+});
+
+test("a postponed incident is not shown as if everything were fine", async ({
+  page,
+}) => {
+  const snooze = {
+    until: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    via: "hub",
+  };
+  await open(page, "/", {
+    ...overview,
+    alerts: overview.alerts.map((alert) => ({ ...alert, resolvedAt: null, snooze })),
+  });
+  await expect(page.locator("[data-attention]")).toHaveAttribute(
+    "data-attention",
+    "postponed",
+  );
+});
+
+test("without connection the cards do not present an old sample as the present", async ({
+  page,
+}) => {
+  await open(page, "/", { ...overview, connected: false });
+  await expect(page.locator('[data-resource="cpu"]')).toBeVisible();
+  await expect(page.locator("[data-resource][data-value]")).toHaveCount(0);
+});
+
+test("Inicio opens Mantenimiento of its own host, not of the last one visited", async ({
+  page,
+}) => {
+  await open(page, "/?view=maintenance&tab=status&host=apps", {
+    ...overview,
+    alerts: [1, 2].map((id) => ({
+      ...overview.alerts[0],
+      id,
+      key: "release-retained",
+      resolvedAt: null,
+    })),
+  });
+  await page.locator('[data-nav="summary"]').click();
+  // A second incident is a row that leads to Mantenimiento.
+  await page.locator('[data-row="maintenance"]').first().click();
   await expect(page.locator('[data-view="maintenance"]')).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("host")).toBeNull();
+});
+
+test("the summary fits a phone without scrolling sideways", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await expect(page.locator('[data-block="availability"]')).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBe(true);
 });
 
 test("resources shows current values, seven described charts and the hardware tables", async ({
@@ -416,7 +545,6 @@ test("on a phone the strips use two columns and the tables become compact rows",
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const [path, table] of [
-    ["/", "[data-busy-table]"],
     ["/?view=resources", "[data-volume-table]"],
   ]) {
     await open(page, path);

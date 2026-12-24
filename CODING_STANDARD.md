@@ -12,6 +12,8 @@ Assert on one of:
 
 When a component has no hook for the state you need, add a `data-*` attribute to the component and assert on that.
 
+Before asserting that something is absent, assert that its container is present. `toHaveCount(0)` also passes when the selector is misspelt or the page never loaded.
+
 Applies to Playwright (`tests/e2e/`), Vitest (`tests/`) and the agent tests (`agent/test_*.py`).
 
 Before finishing a change that edits user-facing text, grep `tests/` for the old string; a match is a test coupled to copy, so rewrite that test to assert behaviour.

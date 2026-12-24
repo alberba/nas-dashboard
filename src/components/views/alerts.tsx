@@ -398,7 +398,7 @@ export function AlertsView({
   incidentHost?: string;
   incidentMissing?: boolean;
   /** Sends one operator action; absent in views without a session handler. */
-  onAction?: (alert: Alert, action: IncidentHubAction) => void | Promise<void>;
+  onAction?: (alert: Alert, action: IncidentHubAction) => void | Promise<unknown>;
 }) {
   const selectedRef = useRef<HTMLDivElement>(null);
   /** Episode whose action is in flight: its buttons stay disabled meanwhile. */

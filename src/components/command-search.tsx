@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { Search } from "lucide-react";
 import type { Container } from "@/lib/types";
 import type { HostCommand } from "@/lib/host-command-contract";
 import { useHostScope } from "./host-context";
@@ -120,14 +121,18 @@ export function CommandSearch({
     <>
       <button
         ref={opener}
-        className={styles.button}
+        className="search-button"
+        aria-label="Buscar o ejecutar"
+        aria-keyshortcuts="Control+K Meta+K"
         data-search-toggle=""
         onClick={() => {
           setQuery("");
           dialog.current?.showModal();
         }}
       >
-        Buscar <kbd>Ctrl K</kbd>
+        <Search />
+        <span>Buscar o ejecutar</span>
+        <kbd>Ctrl K</kbd>
       </button>
       <dialog
         ref={dialog}

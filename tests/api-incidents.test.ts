@@ -424,6 +424,7 @@ describe.skipIf(!baseUrl)("incidents API", () => {
       detail: "",
       severity: "warning",
       at: new Date(now - index * 1000),
+      resolvedAt: new Date(now),
       fingerprint: store.incidentFingerprint("nas-home", `filler-${index}`),
       seq: 1,
       origin: "live",
@@ -438,6 +439,7 @@ describe.skipIf(!baseUrl)("incidents API", () => {
         detail: "",
         severity: "critical",
         at: new Date(now - 200_000),
+        resolvedAt: new Date(now),
         fingerprint: store.incidentFingerprint("nas-home", "historical"),
         seq: 4,
         origin: "live",
@@ -449,6 +451,15 @@ describe.skipIf(!baseUrl)("incidents API", () => {
     expect(
       overview.alerts.some((alert: { id: number }) => alert.id === target.id),
     ).toBe(false);
+
+    // The same episode still open is always listed, after the recent ones.
+    await db
+      .update(tables.incidents)
+      .set({ resolvedAt: null })
+      .where(eq(tables.incidents.id, target.id));
+    const open = await (await api("GET", "/api/overview?host=nas-home")).json();
+    expect(open.alerts).toHaveLength(101);
+    expect(open.alerts.at(-1).id).toBe(target.id);
 
     const response = await api(
       "GET",
@@ -731,6 +742,7 @@ describe.skipIf(!baseUrl)("incidents API", () => {
         detail: "",
         severity: "warning",
         at: new Date(now - 1_000 - index * 1_000),
+        resolvedAt: new Date(now),
         fingerprint: store.incidentFingerprint("nas-home", `filler-${index}`),
         seq: 1,
         origin: "live",
@@ -740,7 +752,8 @@ describe.skipIf(!baseUrl)("incidents API", () => {
     const overview = await (
       await api("GET", "/api/overview?host=nas-home")
     ).json();
-    expect(overview.alerts).toHaveLength(100);
+    // The 100 recent ones and the blocked episode, older but still open.
+    expect(overview.alerts).toHaveLength(101);
     const overviewGroup = overview.alerts.find(
       (alert: { id: number }) => alert.id === group.id,
     );
@@ -757,7 +770,7 @@ describe.skipIf(!baseUrl)("incidents API", () => {
     });
     expect(
       overview.alerts.some((alert: { id: number }) => alert.id === blocked.id),
-    ).toBe(false);
+    ).toBe(true);
 
     const detail = await (
       await api("GET", `/api/incidents/${group.id}?host=nas-home`)

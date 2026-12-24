@@ -1,5 +1,6 @@
 import { submitLogin } from "./login";
 import { expect, test, type Cookie, type Page } from "@playwright/test";
+import { origin as serverOrigin } from "./origin";
 const email = "ci@hub.invalid",
   password = "Ci-only-password-not-used-in-production!";
 
@@ -91,7 +92,7 @@ let session: Cookie[] = [];
 
 test.describe.configure({ mode: "serial" });
 test.beforeAll(async ({ request, browser, baseURL }) => {
-  const origin = new URL(baseURL ?? "http://localhost:3000").origin;
+  const origin = new URL(baseURL ?? serverOrigin).origin;
   const state = await (await request.get("/api/setup")).json();
   if (state.required) {
     const response = await request.post("/api/setup", {

@@ -12,6 +12,9 @@
     "test": "vitest run",
     "test:perf": "HUB_PERF=1 HUB_REQUIRE_TEST_DB=1 vitest run tests/overview-budget.test.ts --silent=false",
     "test:e2e": "playwright test",
+    "test:e2e:parallel": "node --import tsx scripts/e2e-parallel.ts",
+    "demo": "node --import tsx scripts/demo/serve.ts",
+    "shots": "node --import tsx scripts/demo/shots.ts",
     "test:agent": "python3 -m unittest discover -s agent -p 'test_*.py'",
     "test:audit": "python3 -m unittest discover -s scripts/audit -p 'test_*.py'",
     "audit:noise": "python3 scripts/audit/noise_audit.py",
@@ -21,7 +24,7 @@
   "dependencies": {
     "@better-auth/drizzle-adapter": "^1.7.30",
     "@better-auth/passkey": "^1.7.30",
-    "@fontsource-variable/manrope": "^5.3.2",
+    "@fontsource-variable/inter": "^5.3.2",
     "@fontsource-variable/unbounded": "^5.3.0",
     "@next/env": "16.5.1",
     "better-auth": "^1.7.30",

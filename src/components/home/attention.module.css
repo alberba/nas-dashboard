@@ -1,0 +1,318 @@
+/* Inicio · Necesita tu atención. */
+.card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 1rem;
+  background: var(--panel);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+/* Nothing open: one thin line across the page instead of an empty box. */
+.card:not([data-attention="alert"]) {
+  grid-column: 1 / -1;
+}
+.heading {
+  padding: 0.95rem 1.125rem 0.7rem;
+  font-size: 0.9375rem;
+  font-weight: 750;
+}
+.card h2:focus {
+  outline: none;
+}
+.calm {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-block-size: 3.25rem;
+  padding-inline: 1.125rem;
+  color: var(--soft);
+  font-weight: 650;
+}
+.calm > i {
+  color: var(--gain);
+}
+.card[data-attention="offline"] .calm > i {
+  color: var(--muted);
+}
+.card[data-attention="postponed"] .calm > i {
+  color: var(--peach);
+}
+.postponed {
+  font-weight: inherit;
+}
+
+.main {
+  --tone: var(--peach);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.125rem 1.125rem 1.125rem;
+}
+.main[data-severity="critical"] {
+  --tone: var(--loss);
+}
+.bar {
+  flex: none;
+  align-self: stretch;
+  inline-size: 4px;
+  margin-inline-end: 0.5rem;
+  border-radius: 2px;
+  background: var(--tone);
+}
+.what {
+  flex: 1;
+}
+.what h3 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.what p {
+  margin-block-start: 0.2rem;
+  color: var(--muted);
+}
+.primary {
+  flex: none;
+  gap: 0.5rem;
+  min-block-size: 2.25rem;
+  padding-inline: 0.8rem;
+  border-radius: 0.5625rem;
+  background: var(--accent);
+  color: var(--side);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.primary > svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+.toggle {
+  flex: none;
+  inline-size: 2.25rem;
+  min-block-size: 2.25rem;
+  border-radius: 0.5625rem;
+  color: var(--soft);
+}
+.toggle > svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+}
+
+.more {
+  position: relative;
+  flex: none;
+}
+.popover {
+  position: absolute;
+  z-index: 30;
+  inset-block-start: calc(100% + 0.375rem);
+  inset-inline-end: 0;
+  inline-size: 15.625rem;
+  max-inline-size: calc(100vw - 3.75rem);
+  padding: 0.375rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--panel2);
+  box-shadow: 0 12px 32px oklch(0% 0 none / 0.45);
+}
+.item {
+  justify-content: start;
+  gap: 0.625rem;
+  inline-size: 100%;
+  min-block-size: 2.375rem;
+  padding-inline: 0.625rem;
+  border-radius: 0.5rem;
+  font-weight: 600;
+  text-align: start;
+}
+.item > svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+  color: var(--soft);
+}
+.item[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: progress;
+}
+.facts {
+  margin: 0.375rem 0 0;
+  padding: 0.5rem 0.625rem 0.25rem;
+  border-block-start: 1px solid var(--line);
+  font-size: 0.8125rem;
+}
+.facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.rows {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rows > li {
+  flex: 1;
+  display: flex;
+  border-block-start: 1px solid var(--row-line);
+}
+.row {
+  flex: 1;
+  justify-content: start;
+  gap: 0.75rem;
+  min-block-size: 3.25rem;
+  padding: 0.375rem 1rem 0.375rem 1.125rem;
+  border-radius: 0;
+  text-align: start;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+@media (min-width: 761px) {
+  .card[data-attention="alert"] .row {
+    min-block-size: 4rem;
+  }
+}
+.rows > li:last-child > .row {
+  border-end-start-radius: 1rem;
+  border-end-end-radius: 1rem;
+}
+.row:focus-visible {
+  outline-offset: -2px;
+}
+.row > svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  color: var(--peach);
+}
+.row[data-severity="critical"] > svg:first-child {
+  color: var(--loss);
+}
+.row > svg:last-child {
+  inline-size: 1rem;
+  block-size: 1rem;
+  color: var(--muted);
+}
+.text {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+.text > b {
+  font-weight: 650;
+}
+.detail {
+  flex: 1;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.action {
+  flex: none;
+  color: var(--soft);
+  font-weight: 650;
+}
+@media (hover: hover) {
+  .detail,
+  .action {
+    opacity: 0;
+  }
+  .row:hover :is(.detail, .action),
+  .row:focus-visible :is(.detail, .action) {
+    opacity: 1;
+  }
+  .row:hover,
+  .item:not(:disabled):hover {
+    background: var(--row-hover);
+  }
+  .toggle:hover {
+    background: var(--panel2);
+  }
+  .primary:hover {
+    background: color-mix(in oklch, var(--accent), white 10%);
+  }
+}
+/* No hover: the detail is always there, under the title. */
+@media (hover: none) {
+  .text {
+    flex-direction: column;
+    gap: 0;
+  }
+  .detail {
+    flex: none;
+    max-inline-size: 100%;
+  }
+  .action {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .primary,
+  .toggle,
+  .item {
+    min-block-size: 2.75rem;
+  }
+  .toggle {
+    inline-size: 2.75rem;
+  }
+}
+@media (max-width: 760px) {
+  .what h3 {
+    font-size: 1.0625rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .detail,
+  .action {
+    transition: opacity 130ms;
+  }
+}
+
+.dialog {
+  inline-size: min(60rem, calc(100% - 2rem));
+  max-block-size: 85dvh;
+  margin: auto;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--ctrl-line);
+  border-radius: 1rem;
+  background: var(--panel);
+  color: var(--text);
+}
+.dialog::backdrop {
+  background: oklch(0% 0 none / 0.7);
+}
+.dialogHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 0.75rem 0 1.125rem;
+}
+
+/* The button keeps its small look; the finger gets 44 px. */
+@media (pointer: coarse) {
+  .primary {
+    position: relative;
+  }
+  .primary::after {
+    content: "";
+    position: absolute;
+    inset: -0.25rem 0;
+  }
+}

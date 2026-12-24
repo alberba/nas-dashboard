@@ -15,7 +15,7 @@ Dashboard personal para supervisar y administrar un NAS desde otro servidor. Int
 
 ## Stack
 
-TypeScript 7, React 19, Next.js 16 App Router, Effect 4, PostgreSQL 18, Drizzle, Zod, Tailwind CSS 4, Better Auth, Vitest y Playwright. El agente del NAS usa Python 3.15 y la API de Docker. Las fuentes Manrope y Unbounded se sirven desde la propia aplicación.
+TypeScript 7, React 19, Next.js 16 App Router, Effect 4, PostgreSQL 18, Drizzle, Zod, Tailwind CSS 4, Better Auth, Vitest y Playwright. El agente del NAS usa Python 3.15 y la API de Docker. Las fuentes Inter y Unbounded se sirven desde la propia aplicación.
 
 Effect gestiona los errores tipados, la cancelación y los tiempos de espera de la comunicación con el NAS. Las acciones de administración no se reintentan automáticamente.
 
@@ -268,7 +268,10 @@ pnpm audit:noise -- --export "/ruta/absoluta/al/messages.html"
 pnpm build
 pnpm exec playwright install chromium
 pnpm test:e2e
+pnpm test:e2e:parallel
 ```
+
+`pnpm test:e2e:parallel [grupos]` reparte las pruebas de navegador en tres grupos por defecto, cada uno con su servidor, su puerto y una base temporal en el PostgreSQL local de `DATABASE_URL`. `pnpm demo` abre la web con datos inventados y `pnpm shots` la captura ([detalles](docs/agents/ui.md)).
 
 `pnpm test:perf` mide el overview de 30 días con 500 000 muestras sembradas en una base local: tarda varios minutos y ocupa del orden de 1 GB, por eso no corre en CI ni con `pnpm test`. El presupuesto es un p95 menor de 150 ms, con el plan comprobado para que la consulta no lea `samples`. Las muestras crudas se conservan 48 horas, solo se borran cuando su cubo de 15 minutos ya está agregado y siempre queda la última de cada host; los rollups y los eventos de ingest se conservan 30 días.
 

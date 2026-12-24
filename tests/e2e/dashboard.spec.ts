@@ -1,5 +1,6 @@
 import { submitLogin } from "./login";
 import { expect, test } from "@playwright/test";
+import { origin } from "./origin";
 const email = "ci@hub.invalid",
   password = "Ci-only-password-not-used-in-production!";
 test.describe.configure({ mode: "serial" });
@@ -7,7 +8,7 @@ test.beforeAll(async ({ request }) => {
   const state = await (await request.get("/api/setup")).json();
   if (state.required) {
     const response = await request.post("/api/setup", {
-      headers: { Origin: "http://localhost:3000" },
+      headers: { Origin: origin },
       data: { token: process.env.SETUP_TOKEN, name: "Test", email, password },
     });
     expect(response.status()).toBe(200);
@@ -19,12 +20,12 @@ test("private endpoints require authentication and public signup stays closed", 
   expect((await request.get("/api/overview")).status()).toBe(401);
   expect((await request.get("/api/files?root=media")).status()).toBe(401);
   const signup = await request.post("/api/auth/sign-up/email", {
-    headers: { Origin: "http://localhost:3000" },
+    headers: { Origin: origin },
     data: { email: "intruder@hub.invalid", password, name: "Other" },
   });
   expect(signup.ok()).toBe(false);
   const setup = await request.post("/api/setup", {
-    headers: { Origin: "http://localhost:3000" },
+    headers: { Origin: origin },
     data: {
       token: process.env.SETUP_TOKEN,
       email: "other@hub.invalid",
@@ -67,7 +68,7 @@ test("login, navigation, origin checks and mobile layout", async ({ page }) => {
   });
   const denied = await page.request.post("/api/action", {
     headers: {
-      Origin: "http://localhost:3000",
+      Origin: origin,
       "Idempotency-Key": crypto.randomUUID(),
     },
     data: {

@@ -1,6 +1,7 @@
 import { Client } from "pg";
 import { expect, test } from "@playwright/test";
 import { submitLogin } from "./login";
+import { origin } from "./origin";
 
 const email = "ci@hub.invalid";
 const password = "Ci-only-password-not-used-in-production!";
@@ -127,7 +128,7 @@ test.beforeAll(async ({ request }) => {
   const state = await (await request.get("/api/setup")).json();
   if (state.required) {
     const response = await request.post("/api/setup", {
-      headers: { Origin: "http://localhost:3000" },
+      headers: { Origin: origin },
       data: { token: process.env.SETUP_TOKEN, name: "Test", email, password },
     });
     expect(response.status()).toBe(200);

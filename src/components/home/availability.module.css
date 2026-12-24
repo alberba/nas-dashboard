@@ -1,0 +1,302 @@
+.card {
+  display: grid;
+  grid-template-columns: 11.875rem minmax(0, 1fr);
+  align-items: center;
+  border-radius: 1rem;
+  background: var(--panel);
+}
+/* The button covers the title and the figure, so the target is large. */
+.head {
+  position: relative;
+  padding: 0.75rem 0 0.875rem 1.125rem;
+}
+.title {
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+.title button {
+  gap: 0.3125rem;
+  min-block-size: 1.75rem;
+  font-weight: 750;
+}
+.title button::after,
+.toggle::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+.chevron {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  color: var(--muted);
+}
+.title [aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+.total {
+  font-size: 1.875rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+}
+.total small {
+  color: var(--muted);
+  font-size: 0.9375rem;
+  letter-spacing: 0;
+}
+
+.series {
+  position: relative;
+}
+.bars {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  block-size: 1.625rem;
+  border-radius: 0.25rem;
+  cursor: default;
+  touch-action: pan-y;
+}
+.bars i {
+  margin-inline: 1px;
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--gain) 62%, var(--panel));
+}
+.bars i[data-state="short"] {
+  background: var(--peach);
+}
+.bars i[data-state="long"] {
+  background: var(--loss);
+}
+.bars i[data-state="unknown"] {
+  background: var(--panel2);
+}
+.bars i[data-selected] {
+  box-shadow: 0 0 0 1.5px var(--text);
+}
+.bars i[data-selected][data-state="ok"] {
+  background: var(--gain);
+}
+.reading {
+  position: absolute;
+  inset: auto 0 calc(100% + 0.25rem) auto;
+  z-index: 2;
+  max-inline-size: 100%;
+  overflow: hidden;
+  color: var(--soft);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  pointer-events: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reading b {
+  margin-inline-end: 0.15rem;
+  color: var(--text);
+}
+.main {
+  padding-inline-end: 1.125rem;
+}
+.main .bars {
+  block-size: 2.375rem;
+}
+.main .bars i {
+  margin-inline: 1.5px;
+  border-radius: 4px;
+}
+
+.groups {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 0 1rem;
+  padding: 0.375rem 0.5rem 0;
+  border-block-start: 1px solid var(--row-line);
+}
+.groups ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.group + .group {
+  border-block-start: 1px solid var(--row-line);
+}
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr) 4.25rem;
+  align-items: center;
+  gap: 0.75rem;
+  min-block-size: 3.375rem;
+  padding-inline: 0.625rem;
+  border-radius: 0.625rem;
+}
+.toggle {
+  justify-content: flex-start;
+  gap: 0.75rem;
+  min-block-size: 2.75rem;
+  text-align: start;
+}
+/* The whole row reacts, not the button inside it. */
+.row .toggle:hover:not(:disabled),
+.head .title button:hover:not(:disabled) {
+  background: transparent;
+}
+/* The bars stay above the area of the button. */
+.row .series {
+  z-index: 1;
+}
+.toggle[aria-expanded="true"] .chevron {
+  transform: rotate(90deg);
+}
+.name {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.name > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.name b {
+  color: var(--text);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+.percent {
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  text-align: end;
+  white-space: nowrap;
+}
+.percent small {
+  font-size: inherit;
+}
+/* Rows are close together here, so the reading needs its own surface. */
+.row .reading {
+  padding: 0.125rem 0.5rem;
+  border-radius: 0.4rem;
+  background: var(--panel2);
+  font-size: 0.75rem;
+}
+.groups .services {
+  padding-block-end: 0.5rem;
+}
+.services .row {
+  min-block-size: 2.125rem;
+}
+.service {
+  overflow: hidden;
+  padding-inline-start: 1.75rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.services .bars {
+  block-size: 1rem;
+}
+.services .percent {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.axis {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.25rem 5.625rem 0.75rem 10.875rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+@media (hover: hover) {
+  .group > .row:hover {
+    background: var(--row-hover);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chevron {
+    transition: transform 0.15s;
+  }
+}
+
+@media (max-width: 1120px) {
+  .groups {
+    grid-auto-flow: row;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .column + .column {
+    border-block-start: 1px solid var(--row-line);
+  }
+  .column:not(:last-child) .axis {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .head {
+    padding: 0.6875rem 0.875rem 0.5rem;
+  }
+  .total {
+    font-size: 1.625rem;
+  }
+  /* Room below the bars for the reading. */
+  .main {
+    padding: 0 0.75rem 2.125rem;
+  }
+  .main .bars i {
+    margin-inline: 1px;
+    border-radius: 3px;
+  }
+  .main .reading {
+    inset: calc(100% + 0.375rem) auto auto 0.125rem;
+  }
+  .row,
+  .services .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.375rem 0.625rem;
+    min-block-size: 2.75rem;
+    padding: 0.5rem 0.625rem;
+  }
+  .row .series {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .row .percent {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .bars i {
+    margin-inline: 0.5px;
+    border-radius: 2px;
+  }
+  .services .bars {
+    block-size: 1.5rem;
+  }
+  .axis {
+    padding: 0.125rem 0.625rem 0.75rem;
+  }
+}
+
+/* Thin bars, but 44 px for the finger. */
+@media (pointer: coarse) {
+  .bars {
+    position: relative;
+  }
+  .bars::after {
+    content: "";
+    position: absolute;
+    inset: 50% 0 auto;
+    block-size: 2.75rem;
+    translate: 0 -50%;
+  }
+}

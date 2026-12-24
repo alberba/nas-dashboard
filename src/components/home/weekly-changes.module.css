@@ -1,0 +1,190 @@
+.card {
+  border-radius: 1rem;
+  background: var(--panel);
+}
+.title {
+  padding: 0.95rem 1.125rem 0;
+  font-size: 0.9375rem;
+  font-weight: 750;
+}
+/* The first label is the longest one, so its column is a bit wider. */
+.list {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  margin: 0;
+  padding: 0.375rem 0 0.875rem;
+  list-style: none;
+  overflow-x: clip;
+}
+/* Every item has a rule at its left; the one of the first column is clipped. */
+.item {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.625rem;
+  margin-inline-start: -1px;
+  padding-inline: 1.125rem;
+  border-inline-start: 1px solid var(--row-line);
+}
+.text {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  grid-auto-rows: max-content;
+  gap: 0.125rem;
+  block-size: 3.25rem;
+  white-space: nowrap;
+}
+.label {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+}
+.value {
+  display: flex;
+  align-items: center;
+  gap: 0.3125rem;
+  font-size: 1.1875rem;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+.value svg {
+  flex: none;
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+  color: var(--muted);
+  stroke-width: 2.6;
+}
+.value[data-tone="bad"],
+.value[data-tone="bad"] svg {
+  color: var(--peach);
+}
+.value[data-tone="good"],
+.value[data-tone="good"] svg {
+  color: var(--gain);
+}
+/* Three lines need a smaller figure. */
+.value:not(:last-child) {
+  font-size: 1rem;
+}
+.amount {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.note {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1;
+  padding-block-end: 1px;
+  text-overflow: ellipsis;
+}
+
+.bars {
+  --tone: var(--accent);
+  display: grid;
+  flex: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  inline-size: max(5.6875rem, 38%);
+  block-size: 2.75rem;
+  border-radius: 0.25rem;
+  cursor: default;
+  touch-action: pan-y;
+}
+.item[data-change="container-memory"] .bars {
+  --tone: var(--lilac);
+}
+.item[data-change="network"] .bars {
+  --tone: var(--gain);
+}
+.item[data-change="failures"] .bars {
+  --tone: var(--loss);
+}
+.day {
+  position: relative;
+  display: block;
+  margin-inline: 1.5px;
+}
+.bar {
+  position: absolute;
+  inset: auto 0 0;
+  block-size: max(2.5px, calc(var(--height) * 2.5rem));
+  border-radius: 2.5px;
+  background: var(--tone);
+}
+.day[data-state="zero"] .bar {
+  background: var(--ctrl-line);
+}
+/* No data is an empty slot, not a bar of zero. */
+.day[data-state="unknown"] .bar {
+  block-size: 2.5rem;
+  background: var(--panel2);
+}
+/* The same day of the previous week. */
+.tick {
+  position: absolute;
+  inset: auto 1px calc(var(--height) * 2.5rem);
+  block-size: 1.6px;
+  border-radius: 1px;
+  background: color-mix(in oklab, var(--text) 85%, var(--panel));
+  box-shadow: 0 0 0 1.5px var(--panel);
+  opacity: 0;
+}
+.item[data-active] .day:not([data-selected]) {
+  opacity: 0.35;
+}
+.item[data-active] .tick {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .item:hover .tick {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .day,
+  .tick {
+    transition: opacity 0.12s;
+  }
+}
+
+@media (max-width: 1300px) {
+  .list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-flow: row;
+    row-gap: 1rem;
+  }
+  .list[data-count="1"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .list:is([data-count="2"], [data-count="4"]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 760px) {
+  .title {
+    padding: 0.85rem 1rem 0.2rem;
+  }
+  .list,
+  .list[data-count] {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+    padding-block: 0.25rem 0.375rem;
+  }
+  .item {
+    align-items: center;
+    margin: 0;
+    padding: 0.625rem 1rem;
+    border: 0;
+    border-block-start: 1px solid var(--row-line);
+  }
+  .item:first-child {
+    border: 0;
+  }
+}

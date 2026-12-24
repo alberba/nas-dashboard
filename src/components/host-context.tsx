@@ -1,6 +1,5 @@
 "use client";
 import { createContext, use } from "react";
-import { HardDrive, Server } from "lucide-react";
 import type { HostStatus } from "@/lib/types";
 import styles from "./host-context.module.css";
 
@@ -52,15 +51,6 @@ export function withHost(path: string, host: string | null | undefined) {
   return `${base}?${params}`;
 }
 
-function ConnectionText({ connected }: { connected: boolean }) {
-  return (
-    <span className={styles.state} data-tone={connected ? "gain" : "muted"}>
-      <i className={styles.dot} aria-hidden="true" />
-      {connected ? "Conectado" : "Sin conexión"}
-    </span>
-  );
-}
-
 /** Segmented host selector for the Mantenimiento heading. */
 export function HostSwitcher({
   hosts,
@@ -94,52 +84,5 @@ export function HostSwitcher({
         </button>
       ))}
     </div>
-  );
-}
-
-/** Hosts block at the bottom of the sidebar; each opens its Mantenimiento. */
-export function SidebarHosts({
-  hosts,
-  current,
-  href,
-  onOpen,
-}: {
-  hosts: HostStatus[];
-  current: string | null;
-  href: (id: string) => string;
-  onOpen: (id: string) => void;
-}) {
-  return (
-    <section className={styles.hosts} aria-labelledby="sidebar-hosts">
-      <h2 id="sidebar-hosts" className={styles.heading}>
-        Hosts
-      </h2>
-      <ul>
-        {hosts.map((host) => {
-          const Icon = host.role === "apps-server" ? Server : HardDrive;
-          return (
-            <li key={host.id}>
-              <a
-                className={styles.host}
-                href={href(host.id)}
-                data-sidebar-host={host.id}
-                data-connected={host.connected}
-                aria-current={host.id === current ? "true" : undefined}
-                onClick={(event) => {
-                  event.preventDefault();
-                  onOpen(host.id);
-                }}
-              >
-                <Icon aria-hidden="true" />
-                <span className={styles.name}>
-                  <strong>{host.name}</strong>
-                  <ConnectionText connected={host.connected} />
-                </span>
-              </a>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
   );
 }

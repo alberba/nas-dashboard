@@ -3,11 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Bell,
-  ChevronRight,
   CircleCheck,
   FolderOpen,
   Grid2X2,
-  LayoutDashboard,
+  House,
   LoaderCircle,
   LogOut,
   Settings2,
@@ -25,7 +24,6 @@ import { FileBrowser, type ActionRequest } from "./file-browser";
 import {
   HostScopeContext,
   HostSwitcher,
-  SidebarHosts,
   withHost,
   type HostScope,
 } from "./host-context";
@@ -50,7 +48,7 @@ import {
 import { SummaryView } from "./views/summary";
 
 const navigation: { id: View; label: string; icon: typeof Activity }[] = [
-  { id: "summary", label: "Resumen", icon: LayoutDashboard },
+  { id: "summary", label: "Inicio", icon: House },
   { id: "resources", label: "Recursos", icon: Activity },
   { id: "maintenance", label: "Mantenimiento", icon: Wrench },
   { id: "files", label: "Archivos", icon: FolderOpen },
@@ -58,7 +56,7 @@ const navigation: { id: View; label: string; icon: typeof Activity }[] = [
   { id: "settings", label: "Ajustes", icon: Settings2 },
 ];
 const headings: Record<View, string> = {
-  summary: "Resumen",
+  summary: "Inicio",
   resources: "Recursos",
   maintenance: "Mantenimiento",
   files: "Archivos",
@@ -373,7 +371,7 @@ export function Dashboard({ name }: { name: string }) {
    * Telegram writes; the list and the linked episode are refreshed afterwards.
    */
   const runIncidentAction = useCallback(
-    async (alert: Alert, action: IncidentHubAction) => {
+    async (alert: Alert, action: IncidentHubAction): Promise<boolean> => {
       const verb =
         action === "acknowledge"
           ? "acknowledge"
@@ -393,7 +391,7 @@ export function Dashboard({ name }: { name: string }) {
         });
         if (response.status === 401) {
           signInAgain();
-          return;
+          return false;
         }
         const result = (await response.json().catch(() => null)) as {
           incident?: Alert;
@@ -401,7 +399,7 @@ export function Dashboard({ name }: { name: string }) {
         } | null;
         if (!response.ok) {
           setToast(result?.error ?? "No se pudo actualizar la incidencia");
-          return;
+          return false;
         }
         const updated = result?.incident;
         if (updated)
@@ -411,8 +409,10 @@ export function Dashboard({ name }: { name: string }) {
               : previous,
           );
         await refresh();
+        return true;
       } catch {
         setToast("No se pudo actualizar la incidencia");
+        return false;
       }
     },
     [refresh, signInAgain],
@@ -574,32 +574,24 @@ export function Dashboard({ name }: { name: string }) {
   }
   const metrics = data?.latest;
   const openAlerts = data?.alerts.filter((a) => !a.resolvedAt) ?? [];
-  const title = headings[view];
+  const alertCount = data?.openAlerts ?? openAlerts.length;
   const appDomain = process.env.NEXT_PUBLIC_APP_DOMAIN ?? "example.com";
-  const crumbs = [
-    headings[view],
-    ...(view === "maintenance"
-      ? [maintenanceTabs.find((t) => t.id === route.tab)?.label ?? ""]
-      : []),
-  ];
 
   return (
     <HostScopeContext value={hostScope}>
       <div className="app-frame">
         <div className="shell">
           <aside className="sidebar">
-            <div className="sidebar-top">
-              <Link
-                className="brand"
-                href="/"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigate("summary");
-                }}
-              >
-                hub<span>.</span>
-              </Link>
-            </div>
+            <Link
+              className="brand"
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("summary");
+              }}
+            >
+              hub<span>.</span>
+            </Link>
             <nav aria-label="Navegación principal" ref={nav}>
               {navigation.map((item) => (
                 <button
@@ -614,53 +606,86 @@ export function Dashboard({ name }: { name: string }) {
                   <item.icon />
                   <span>{item.label}</span>
                   {item.id === "maintenance" && data && (
-                    <b data-maintenance-count="">
-                      {data.openAlerts ?? openAlerts.length}
+                    <b
+                      data-maintenance-count=""
+                      data-tone={
+                        openAlerts.some((a) => a.severity === "critical")
+                          ? "loss"
+                          : undefined
+                      }
+                    >
+                      {alertCount}
                     </b>
                   )}
-                  {view === item.id && item.id !== "maintenance" && <i className="nav-dot" />}
                 </button>
               ))}
             </nav>
-            <div className="sidebar-bottom">
-              {hosts.length > 0 && (
-                <SidebarHosts
-                  hosts={hosts}
-                  current={view === "maintenance" ? selectedId : null}
-                  href={(host) =>
-                    routeHref({ view: "maintenance", tab: route.tab, host })
-                  }
-                  onOpen={selectHost}
-                />
-              )}
-              <button className="profile" onClick={() => navigate("settings")}>
+            {hosts.length > 0 && (
+              <ul className="sidebar-hosts" aria-label="Hosts">
+                {hosts.map((host) => (
+                  <li key={host.id}>
+                    <a
+                      href={routeHref({
+                        view: "maintenance",
+                        tab: route.tab,
+                        host: host.id,
+                      })}
+                      data-sidebar-host={host.id}
+                      data-connected={host.connected}
+                      aria-current={
+                        view === "maintenance" && host.id === selectedId
+                          ? "true"
+                          : undefined
+                      }
+                      onClick={(event) => {
+                        event.preventDefault();
+                        selectHost(host.id);
+                      }}
+                    >
+                      <i
+                        className={`dot ${host.connected ? "gain" : "muted"}`}
+                        aria-hidden="true"
+                      />
+                      <strong>{host.name}</strong>
+                      <span>{host.connected ? "Conectado" : "Sin conexión"}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="sidebar-account">
+              <button
+                className="profile"
+                aria-label={`Ajustes de ${name}`}
+                onClick={() => navigate("settings")}
+              >
                 <span className="avatar">{name.charAt(0).toUpperCase()}</span>
-                <span>
-                  <strong>{name}</strong>
-                </span>
-                <Settings2 />
+                <strong>{name}</strong>
+              </button>
+              <button
+                className="icon-button"
+                aria-label="Cerrar sesión"
+                onClick={async () => {
+                  await authClient.signOut();
+                  router.replace("/");
+                  router.refresh();
+                }}
+              >
+                <LogOut />
               </button>
             </div>
           </aside>
           <main className="workspace">
-            <header className="topbar">
-              <nav className="breadcrumbs" aria-label="Migas">
-                <ol>
-                  <li>Mi espacio</li>
-                  {crumbs.map((crumb, index) => (
-                    <li
-                      key={crumb}
-                      aria-current={
-                        index === crumbs.length - 1 ? "page" : undefined
-                      }
-                    >
-                      <ChevronRight aria-hidden="true" />
-                      {crumb}
-                    </li>
-                  ))}
-                </ol>
-              </nav>
-              <div className="topbar-search" data-slot="search">
+            {/* Always present, so the connection can be read while the chip is hidden. */}
+            <header className="topbar" data-live={connected}>
+              <h1>{headings[view]}</h1>
+              {!connected && (data || error) && (
+                <span className="connection-chip">
+                  <i className="dot" aria-hidden="true" />
+                  Sin conexión
+                </span>
+              )}
+              <div className="topbar-tools">
                 <CommandSearch
                   containers={metrics?.containers ?? []}
                   onNotice={setToast}
@@ -675,17 +700,6 @@ export function Dashboard({ name }: { name: string }) {
                     );
                   }}
                 />
-              </div>
-              <div className="toolbar">
-                <span
-                  className={`connection-chip ${connected ? "" : "stale"}`}
-                  data-live={connected}
-                >
-                  <i
-                    className={`status-dot ${connected ? "online" : "offline"}`}
-                  />
-                  {connected ? "En directo" : "Sin conexión"}
-                </span>
                 <button
                   className="icon-button notification-button"
                   aria-label={`Avisos, ${openAlerts.length} incidencias abiertas`}
@@ -693,17 +707,6 @@ export function Dashboard({ name }: { name: string }) {
                 >
                   <Bell />
                   {openAlerts.length > 0 && <b>{openAlerts.length}</b>}
-                </button>
-                <button
-                  className="icon-button"
-                  aria-label="Cerrar sesión"
-                  onClick={async () => {
-                    await authClient.signOut();
-                    router.replace("/");
-                    router.refresh();
-                  }}
-                >
-                  <LogOut />
                 </button>
               </div>
             </header>
@@ -713,62 +716,33 @@ export function Dashboard({ name }: { name: string }) {
               data-subview={view === "maintenance" ? route.tab : undefined}
               data-host={data ? (shownId ?? undefined) : undefined}
             >
-              <div className="page-heading">
-                <div>
-                  <p className="date-label">
-                    {new Date().toLocaleDateString("es", {
-                      weekday: "long",
-                      day: "numeric",
-                      month: "long",
-                    })}
-                    {view === "maintenance" && selected && (
-                      <> · {selected.name}</>
-                    )}
-                  </p>
-                  <h1>{title}</h1>
-                </div>
-                <div className="heading-tools">
-                  {view === "maintenance" && hosts.length > 1 && (
+              {view === "maintenance" && (
+                <div className="page-tools">
+                  {hosts.length > 1 && (
                     <HostSwitcher
                       hosts={hosts}
                       selected={selectedId}
                       onSelect={selectHost}
                     />
                   )}
-                  {view === "maintenance" && (
-                    <nav className="segmented" aria-label="Secciones">
-                      {maintenanceTabs.map((tab) => (
-                        <a
-                          key={tab.id}
-                          href={routeHref({ ...route, tab: tab.id })}
-                          data-subview-link={tab.id}
-                          aria-current={
-                            route.tab === tab.id ? "page" : undefined
-                          }
-                          onClick={(event) => {
-                            event.preventDefault();
-                            go({ ...route, tab: tab.id });
-                          }}
-                        >
-                          {tab.label}
-                        </a>
-                      ))}
-                    </nav>
-                  )}
-                  <div className="last-update">
-                    <span>Última actualización</span>
-                    <time>
-                      {data?.lastAt
-                        ? new Date(data.lastAt).toLocaleTimeString("es", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                            second: "2-digit",
-                          })
-                        : "Esperando datos"}
-                    </time>
-                  </div>
+                  <nav className="segmented" aria-label="Secciones">
+                    {maintenanceTabs.map((tab) => (
+                      <a
+                        key={tab.id}
+                        href={routeHref({ ...route, tab: tab.id })}
+                        data-subview-link={tab.id}
+                        aria-current={route.tab === tab.id ? "page" : undefined}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          go({ ...route, tab: tab.id });
+                        }}
+                      >
+                        {tab.label}
+                      </a>
+                    ))}
+                  </nav>
                 </div>
-              </div>
+              )}
               {error && (
                 <p className="notice error" role="alert">
                   <TriangleAlert />
@@ -796,10 +770,12 @@ export function Dashboard({ name }: { name: string }) {
                   data={data}
                   metrics={metrics}
                   connected={connected}
-                  openAlerts={openAlerts.length}
-                  range={range}
-                  setRange={setRange}
-                  navigate={navigate}
+                  disabled={!connected || busy}
+                  request={request}
+                  onIncident={runIncidentAction}
+                  // Inicio is always about the primary host, never the last one
+                  // chosen in Mantenimiento.
+                  navigate={(next) => go({ view: next, tab: "status" })}
                 />
               )}
               {metrics && data && view === "resources" && (
@@ -860,11 +836,6 @@ export function Dashboard({ name }: { name: string }) {
                   )}
                 />
               )}
-              <footer className="page-footer">
-                <span>
-                  hub<span className="accent">.</span>
-                </span>
-              </footer>
             </div>
           </main>
           <dialog
