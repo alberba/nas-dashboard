@@ -5,6 +5,13 @@ export default defineConfig({
   testDir: "tests/e2e",
   workers: 1,
   fullyParallel: false,
+  // Only a crashed browser or worker is retried; a failed assertion never is.
+  retries: [
+    {
+      count: 2,
+      condition: /Target crashed|worker process exited unexpectedly/,
+    },
+  ],
   use: { baseURL: "http://localhost:3000", trace: "retain-on-failure" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
