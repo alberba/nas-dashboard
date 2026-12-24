@@ -1,5 +1,6 @@
 import { expect, test, type Cookie, type Page } from "@playwright/test";
 import type { HomeOverview } from "../../src/lib/home-types";
+import { origin } from "./origin";
 const email = "ci@hub.invalid",
   password = "Ci-only-password-not-used-in-production!";
 
@@ -300,7 +301,7 @@ test.beforeAll(async ({ request, browser }) => {
   const state = await (await request.get("/api/setup")).json();
   if (state.required) {
     const response = await request.post("/api/setup", {
-      headers: { Origin: "http://localhost:3000" },
+      headers: { Origin: origin },
       data: { token: process.env.SETUP_TOKEN, name: "Test", email, password },
     });
     expect(response.status()).toBe(200);
@@ -310,7 +311,7 @@ test.beforeAll(async ({ request, browser }) => {
   const context = await browser.newContext();
   for (let attempt = 0; ; attempt++) {
     const response = await context.request.post("/api/auth/sign-in/email", {
-      headers: { Origin: "http://localhost:3000" },
+      headers: { Origin: origin },
       data: { email, password },
     });
     if (response.status() !== 429 || attempt === 3) {
@@ -362,10 +363,12 @@ test("summary shows what fails, the volumes, the four resources, the week and th
   );
   await expect(view.locator("[data-resource]")).toHaveCount(4);
   // Only CPU and memory have a usual range to compare with.
-  for (const [id, ranges] of [["cpu", 1], ["memory", 1], ["network", 0], ["disks", 0]])
+  for (const [id, ranges] of [["cpu", 1], ["memory", 1], ["network", 0], ["disks", 0]]) {
+    await expect(view.locator(`[data-resource="${id}"]`).getByRole("slider")).toBeVisible();
     await expect(
       view.locator(`[data-resource="${id}"] [data-usual]`),
     ).toHaveCount(Number(ranges));
+  }
   await expect(view.locator('[data-change="network"]')).toHaveAttribute(
     "data-trend",
     "up",

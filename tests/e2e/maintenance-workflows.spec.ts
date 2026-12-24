@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { hostCommandPolicies } from "../../src/lib/sensitive-actions";
+import { origin } from "./origin";
 const host = {
   id: "nas-home",
   name: "NAS-HOME",
@@ -72,7 +73,7 @@ test.beforeAll(async ({ request }) => {
     expect(
       (
         await request.post("/api/setup", {
-          headers: { Origin: "http://localhost:3000" },
+          headers: { Origin: origin },
           data: {
             token: process.env.SETUP_TOKEN,
             name: "Test",
@@ -85,7 +86,7 @@ test.beforeAll(async ({ request }) => {
   // Earlier spec files may have spent the sign-in budget: wait it out.
   for (let attempt = 0; ; attempt++) {
     const response = await request.post("/api/auth/sign-in/email", {
-      headers: { Origin: "http://localhost:3000" },
+      headers: { Origin: origin },
       data: {
         email: "ci@hub.invalid",
         password: "Ci-only-password-not-used-in-production!",
