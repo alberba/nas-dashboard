@@ -3,7 +3,7 @@ export function bytes(value: number | null | undefined, rate = false) {
     return "—";
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
   const index =
-    value > 0
+    value >= 1
       ? Math.min(units.length - 1, Math.floor(Math.log(value) / Math.log(1024)))
       : 0;
   return `${(value / 1024 ** index).toLocaleString("es", { maximumFractionDigits: index > 0 ? 1 : 0 })} ${units[index]}${rate ? "/s" : ""}`;

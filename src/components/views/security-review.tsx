@@ -1,105 +1,68 @@
 "use client";
-import { useId, useState } from "react";
 import type { MaintenanceReview } from "@/lib/maintenance";
 import type { SnapshotState } from "@/lib/maintenance-polling";
-import { maintenanceDate, securityPinReason, securityReviewReason, securityReviewRows } from "@/lib/security-review";
-import { Panel } from "../ui";
-import { useHostScope } from "../host-context";
+import { maintenanceDate, securityPinReason, securityReviewReason } from "@/lib/security-review";
+import { ChevronDown } from "lucide-react";
+import { UpdateRow } from "./update-row";
 import { useMaintenanceSnapshot } from "./use-maintenance-snapshot";
 import styles from "./security-review.module.css";
+import updates from "./updates.module.css";
 
-export function SecurityReview() {
-  const state = useMaintenanceSnapshot();
-  const { key } = useHostScope();
-  return <SecurityReviewContent key={key} state={state} />;
+/** What keeps the security candidates from being complete or final. */
+export function SecurityNotes({ state: { snapshot } }: { state: SnapshotState }) {
+  if (!snapshot) return null;
+  const notes = [
+    snapshot.degraded.includes("security") && ["degraded", "Los datos de seguridad están incompletos."],
+    snapshot.containers?.available === false && ["docker", "No se pudo comprobar qué imágenes están en ejecución."],
+    snapshot.security.pending && ["pending", `Actualización de seguridad en curso: ${snapshot.security.pending.service}`],
+  ].filter((note) => !!note);
+  return notes.map(([id, text]) => (
+    <p key={id} className={updates.note} role="status" data-security-note={id}>
+      {text}
+    </p>
+  ));
 }
 
-export function SecurityReviewContent({ state }: { state: SnapshotState }) {
-  const { snapshot, stale, phase } = state;
-  const [selected, select] = useState<string>();
-  const detailId = useId();
-  const rows = securityReviewRows(snapshot?.security.review ?? []);
-  const active = rows.find(({ name }) => name === selected) ?? rows[0];
-  const degraded = !!snapshot?.degraded.includes("security");
-  const dockerUnavailable = snapshot?.containers?.available === false;
-  return (
-    <Panel id="security-review-heading" title="Candidatos de seguridad" count={snapshot && !degraded ? rows.length : undefined}>
-      <div data-phase={phase} data-stale={stale || undefined} data-degraded={degraded || undefined}>
-        {(stale || degraded || dockerUnavailable || snapshot?.security.pending) && (
-          <div className={styles.status}>
-            {stale && <p role="status">Datos anteriores · {maintenanceDate(snapshot ? new Date(snapshot.timestamp * 1000).toISOString() : null)}</p>}
-            {degraded && <p role="status">Datos de seguridad incompletos.</p>}
-            {dockerUnavailable && <p role="status">No se pudo comprobar qué imágenes están en ejecución.</p>}
-            {snapshot?.security.pending && <p role="status">Actualización en curso · {snapshot.security.pending.service}</p>}
-          </div>
-        )}
-        {!snapshot ? (
-          <p className={styles.body} role="status">{phase === "loading" ? "Cargando candidatos…" : "No se pudieron cargar los candidatos."}</p>
-        ) : !rows.length ? (
-          <p className={styles.body} data-security-review-empty="">
-            {stale || degraded ? "Sin candidatos en los datos recibidos." : "Sin candidatos pendientes."}
-          </p>
-        ) : (
-          <div className={styles.split}>
-            <ul className={styles.list} aria-label="Contenedores con candidatas">
-              {rows.map(({ name }) => (
-                <li key={name}>
-                  <button
-                    type="button"
-                    className={styles.candidate}
-                    aria-pressed={name === active.name}
-                    aria-controls={detailId}
-                    data-security-review={name}
-                    onClick={() => select(name)}
-                  >
-                    {name}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <CandidateDetail key={active.name} id={detailId} {...active} />
-          </div>
-        )}
-      </div>
-    </Panel>
-  );
-}
-
-function CandidateDetail({ id, name, review }: { id: string; name: string; review: MaintenanceReview }) {
+/** A newer image that fixes vulnerabilities but needs a person to look at it. */
+export function SecurityDecision({ name, review }: { name: string; review: MaintenanceReview }) {
   const reason = securityReviewReason(review.reason);
+  const fixed = `${review.cves} ${review.cves === 1 ? "fallo grave corregido" : "fallos graves corregidos"}`;
+  const added = review.newSevere ? `, ${review.newSevere} ${review.newSevere === 1 ? "nuevo" : "nuevos"}` : "";
   return (
-    <div id={id} className={styles.details} data-security-review-detail={name} data-reason={reason.code} aria-live="polite">
-      <h3>{name}</h3>
-      <p className="mono soft">{review.from ?? "Desconocida"} → {review.to ?? "Desconocida"}</p>
-      <ul className={styles.metrics}>
-        <li data-cves-fixed={review.cves}>{review.cves} CVE graves {review.cves === 1 ? "corregida" : "corregidas"}</li>
-        <li className={review.newSevere ? "peach" : "soft"} data-cves-new={review.newSevere}>
-          {review.newSevere} CVE graves {review.newSevere === 1 ? "nueva o agravada" : "nuevas o agravadas"}
-        </li>
-      </ul>
+    <UpdateRow
+      name={name}
+      change={`${review.from ?? "Desconocida"} → ${review.to ?? "Desconocida"}`}
+      state={fixed + added}
+      tone={review.newSevere ? "peach" : "muted"}
+      data-security-review={name}
+      data-reason={reason.code}
+      data-cves-fixed={review.cves}
+      data-cves-new={review.newSevere}
+    >
       {reason.label && <strong>{reason.label}</strong>}
       <p>{reason.next}</p>
-      {(review.verifiedAt || review.reason) && (
-        <details className={styles.technical} data-review-analysis="">
-          <summary>Detalles del análisis</summary>
-          {review.verifiedAt && <p className={styles.note}>{maintenanceDate(review.verifiedAt)}</p>}
-          {review.reason && <p>{review.reason}</p>}
-        </details>
-      )}
-    </div>
+      {review.verifiedAt && <p className="muted">Analizado el {maintenanceDate(review.verifiedAt)}</p>}
+      {/* Without a known label, the raw text is all there is to go by. */}
+      {reason.code === "unknown" && <p className="mono muted">{review.reason}</p>}
+    </UpdateRow>
   );
 }
 
 export function SecurityPins() {
   const { snapshot, stale, phase } = useMaintenanceSnapshot();
-  return <details className={styles.disclosure} data-security-pins="">
-    <summary>Versiones fijadas por seguridad · {snapshot ? snapshot.security.pins.length : "Sin datos"}</summary>
-    <div className={styles.body}>
+  return <details className={`data-panel ${styles.disclosure}`} data-security-pins="">
+    <summary className="panel-head">
+      <h2>
+        Versiones fijadas
+        <span className="panel-count">{snapshot ? snapshot.security.pins.length : "Sin datos"}</span>
+      </h2>
+      <ChevronDown className="chevron-down" aria-hidden="true" />
+    </summary>
+    <div className={styles.pins}>
       {stale && <p role="status">Sin actualizar · datos anteriores.</p>}
       {!snapshot ? <p>{phase === "loading" ? "Cargando…" : "No se pudieron obtener las versiones fijadas."}</p> : <>
-        <p>Estas imágenes sustituyen a las de la Plantilla. Su presencia no significa que haya una revisión pendiente ni confirma qué imagen está ejecutándose.</p>
         {snapshot.degraded.includes("security") && <p role="status">Datos de seguridad incompletos.</p>}
-        <ul className={styles.list}>{snapshot.security.pins.map((pin) => <li className={styles.pin} key={pin.service} data-security-pin={pin.service}><strong>{pin.service}</strong><span className="mono">{pin.version ?? pin.image}</span><p className={styles.pinReason} data-pin-reason={pin.reason ? "recorded" : "unrecorded"}>{securityPinReason(pin.reason)}</p><details className={styles.technical}><summary>Referencia de imagen</summary><p className="mono">{pin.image}</p></details></li>)}</ul>
+        <ul className={styles.list}>{snapshot.security.pins.map((pin) => <li className={styles.pin} key={pin.service} data-security-pin={pin.service}><strong>{pin.service}</strong><span className="soft">{pin.version ?? pin.image}</span><p className={styles.pinReason} data-pin-reason={pin.reason ? "recorded" : "unrecorded"}>{securityPinReason(pin.reason)}</p><p className={`mono ${styles.pinReason}`}>{pin.image}</p></li>)}</ul>
         {!snapshot.security.pins.length && <p>No hay versiones fijadas en los datos recibidos.</p>}
       </>}
     </div>

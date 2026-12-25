@@ -100,9 +100,9 @@ describe("alertTarget", () => {
   it("sends each condition to the view that explains it", () => {
     expect(alertTarget({ key: "container:bazarr" }).view).toBe("maintenance");
     expect(alertTarget({ key: "temperature" }).view).toBe("resources");
-    expect(alertTarget({ key: "disk" }).view).toBe("files");
+    expect(alertTarget({ key: "disk" }).view).toBe("resources");
   });
-  it("sends unknown keys to Avisos", () => {
+  it("sends unknown keys to Actividad", () => {
     expect(alertTarget({ key: "seerr:12" }).view).toBe("alerts");
     expect(alertTarget({ key: "constructor" }).view).toBe("alerts");
   });

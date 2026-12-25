@@ -189,7 +189,7 @@ test("INC-E2E-02 keeps the episode link after signing in with a passkey", async 
   await page.context().clearCookies();
   await page.goto("/");
   await loginWithEmail(page);
-  await page.getByRole("button", { name: "Ajustes", exact: true }).click();
+  await page.getByRole("button", { name: /^Ajustes/ }).click();
   await expect(page.locator('[data-view="settings"]')).toBeVisible();
 
   const cdp = await page.context().newCDPSession(page);
@@ -303,7 +303,7 @@ test("INC-E2E-04 keeps the global digest result when the host changes", async ({
   await expect(page.locator('[data-view="maintenance"]')).toBeVisible();
   await expect(page.locator(".page-content")).toHaveAttribute("data-host", "apps");
 
-  await page.getByRole("button", { name: /^Avisos/ }).click();
+  await page.locator("[data-open-alerts]").click();
   await expect(page.locator('[data-view="alerts"]')).toBeVisible();
   await expect(digest).toHaveAttribute("data-digest-state", "failed");
   await expect(digest).toHaveAttribute("data-digest-date", digestDate);

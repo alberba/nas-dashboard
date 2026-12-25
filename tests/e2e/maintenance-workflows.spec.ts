@@ -155,9 +155,7 @@ test("retained releases expose missing secrets only as write-only inputs and req
 }) => {
   await page.goto("/?view=maintenance&tab=deployments");
   await expect(page.locator('[data-blocker="dirty-checkout"]')).toBeVisible();
-  const release = page.locator('[data-release="v9.0.0"] button');
-  await release.click();
-  await expect(release).toHaveAttribute("aria-expanded", "true");
+  await page.locator('[data-release="v9.0.0"] summary').click();
   await page.screenshot({
     path: "test-results/deployments-desktop.png",
     fullPage: true,
@@ -198,7 +196,7 @@ test("search toggles with Ctrl K, shortcuts ignore inputs and removal always ope
   await shortcutsReady(page);
   await page.keyboard.press("Control+k");
   await expect(page.getByRole("dialog")).toBeVisible();
-  await page.getByRole("dialog").getByRole("textbox").fill("b");
+  await page.getByRole("dialog").getByRole("combobox").fill("b");
   await page.keyboard.press("b");
   expect(calls).toBe(0);
   await page.keyboard.press("Control+k");
@@ -346,19 +344,15 @@ test("the Ctrl K search asks for verification exactly for the protected commands
   const palette = page.locator("dialog[aria-label]");
   await page.keyboard.press("Control+k");
   await expect(palette).toBeVisible();
-  const ids = await page
-    .locator("[data-command-option]")
-    .evaluateAll((nodes) =>
-      nodes.map((node) => (node as HTMLElement).dataset.commandOption ?? ""),
-    );
+  await expect(page.locator("[data-command-option]").first()).toBeVisible();
   await page.keyboard.press("Control+k");
   const policies: Record<string, { kind: string }> = hostCommandPolicies;
-  expect(ids.some((id) => policies[id]?.kind === "protected")).toBe(true);
-  expect(ids).toContain("check-health");
+  const ids = Object.keys(policies);
   for (const id of ids) {
     const sent = calls.length;
     await page.keyboard.press("Control+k");
     await expect(palette).toBeVisible();
+    await page.keyboard.type(id);
     await page.locator(`[data-command-option="${id}"]`).click();
     if (policies[id].kind === "protected") {
       await expect(page.locator("dialog[data-sensitive-action]")).toBeVisible();

@@ -29,14 +29,14 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { DeploymentsRetainedReason } from "@/lib/deployments";
-import type { MaintenanceResponse } from "@/lib/maintenance";
 import type { Alert, Container } from "@/lib/types";
-import type { ActionRequest } from "../file-browser";
+import type { ActionRequest } from "../action-request";
 import { useHostScope } from "../host-context";
 import type { IncidentHubAction } from "../views/alerts";
 import { ContainerLogs } from "../views/container-logs";
 import type { Navigate, View } from "../views/routes";
-import { useHostRead } from "../views/use-host-read";
+import { useMaintenanceSnapshot } from "../views/use-maintenance-snapshot";
+import { useNow } from "../use-now";
 import {
   alertContainer,
   alertTarget,
@@ -65,7 +65,6 @@ const icons: Record<AlertIcon, LucideIcon> = {
 
 const actionLabels: Partial<Record<View, string>> = {
   alerts: "Ver aviso",
-  files: "Ver archivos",
   maintenance: "Revisar",
   resources: "Ver recursos",
 };
@@ -108,15 +107,6 @@ function describe(alert: Alert, hostName: string | undefined) {
         : alert.title,
     detail: alert.detail,
   };
-}
-
-function useNow() {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
 }
 
 function Row({
@@ -439,10 +429,10 @@ export function Attention({
   const [logs, setLogs] = useState<{ id: string; name: string } | null>(null);
   // Cheap to poll: the agent caches this snapshot and its registry checks.
   // A failed read only leaves the updates row out.
-  const { data: maintenance } = useHostRead<MaintenanceResponse>("/api/maintenance");
+  const { snapshot } = useMaintenanceSnapshot();
 
   const { main, rows, hidden } = attentionItems(openAlerts(alerts, now));
-  const updates = connected ? readyUpdates(maintenance?.snapshot?.containers) : 0;
+  const updates = connected ? readyUpdates(snapshot?.containers) : 0;
   const showUpdates = updates > 0 && hidden === 0 && rows.length < MAX_ROWS;
   // Postponed incidents are still failing: the calm line must not hide them.
   const postponed = main ? 0 : alerts.filter((alert) => !alert.resolvedAt).length;
@@ -514,14 +504,14 @@ export function Attention({
       {(rows.length > 0 || showUpdates) && (
         <ul className={styles.rows}>
           {rows.map((alert) => {
-            const { icon, view } = alertTarget(alert);
+            const { icon, view, place } = alertTarget(alert);
             return (
               <Row
                 key={alert.id}
                 icon={icons[icon]}
                 {...describe(alert, host?.name)}
                 action={actionLabels[view] ?? "Ver"}
-                onClick={() => navigate(view)}
+                onClick={() => navigate(view, place)}
                 data-row={view}
                 data-alert={alert.id}
                 data-severity={alert.severity}

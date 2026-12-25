@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appFilters, applications, serviceStatus } from "../src/lib/apps";
+import { applications, serviceStatus } from "../src/lib/apps";
 import type { Container } from "../src/lib/types";
 
 function container(overrides: Partial<Container>): Container {
@@ -56,28 +56,5 @@ describe("service status of an application", () => {
     expect(serviceStatus(app("Sonarr VO"), fleet)).toBe("unknown");
     expect(serviceStatus(app("Finanzas"), fleet)).toBe("unknown");
     expect(serviceStatus(app("Jellyfin"), undefined)).toBe("unknown");
-  });
-});
-
-describe("application category filters", () => {
-  it("offers every application first and then one filter per category", () => {
-    const filters = appFilters(applications);
-    expect(filters[0]).toMatchObject({ id: "all" });
-    expect(filters[0].items).toHaveLength(applications.length);
-    const ids = filters.slice(1).map((f) => f.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    for (const id of ids) expect(id).toMatch(/^[a-z0-9-]+$/);
-    const total = filters
-      .slice(1)
-      .reduce((sum, filter) => sum + filter.items.length, 0);
-    expect(total).toBe(applications.length);
-    const series = filters
-      .slice(1)
-      .find((f) => f.items.some((a) => a.name === "Sonarr ES"));
-    expect(series?.id).toBe("series");
-    expect(series?.items.map((a) => a.name)).toEqual([
-      "Sonarr ES",
-      "Sonarr VO",
-    ]);
   });
 });

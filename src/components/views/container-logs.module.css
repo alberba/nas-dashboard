@@ -6,7 +6,8 @@
   gap: 0.75rem;
   padding-block: 0.875rem 0.75rem;
   padding-inline: 1.125rem;
-  background: var(--panel);
+  /* Long lines scroll inside the log: they never widen the table. */
+  contain: inline-size;
 }
 
 .controls {
@@ -18,43 +19,45 @@
 .filter {
   flex: 1 1 12rem;
 }
-.filter input {
-  min-block-size: 2.75rem;
+.filter input,
+.count select {
+  min-block-size: 2.25rem;
+  padding-block: 0;
+  border-color: transparent;
+  border-radius: 0.5625rem;
+  font-size: 0.875rem;
+  font-weight: 500;
 }
 .count {
   flex-direction: row;
   align-items: center;
   gap: 0.5rem;
   color: var(--muted);
-  font-size: 0.7rem;
-  font-weight: 800;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: 0.8125rem;
+  font-weight: 500;
 }
 .count select {
   inline-size: auto;
-  min-block-size: 2.75rem;
-  color: var(--text);
-  font-size: max(16px, 1rem);
-  letter-spacing: normal;
-  text-transform: none;
   font-variant-numeric: tabular-nums;
 }
-.tool {
-  min-block-size: 2.75rem;
-  font-size: 0.8rem;
-}
-.tool[aria-pressed="true"] {
-  background: var(--panel2);
-  border-color: var(--accent);
+.follow[aria-pressed="true"] {
   color: var(--accent);
+}
+.tools {
+  display: flex;
+}
+@media (pointer: coarse) {
+  .filter input,
+  .count select {
+    min-block-size: 2.75rem;
+    font-size: 1rem;
+  }
 }
 
 .error {
   margin: 0;
   color: var(--loss);
-  font-size: 0.8rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
 }
 
 .log {
@@ -64,7 +67,6 @@
   overscroll-behavior: contain;
   padding-block: 0.5rem;
   padding-inline: 0.875rem;
-  border: 1px solid var(--line);
   border-radius: 0.75rem;
   background: var(--code-bg);
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
@@ -98,26 +100,24 @@
 
 .meta {
   display: flex;
-  justify-content: space-between;
-  gap: 1rem;
+  justify-content: end;
   margin: 0;
   color: var(--muted);
   font-size: 0.75rem;
-  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
-/* The viewer is the only cell of its row: it spans the table and, on small
-   screens, undoes the card layout that hides every cell but name and actions. */
-:global(.data-table) tr.row {
-  display: block;
-  padding: 0;
-  border-block-end: 1px solid var(--row-line);
-}
+/* The viewer is the only cell of its row and spans the table. */
 :global(.data-table) tr.row > td.cell {
-  display: block;
   block-size: auto;
   padding: 0;
-  border: 0;
   white-space: normal;
+}
+/* On small screens it undoes the card that hides every cell but two. */
+@container (inline-size < 36rem) {
+  :global(.data-table) tr.row,
+  :global(.data-table) tr.row > td.cell {
+    display: block;
+    padding: 0;
+  }
 }

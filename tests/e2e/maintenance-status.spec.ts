@@ -194,12 +194,6 @@ test("the strip reflects the host snapshot and surfaces failed units", async ({
   page,
 }) => {
   await open(page, (id) => snapshot(nasRole(id) as Role));
-  await expect(cell(page, "release")).toHaveAttribute(
-    "data-state",
-    "installed",
-  );
-  await expect(cell(page, "release")).toContainText("v2.4.1");
-  await expect(cell(page, "follower")).toHaveAttribute("data-state", "active");
   await expect(cell(page, "backup")).toHaveAttribute("data-state", "ok");
   await expect(cell(page, "reboot")).toHaveAttribute(
     "data-state",
@@ -241,12 +235,45 @@ test("missing follower files and degraded sections do not break the page", async
       degraded: ["backup", "failedUnits"],
     }),
   );
-  await expect(cell(page, "release")).toHaveAttribute("data-state", "absent");
-  await expect(cell(page, "follower")).toHaveAttribute("data-state", "absent");
   await expect(cell(page, "backup")).toHaveAttribute("data-state", "absent");
   await expect(cell(page, "docker")).toHaveAttribute("data-state", "ok");
   await expect(page.locator("[data-failed-group]")).toHaveCount(0);
   await expect(page.locator("[data-container-table]")).toBeVisible();
+
+  await page.goto("/?view=maintenance&tab=deployments");
+  const installed = page.locator("[data-installed]");
+  await expect(installed).toHaveAttribute("data-installed", "absent");
+  await expect(installed).toHaveAttribute("data-follower", "absent");
+});
+
+test("the updates tab shows the installed release and what the follower does", async ({
+  page,
+}) => {
+  await open(
+    page,
+    (id) => {
+      const value = snapshot(nasRole(id) as Role);
+      return id === "apps"
+        ? {
+            ...value,
+            follower: {
+              ...value.follower,
+              state: "failed",
+              failed: { release: "v9.9.10" },
+            },
+          }
+        : value;
+    },
+    "/?view=maintenance&tab=deployments",
+  );
+  const installed = page.locator("[data-installed]");
+  await expect(installed).toHaveAttribute("data-installed", "installed");
+  await expect(installed).toHaveAttribute("data-follower", "active");
+  await expect(installed).toContainText("v2.4.1");
+
+  await page.locator('[data-host-option="apps"]').click();
+  await expect(installed).toHaveAttribute("data-follower", "failed");
+  await expect(installed).toContainText("v9.9.10");
 });
 
 test("switching host drops the previous host's slow answer", async ({
@@ -255,12 +282,11 @@ test("switching host drops the previous host's slow answer", async ({
   await open(page, async (id) => {
     if (id === "nas-home") await new Promise((r) => setTimeout(r, 1500));
     return snapshot(nasRole(id) as Role);
-  });
+  }, "/?view=maintenance&tab=deployments");
   await page.locator('[data-host-option="apps"]').click();
-  await expect(cell(page, "release")).toContainText("v9.9.9");
+  await expect(page.locator("[data-installed]")).toContainText("v9.9.9");
   await page.waitForTimeout(2000);
-  await expect(cell(page, "release")).toContainText("v9.9.9");
-  await expect(page.locator("[data-container-table]")).toBeVisible();
+  await expect(page.locator("[data-installed]")).toContainText("v9.9.9");
 });
 
 test("a failed refresh keeps the last data marked as stale and recovers", async ({
@@ -270,13 +296,13 @@ test("a failed refresh keeps the last data marked as stale and recovers", async 
   await open(page, (id, call) =>
     call === 2 ? { status: 503 } : snapshot(nasRole(id) as Role),
   );
-  await expect(cell(page, "release")).toContainText("v2.4.1");
+  await expect(cell(page, "backup")).toHaveAttribute("data-state", "ok");
   const root = page.locator("[data-maintenance-snapshot]");
   await expect(root).not.toHaveAttribute("data-stale", /.+/);
 
   await page.clock.fastForward(61_000);
   await expect(root).toHaveAttribute("data-stale", "true");
-  await expect(cell(page, "release")).toContainText("v2.4.1");
+  await expect(cell(page, "backup")).toHaveAttribute("data-state", "ok");
 
   await page.clock.fastForward(61_000);
   await expect(root).not.toHaveAttribute("data-stale", /.+/);
@@ -299,7 +325,7 @@ test("a refresh refused as too large keeps the last data and is flagged apart fr
         ? refused
         : snapshot(nasRole(id) as Role),
   );
-  await expect(cell(page, "release")).toContainText("v2.4.1");
+  await expect(cell(page, "backup")).toHaveAttribute("data-state", "ok");
   const root = page.locator("[data-maintenance-snapshot]");
   const note = page.locator("[data-snapshot-note]");
   await expect(note).toHaveCount(0);
@@ -310,7 +336,7 @@ test("a refresh refused as too large keeps the last data and is flagged apart fr
   await page.clock.fastForward(61_000);
   await expect(note).toHaveAttribute("data-snapshot-note", "too-large");
   await expect(root).toHaveAttribute("data-stale", "true");
-  await expect(cell(page, "release")).toContainText("v2.4.1");
+  await expect(cell(page, "backup")).toHaveAttribute("data-state", "ok");
 
   await page.clock.fastForward(61_000);
   await expect(note).toHaveCount(0);
@@ -368,8 +394,8 @@ test("today's events keep their rows when a refresh fails and relay only the too
               : { error: other },
         }),
   );
-  await open(page, (id) => snapshot(nasRole(id) as Role));
-  const panel = page.locator("[data-events]");
+  await open(page, (id) => snapshot(nasRole(id) as Role), "/?view=alerts");
+  const panel = page.locator("[data-timeline]");
   const rows = panel.locator("[data-event]");
   const failure = panel.getByRole("status");
   const refresh = () =>
@@ -466,7 +492,7 @@ test("on a phone the strip is two columns and the page does not scroll sideways"
   await open(page, (id) => snapshot(nasRole(id) as Role));
   await expect(cell(page, "docker")).toBeVisible();
   const [a, b, c] = await Promise.all(
-    ["release", "follower", "security"].map((id) =>
+    ["backup", "reboot", "docker"].map((id) =>
       cell(page, id).boundingBox(),
     ),
   );

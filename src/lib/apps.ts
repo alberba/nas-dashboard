@@ -3,7 +3,6 @@ import type { Container } from "./types";
 
 export type Application = {
   name: string;
-  category: string;
   host: string;
   /** Contenedor de media-stack que sirve la app; sin él no hay estado. */
   container?: string;
@@ -15,7 +14,6 @@ export type Application = {
 export const applications: Application[] = [
   {
     name: "Jellyfin",
-    category: "Tu biblioteca",
     host: "jellyfin",
     container: "jellyfin",
     description: "Películas, series y sesiones de reproducción.",
@@ -24,7 +22,6 @@ export const applications: Application[] = [
   },
   {
     name: "Peticiones",
-    category: "Tu biblioteca",
     host: "request",
     container: "seerr",
     description: "Descubre contenido y pide lo que te apetezca ver.",
@@ -33,7 +30,6 @@ export const applications: Application[] = [
   },
   {
     name: "Radarr ES",
-    category: "Películas",
     host: "radares",
     container: "radarr",
     description: "Biblioteca y descargas de películas en español.",
@@ -42,7 +38,6 @@ export const applications: Application[] = [
   },
   {
     name: "Radarr VO",
-    category: "Películas",
     host: "radarvo",
     container: "radarr-vo",
     description: "Películas en versión original.",
@@ -51,7 +46,6 @@ export const applications: Application[] = [
   },
   {
     name: "Sonarr ES",
-    category: "Series",
     host: "sonares",
     container: "sonarr",
     description: "Series, temporadas y próximos episodios.",
@@ -60,7 +54,6 @@ export const applications: Application[] = [
   },
   {
     name: "Sonarr VO",
-    category: "Series",
     host: "sonarvo",
     container: "sonarr-vo",
     description: "Series en versión original.",
@@ -69,7 +62,6 @@ export const applications: Application[] = [
   },
   {
     name: "qBittorrent",
-    category: "Descargas",
     host: "qbittorrent",
     container: "qbittorrent",
     description: "Transferencias, colas y actividad de torrents.",
@@ -78,7 +70,6 @@ export const applications: Application[] = [
   },
   {
     name: "Qui",
-    category: "Descargas",
     host: "qui",
     container: "qui",
     description: "Otra vista de tus descargas.",
@@ -87,7 +78,6 @@ export const applications: Application[] = [
   },
   {
     name: "Bazarr",
-    category: "Tu biblioteca",
     host: "bazarr",
     container: "bazarr",
     description: "Subtítulos para películas y series.",
@@ -96,7 +86,6 @@ export const applications: Application[] = [
   },
   {
     name: "Prowlarr",
-    category: "Herramientas",
     host: "prowlarr",
     container: "prowlarr",
     description: "Indexadores y búsquedas.",
@@ -105,7 +94,6 @@ export const applications: Application[] = [
   },
   {
     name: "Jackett",
-    category: "Herramientas",
     host: "jackett",
     container: "jackett",
     description: "Conexiones con indexadores.",
@@ -114,16 +102,14 @@ export const applications: Application[] = [
   },
   {
     name: "Filebrowser",
-    category: "Herramientas",
     host: "file",
     container: "filebrowser",
-    description: "Tu explorador de archivos existente.",
+    description: "Explorador de los archivos del NAS.",
     letter: "F",
     tone: "peach",
   },
   {
     name: "Beszel",
-    category: "Herramientas",
     host: "beszel",
     container: "beszel",
     description: "Tu monitorización existente.",
@@ -132,7 +118,6 @@ export const applications: Application[] = [
   },
   {
     name: "Finanzas",
-    category: "Personal",
     host: "finance",
     description: "Tu espacio de finanzas personales.",
     letter: "f",
@@ -140,7 +125,6 @@ export const applications: Application[] = [
   },
   {
     name: "Balance",
-    category: "Personal",
     host: "balance",
     description: "Tu aplicación de balance.",
     letter: "b",
@@ -167,22 +151,4 @@ export function serviceStatus(
   if (container.state !== "running") return "stopped";
   const health = containerHealth(container);
   return health === "none" ? "running" : health;
-}
-
-
-/** «Todas» primero y después un filtro por categoría, con id estable para la URL y los tests. */
-export function appFilters(apps: Application[]) {
-  const categories = [...new Set(apps.map((a) => a.category))];
-  return [
-    { id: "all", label: "Todas", items: apps },
-    ...categories.map((category) => ({
-      id: category
-        .normalize("NFD")
-        .replace(/[̀-ͯ]/g, "")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-"),
-      label: category,
-      items: apps.filter((a) => a.category === category),
-    })),
-  ];
 }

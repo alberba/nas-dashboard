@@ -193,18 +193,19 @@ time,
 }
 .primary,
 .secondary {
-  padding-inline: 1.2rem;
-  padding-block: 0.6rem;
-  border-radius: 999px;
+  min-block-size: 2.25rem;
+  padding-inline: 0.9rem;
+  border-radius: 0.5625rem;
+  font-size: 0.8125rem;
+  white-space: nowrap;
 }
 .primary {
   background: var(--accent);
-  color: var(--bg);
+  color: var(--side);
   font-weight: 700;
 }
 .secondary {
   background: var(--panel2);
-  border: 1px solid var(--ctrl-line);
 }
 .icon-button {
   flex: none;
@@ -214,8 +215,12 @@ time,
 }
 .text-button {
   justify-content: start;
+  min-block-size: 2.25rem;
+  padding-inline: 0.5rem;
+  border-radius: 0.5625rem;
+  color: var(--soft);
   text-align: start;
-  font-size: 0.85rem;
+  font-size: 0.8125rem;
 }
 .align-start {
   align-self: start;
@@ -282,9 +287,11 @@ h2:has(svg) {
 }
 .panel {
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 1.4rem;
-  padding: clamp(1rem, 0.7rem + 0.8vw, 1.6rem);
+  border-radius: 1rem;
+  padding: 1rem 1.125rem;
+}
+.panel > h2 {
+  font-size: 0.9375rem;
 }
 .brand {
   display: inline-block;
@@ -321,9 +328,9 @@ h2:has(svg) {
 }
 .sidebar nav {
   grid-area: 2 / 1 / auto / -1;
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.25fr);
   gap: 0.25rem;
-  overflow-x: auto;
   padding-block: 0.25rem;
 }
 .nav-item {
@@ -462,6 +469,14 @@ h2:has(svg) {
   font-size: 0.75rem;
   white-space: nowrap;
 }
+@media (max-width: 36rem) {
+  .page-tools > .segmented {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    flex: 1 1 100%;
+  }
+}
 @container (inline-size >= 40rem) {
   .connection-chip {
     order: 0;
@@ -479,8 +494,14 @@ h2:has(svg) {
 .notification-button {
   position: relative;
 }
+.icon-button[aria-current="page"],
+.profile[aria-current="page"] {
+  background: var(--panel2);
+  color: var(--text);
+}
 .notification-button b {
   position: absolute;
+  line-height: 1.5;
   inset-inline-end: 0;
   inset-block-start: 0;
   background: var(--accent);
@@ -495,7 +516,7 @@ h2:has(svg) {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem 1rem;
-  margin-block-end: 1.125rem;
+  margin-block-end: 1rem;
 }
 .lede {
   color: var(--soft);
@@ -744,11 +765,10 @@ h2:has(svg) {
 .segmented {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
+  gap: 0.125rem;
   background: var(--panel);
-  padding: 0.25rem;
-  border-radius: 999px;
-  border: 1px solid var(--line);
+  padding: 0.1875rem;
+  border-radius: 0.75rem;
 }
 .segmented > button,
 .segmented > a {
@@ -756,19 +776,17 @@ h2:has(svg) {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  min-block-size: 2.75rem;
-  padding-inline: 0.95rem;
-  font-size: 0.8rem;
+  border-radius: 0.5625rem;
+  min-block-size: 2.25rem;
+  padding-inline: 0.875rem;
+  font-size: 0.8125rem;
   font-weight: 650;
-  color: var(--soft);
+  color: var(--muted);
   white-space: nowrap;
 }
 .segmented > [aria-pressed="true"],
 .segmented > [aria-current="page"] {
-  background: var(--panel2);
-  border-color: var(--ctrl-line);
+  background: var(--line);
   color: var(--text);
 }
 .chart-wrap {
@@ -898,11 +916,11 @@ h2:has(svg) {
   display: flex;
   align-items: start;
   gap: 0.75rem;
-  border: 1px solid var(--line);
   border-radius: 1rem;
-  padding-inline: 1rem;
+  padding-inline: 1.125rem;
   padding-block: 0.85rem;
-  margin-block-end: 1.2rem;
+  margin-block-end: 1rem;
+  background: var(--panel);
   font-size: 0.85rem;
 }
 .notice svg {
@@ -977,27 +995,6 @@ h2:has(svg) {
   font-size: 0.65rem;
   padding-block-start: 1rem;
   margin-block-start: auto;
-}
-.settings-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
-  gap: var(--gap);
-}
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: 1rem;
-}
-.setting-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding-block: 0.7rem;
-}
-.setting-row + .setting-row {
-  border-block-start: 1px solid var(--line);
 }
 .inline-label {
   flex-direction: row;
@@ -1078,122 +1075,8 @@ h2:has(svg) {
 .file-row > .row-actions {
   margin-inline-start: auto;
 }
-.alert-row {
-  display: flex;
-  align-items: start;
-  gap: 1rem;
-  padding-block: 1rem;
-  border-block-end: 1px solid var(--line);
-}
-.alert-row:last-child {
-  border-block-end: 0;
-}
-.alert-row > svg {
-  margin-block-start: 0.15rem;
-}
-.alert-row strong {
-  font-size: 0.85rem;
-}
-.alert-row p {
-  font-size: 0.8rem;
-  margin-block: 0.25rem;
-}
-.alert-row time {
-  color: var(--muted);
-  font-size: 0.65rem;
-}
-.alert-row-body {
-  min-inline-size: 0;
-}
-.alert-row-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem 0.65rem;
-}
-.alert-row[data-incident-selected="true"] {
-  background: var(--panel2);
-  border-radius: 0.85rem;
-  padding-inline: 0.8rem;
-  margin-inline: -0.8rem;
-}
-.alert-severity,
-.alert-selected {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  font-size: 0.65625rem;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.alert-selected {
-  color: var(--accent);
-}
-.alert-deliveries {
-  gap: 5px;
-  margin-block-start: 0.45rem;
-  padding-block-start: 0.45rem;
-  border-block-start: 1px solid var(--row-line);
-}
-.alert-delivery {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.2rem 0.5rem;
-}
-.alert-delivery-label {
-  flex: none;
-  color: var(--muted);
-  font-size: 0.65625rem;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-}
-.alert-delivery-value {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  min-inline-size: 0;
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-.alert-delivery[data-delivery-state="sent"] .alert-delivery-value {
-  color: var(--gain);
-}
-.alert-delivery[data-delivery-state="failed"] .alert-delivery-value {
-  color: var(--loss);
-}
-.alert-delivery[data-delivery-state="uncertain"] .alert-delivery-value {
-  color: var(--peach);
-}
-.alert-delivery[data-delivery-state="pending"] .alert-delivery-value {
-  color: var(--accent);
-}
-.alert-delivery[data-delivery-state="suppressed"] .alert-delivery-value,
-.alert-delivery[data-delivery-state="none"] .alert-delivery-value {
-  color: var(--muted);
-}
-.alert-delivery[data-digest-state="sent"] .alert-delivery-value {
-  color: var(--gain);
-}
-.alert-delivery[data-digest-state="failed"] .alert-delivery-value {
-  color: var(--loss);
-}
-.alert-delivery[data-digest-state="uncertain"] .alert-delivery-value {
-  color: var(--peach);
-}
-.alert-delivery[data-digest-state="pending"] .alert-delivery-value {
-  color: var(--accent);
-}
-.alert-delivery[data-digest-state="empty"] .alert-delivery-value,
-.alert-delivery[data-digest-state="unconfigured"] .alert-delivery-value,
-.alert-delivery[data-digest-state="expired"] .alert-delivery-value,
-.alert-delivery[data-digest-state="none"] .alert-delivery-value {
-  color: var(--muted);
-}
 .action-dialog {
+  margin: auto;
   color: var(--text);
   background: var(--panel);
   border: 1px solid var(--ctrl-line);
@@ -1303,6 +1186,10 @@ html:has(dialog:modal) {
   font-size: 0.85rem;
   margin-block-start: -0.75rem;
 }
+.login-card :is(.primary, .secondary) {
+  min-block-size: 2.75rem;
+  font-size: 0.9375rem;
+}
 .passkey-button {
   inline-size: 100%;
 }
@@ -1342,66 +1229,68 @@ html:has(dialog:modal) {
   container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: 1.125rem;
+  gap: 1rem;
 }
 .columns {
   display: flex;
   flex-wrap: wrap;
   align-items: start;
-  gap: 1.125rem;
+  gap: 1rem;
 }
 .main-column {
   flex: 999 1 38.75rem;
 }
 .side-column {
-  flex: 1 1 20rem;
+  flex: 1 1 18rem;
   display: flex;
   flex-direction: column;
-  gap: 1.125rem;
+  gap: 1rem;
 }
 .status-strip {
   display: flex;
   flex-wrap: wrap;
   gap: 1px;
-  background: var(--line);
-  border: 1px solid var(--line);
-  border-radius: 1.125rem;
+  background: var(--row-line);
+  border-radius: 1rem;
   overflow: clip;
 }
 .strip-segment {
-  flex: 1 1 8rem;
+  flex: 1 1 7.5rem;
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
-  padding-block: 0.875rem;
-  padding-inline: 1.25rem;
+  gap: 0.125rem;
+  padding-block: 0.8125rem;
+  padding-inline: 1.125rem 0.375rem;
   background: var(--panel);
 }
-.strip-label,
-.data-table th {
-  font-size: 0.66rem;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+.strip-label {
   color: var(--muted);
+  font-size: 0.8125rem;
+}
+.data-table th {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
 }
 .strip-value {
   display: flex;
   align-items: center;
   gap: 0.45rem;
-  font-size: 0.95rem;
+  font-size: 0.9375rem;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .strip-detail {
-  font-size: 0.75rem;
+  overflow: hidden;
   color: var(--muted);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .data-panel {
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 1.125rem;
+  border-radius: 1rem;
   overflow: clip;
 }
 .panel-head {
@@ -1409,17 +1298,16 @@ html:has(dialog:modal) {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  min-block-size: 3.5rem;
-  padding-block: 0.6rem;
+  gap: 0.5rem 0.75rem;
+  min-block-size: 3.125rem;
+  padding-block: 0.4375rem;
   padding-inline: 1.125rem;
-  border-block-end: 1px solid var(--line);
 }
 .panel-head h2 {
   display: flex;
   align-items: baseline;
   gap: 0.6rem;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
 }
 .panel-count {
   color: var(--muted);
@@ -1429,17 +1317,16 @@ html:has(dialog:modal) {
 .filter-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: 0.125rem;
 }
 .filter-chip {
   position: relative;
   gap: 0.4rem;
-  min-block-size: 2.125rem;
-  padding-inline: 0.75rem;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  font-size: 0.75rem;
-  color: var(--soft);
+  min-block-size: 2rem;
+  padding-inline: 0.6875rem;
+  border-radius: 0.5625rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
 .filter-chip::after {
   content: "";
@@ -1447,9 +1334,8 @@ html:has(dialog:modal) {
   inset: min(0px, (100% - 44px) / 2) 0;
 }
 .filter-chip[aria-pressed="true"] {
-  background: var(--text);
-  border-color: transparent;
-  color: var(--bg);
+  background: var(--line);
+  color: var(--text);
 }
 .filter-count {
   font-variant-numeric: tabular-nums;
@@ -1467,13 +1353,13 @@ html:has(dialog:modal) {
 }
 .data-table th {
   text-align: start;
-  padding-block: 0.6rem;
+  padding-block: 0.125rem 0.5rem;
   padding-inline: 0.75rem;
-  border-block-end: 1px solid var(--line);
+  border-block-end: 1px solid var(--row-line);
   white-space: nowrap;
 }
 .data-table td {
-  block-size: 3.125rem;
+  block-size: 2.875rem;
   padding-block: 0;
   padding-inline: 0.75rem;
   border-block-end: 1px solid var(--row-line);
@@ -1517,7 +1403,6 @@ html:has(dialog:modal) {
 .row-meta {
   display: none;
   font-size: 0.75rem;
-  font-weight: 700;
 }
 .actions-cell .row-actions {
   justify-content: end;
@@ -1527,6 +1412,9 @@ html:has(dialog:modal) {
   min-block-size: 2.75rem;
   border-radius: 0.75rem;
   color: var(--soft);
+}
+.row-hint {
+  display: none;
 }
 .empty-row td {
   color: var(--muted);
@@ -1541,15 +1429,66 @@ html:has(dialog:modal) {
   justify-content: start;
   gap: 0.75rem;
   inline-size: 100%;
-  min-block-size: 2.875rem;
+  min-block-size: 2.75rem;
   padding-inline: 1.125rem;
   border-radius: 0;
-  border-block-end: 1px solid var(--row-line);
-  font-weight: 700;
+  border-block-start: 1px solid var(--row-line);
+  font-size: 0.875rem;
   text-align: start;
 }
-.command:last-child {
-  border-block-end: 0;
+.command kbd {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.75rem;
+}
+.command:focus-visible {
+  outline-offset: -2px;
+}
+/* One line that opens into its detail. */
+.disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-block-size: 2.875rem;
+  padding-inline: 1.125rem;
+  cursor: pointer;
+  font-size: 0.875rem;
+  list-style: none;
+}
+.disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.disclosure > summary:focus-visible {
+  outline-offset: -2px;
+}
+.disclosure-title {
+  flex: none;
+  font-weight: 650;
+}
+.disclosure-value {
+  display: inline-flex;
+  align-items: center;
+  justify-content: end;
+  gap: 0.45rem;
+  flex: 1;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  text-align: end;
+}
+.disclosure > summary > svg:last-child,
+.chevron-down {
+  flex: none;
+  inline-size: 1rem;
+  block-size: 1rem;
+  color: var(--muted);
+}
+details[open] > summary > svg:last-child {
+  rotate: 180deg;
+}
+.disclosure + .disclosure,
+.panel-head + .disclosure {
+  border-block-start: 1px solid var(--row-line);
 }
 .command.danger {
   color: var(--loss);
@@ -1583,6 +1522,9 @@ html:has(dialog:modal) {
   .data-table tbody tr:last-child {
     border-block-end: 0;
   }
+  .data-table tbody tr:first-child {
+    border-block-start: 1px solid var(--row-line);
+  }
   .data-table td {
     display: none;
     block-size: auto;
@@ -1600,7 +1542,7 @@ html:has(dialog:modal) {
   .data-table .empty-row {
     display: block;
   }
-  .name-cell {
+  .data-table td.name-cell {
     white-space: normal;
   }
   .name-cell .row-title {
@@ -1636,8 +1578,8 @@ html:has(dialog:modal) {
   }
   .sidebar nav {
     flex: none;
+    display: flex;
     flex-direction: column;
-    overflow: visible;
     padding-block: 0;
   }
   .sidebar-hosts {
@@ -1706,13 +1648,44 @@ html:has(dialog:modal) {
   .data-table tbody tr:hover td {
     background: var(--row-hover);
   }
-  .filter-chip[aria-pressed="true"]:not(:disabled):hover {
-    background: color-mix(in oklch, var(--text), black 6%);
+  .filter-chip[aria-pressed="true"]:not(:disabled):hover,
+  .segmented > [aria-pressed="true"]:not(:disabled):hover,
+  .segmented > [aria-current="page"]:hover {
+    background: var(--line);
+  }
+  .disclosure > summary:hover,
+  .command:not(:disabled):hover {
+    background: var(--row-hover);
+  }
+  /* The actions of a row wait behind «⋯» until the row is used. What is
+     open, pending or worth doing stays in sight. */
+  .actions-cell .row-actions {
+    position: relative;
+  }
+  .actions-cell .row-hint {
+    position: absolute;
+    inset-inline-end: 0.875rem;
+    display: block;
+    inline-size: 1rem;
+    block-size: 1rem;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .actions-cell .row-button {
+    transition: opacity 130ms;
+  }
+  tr:not(:hover, :focus-within)
+    .row-actions
+    .row-button:not([aria-expanded="true"], [data-update-available]) {
+    opacity: 0;
+  }
+  tr:is(:hover, :focus-within) .row-hint {
+    display: none;
   }
   .strip-segment[data-segment-link]:hover {
     background: var(--row-hover);
   }
-  .segmented > a:hover {
+  .segmented > a:not([aria-current]):hover {
     background-color: color-mix(in oklch, var(--text) 6%, transparent);
   }
   .nav-item.selected:hover {
@@ -1736,5 +1709,64 @@ html:has(dialog:modal) {
   .capacity-bar > div,
   .mini-meter i {
     transition: inline-size 400ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+@media (pointer: coarse) {
+  .command kbd {
+    display: none;
+  }
+  .primary,
+  .secondary,
+  .text-button,
+  .segmented > button,
+  .segmented > a {
+    min-block-size: 2.75rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .disclosure > summary > svg:last-child {
+    transition: rotate 150ms ease-out;
+  }
+}
+
+/* The period shares the line of the title and drops to its own when it does not fit. */
+.topbar-range {
+  margin-inline-start: 0.75rem;
+}
+@container (inline-size <= 70rem) {
+  .topbar-range {
+    order: 1;
+    flex-basis: 100%;
+    margin: 0.25rem 0 0;
+  }
+  .topbar:has(.topbar-range) {
+    margin-block-end: 1rem;
+  }
+}
+@container (inline-size <= 36rem) {
+  .nav-item {
+    position: relative;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.25rem;
+    min-block-size: 3.25rem;
+    padding-inline: 0;
+    font-size: 0.75rem;
+  }
+  .nav-item svg {
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+  }
+  .nav-item b {
+    position: absolute;
+    inset-block-start: 0.125rem;
+    inset-inline-start: calc(50% + 0.375rem);
+  }
+  /* Segmented controls take the whole width in equal columns. */
+  .topbar-range > .segmented {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    inline-size: 100%;
   }
 }

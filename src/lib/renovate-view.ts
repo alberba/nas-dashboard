@@ -1,11 +1,4 @@
-import type {
-  RenovateCi,
-  RenovateContainer,
-  RenovateOverview,
-  RenovatePullRequest,
-  RenovateUpdate,
-  RenovateUpdateType,
-} from "./types";
+import type { RenovateOverview } from "./types";
 
 export type UpdatePill = { number: number; url: string };
 
@@ -28,42 +21,4 @@ export function containerUpdates(
       pills.set(container.id, list);
     }
   return pills;
-}
-
-export type PrStatus = "draft" | "automerge" | "waiting";
-export type PrRow = {
-  number: number;
-  title: string;
-  url: string;
-  type: RenovateUpdateType;
-  ci: RenovateCi;
-  status: PrStatus;
-  requiresWorker: boolean;
-  services: RenovateUpdate[];
-  /** Containers of the scoped host this pull request updates. */
-  containers: RenovateContainer[];
-  /** Compose projects of those containers. */
-  projects: string[];
-};
-
-export function prRows(
-  overview: RenovateOverview | null,
-  hostId: string | null,
-): PrRow[] {
-  if (!overview?.enabled) return [];
-  return overview.prs.map((pr: RenovatePullRequest) => {
-    const containers = pr.containers.filter((c) => c.hostId === hostId);
-    return {
-      number: pr.number,
-      title: pr.title,
-      url: pr.url,
-      type: pr.type,
-      ci: pr.ci,
-      status: pr.draft ? "draft" : pr.automerge ? "automerge" : "waiting",
-      requiresWorker: pr.requiresWorker,
-      services: pr.updates,
-      containers,
-      projects: [...new Set(containers.map((c) => c.project))],
-    };
-  });
 }

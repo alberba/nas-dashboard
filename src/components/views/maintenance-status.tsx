@@ -10,10 +10,8 @@ import {
   type StatusCells,
   type StatusTone,
 } from "@/lib/maintenance-status";
-import { ChevronDown, ChevronRight, TriangleAlert } from "lucide-react";
-import { StatusDot } from "../ui";
-import { useHostScope } from "../host-context";
-import { routeHref } from "./routes";
+import { ChevronDown, TriangleAlert } from "lucide-react";
+import { StatusDot, hasDot } from "../ui";
 import styles from "./maintenance-status.module.css";
 import { useMaintenanceSnapshot } from "./use-maintenance-snapshot";
 
@@ -38,7 +36,7 @@ function relative(iso: string | null, nowMs: number): string | null {
 }
 
 type Segment = {
-  id: keyof StatusCells | "cleanup";
+  id: "backup" | "reboot" | "docker" | "cleanup";
   label: string;
   state: string;
   tone: StatusTone;
@@ -67,7 +65,7 @@ function cleanupSegment(
   const base = {
     id: "cleanup" as const,
     label: "Limpieza",
-    detail: checked ? `comprobado ${checked}` : undefined,
+    detail: checked ?? undefined,
   };
   if (cleanup.status === "persistent")
     return {
@@ -99,76 +97,11 @@ function cleanupSegment(
   };
 }
 
+/** Release, automatic deployment and security belong to Actualizaciones. */
 function segments(cells: StatusCells, nowMs: number): Segment[] {
-  const { release, follower, security, backup, reboot, docker } = cells;
-  const installedAt = relative(release.installedAt, nowMs);
-  const nextRun = relative(follower.nextRun, nowMs);
-  const lastRun = relative(follower.lastRun, nowMs);
+  const { backup, reboot, docker } = cells;
   const backupAt = relative(backup.at, nowMs);
   return [
-    {
-      id: "release",
-      label: "Release",
-      ...release,
-      value:
-        release.state === "installed" ? (
-          <span className="mono">{release.release}</span>
-        ) : (
-          NO_DATA
-        ),
-      detail:
-        release.state === "installed"
-          ? release.bootstrap
-            ? "instalación inicial"
-            : installedAt
-              ? `instalada ${installedAt}`
-              : undefined
-          : undefined,
-    },
-    {
-      id: "follower",
-      label: "Seguidor",
-      ...follower,
-      value: {
-        active: "Activo",
-        paused: "Pausado",
-        inactive: "Detenido",
-        failed: "Fallo",
-        deploying: "Desplegando",
-        absent: NO_DATA,
-      }[follower.state],
-      detail:
-        follower.state === "failed" && follower.failed ? (
-          <>
-            <span className="mono">{follower.failed}</span> fallida
-          </>
-        ) : follower.state === "deploying" && follower.pending ? (
-          <>
-            instalando <span className="mono">{follower.pending}</span>
-          </>
-        ) : nextRun ? (
-          `próxima ${nextRun}`
-        ) : lastRun ? (
-          `última ${lastRun}`
-        ) : undefined,
-    },
-    {
-      id: "security",
-      label: "Seguridad",
-      ...security,
-      value: {
-        ok: "Al día",
-        pending: "Actualizando",
-        review: `${security.review} por revisar`,
-        absent: NO_DATA,
-      }[security.state],
-      detail:
-        security.state === "pending" && security.pendingService
-          ? security.pendingService
-          : security.state === "absent"
-            ? undefined
-            : `${security.pins} ${security.pins === 1 ? "pin" : "pins"}`,
-    },
     {
       id: "backup",
       label: "Copia",
@@ -206,9 +139,6 @@ function segments(cells: StatusCells, nowMs: number): Segment[] {
 
 function placeholders(phase: "loading" | "ready" | "error"): Segment[] {
   const labels = [
-    ["release", "Release"],
-    ["follower", "Seguidor"],
-    ["security", "Seguridad"],
     ["backup", "Copia"],
     ["reboot", "Reinicio"],
     ["docker", "Docker"],
@@ -222,6 +152,46 @@ function placeholders(phase: "loading" | "ready" | "error"): Segment[] {
   }));
 }
 
+/** Says when the maintenance snapshot is old or missing, with a way to retry. */
+export function SnapshotNote() {
+  const { phase, snapshot, stale, tooLarge } = useMaintenanceSnapshot();
+  if (!stale && phase !== "error") return null;
+  const readAt = snapshot
+    ? new Date(snapshot.timestamp * 1000).toLocaleTimeString("es", {
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "";
+  return (
+    <p
+      className={styles.note}
+      role="status"
+      data-snapshot-note={
+        tooLarge ? "too-large" : phase === "error" ? "error" : "stale"
+      }
+    >
+      {tooLarge
+        ? `El estado de mantenimiento de este host es demasiado grande para mostrarlo.${
+            phase === "error"
+              ? ""
+              : ` Se muestran los datos de las ${readAt}.`
+          }`
+        : phase === "error"
+          ? "No se pudo leer el estado de mantenimiento de este host."
+          : `No se pudo actualizar: se muestran los datos de las ${readAt}.`}
+      <button
+        type="button"
+        className={`text-button ${styles.retry}`}
+        onClick={() =>
+          window.dispatchEvent(new Event("maintenance-refresh"))
+        }
+      >
+        Reintentar
+      </button>
+    </p>
+  );
+}
+
 /**
  * Estado strip of Mantenimiento plus a single alert when a systemd unit is
  * failing. Routine automation listings stay out of the page: the strip already
@@ -232,21 +202,9 @@ export function MaintenanceSnapshotStatus({
 }: {
   vpn?: "healthy" | "unhealthy" | "starting" | "none";
 }) {
-  const { phase, snapshot, stale, tooLarge } = useMaintenanceSnapshot();
-  const scope = useHostScope();
-  const deploymentsHref = routeHref({
-    view: "maintenance",
-    tab: "deployments",
-    host: scope.host?.id,
-  });
+  const { phase, snapshot, stale } = useMaintenanceSnapshot();
   const nowMs = (snapshot?.timestamp ?? 0) * 1000;
   const cells = snapshot ? statusCells(snapshot) : null;
-  const readAt = snapshot
-    ? new Date(nowMs).toLocaleTimeString("es", {
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : "";
   const failed = snapshot ? failedUnitGroups(snapshot) : null;
   const failedCount = failed
     ? failed.stack.length + failed.other.length
@@ -272,53 +230,30 @@ export function MaintenanceSnapshotStatus({
         aria-label="Estado de mantenimiento"
         aria-busy={phase === "loading"}
       >
-        {allSegments.map(
-          (segment) => {
-            const linked =
-              segment.id === "release" || segment.id === "security";
-            const Tag = (linked ? "a" : "div") as "a" | "div";
-            return (
-              <Tag
-                className="strip-segment"
-                key={segment.id}
-                data-segment={segment.id}
-                data-state={segment.state}
-                data-segment-link={linked || undefined}
-                {...(linked ? { href: deploymentsHref } : {})}
-              >
-                <span className={`strip-label ${styles.labelLink}`}>
-                  {segment.label}
-                  {linked && (
-                    <ChevronRight
-                      className={styles.linkChevron}
-                      aria-hidden="true"
-                    />
-                  )}
-                </span>
-                <span className="strip-value">
-                  {cells && <StatusDot tone={segment.tone} />}
-                  {segment.value}
-                </span>
-                {segment.detail && (
-                  <span className="strip-detail">{segment.detail}</span>
-                )}
-              </Tag>
-            );
-          },
-        )}
+        {allSegments.map((segment) => (
+          <div
+            className="strip-segment"
+            key={segment.id}
+            data-segment={segment.id}
+            data-state={segment.state}
+          >
+            <span className="strip-label">{segment.label}</span>
+            <span className="strip-value">
+              {cells && hasDot(segment.tone) && (
+                <StatusDot tone={segment.tone} />
+              )}
+              {segment.value}
+            </span>
+            {segment.detail && (
+              <span className="strip-detail">{segment.detail}</span>
+            )}
+          </div>
+        ))}
         {vpn && (
           <div className="strip-segment" data-segment="vpn">
             <span className="strip-label">VPN</span>
             <span className="strip-value">
-              <StatusDot
-                tone={
-                  vpn === "healthy"
-                    ? "gain"
-                    : vpn === "unhealthy"
-                      ? "loss"
-                      : "muted"
-                }
-              />
+              {vpn === "unhealthy" && <StatusDot tone="loss" />}
               {vpn === "healthy"
                 ? "Conectada"
                 : vpn === "unhealthy"
@@ -329,34 +264,7 @@ export function MaintenanceSnapshotStatus({
         )}
       </div>
 
-      {(stale || phase === "error") && (
-        <p
-          className={styles.note}
-          role="status"
-          data-snapshot-note={
-            tooLarge ? "too-large" : phase === "error" ? "error" : "stale"
-          }
-        >
-          {tooLarge
-            ? `El estado de mantenimiento de este host es demasiado grande para mostrarlo.${
-                phase === "error"
-                  ? ""
-                  : ` Se muestran los datos de las ${readAt}.`
-              }`
-            : phase === "error"
-              ? "No se pudo leer el estado de mantenimiento de este host."
-              : `No se pudo actualizar: se muestran los datos de las ${readAt}.`}
-          <button
-            type="button"
-            className={`text-button ${styles.retry}`}
-            onClick={() =>
-              window.dispatchEvent(new Event("maintenance-refresh"))
-            }
-          >
-            Reintentar
-          </button>
-        </p>
-      )}
+      <SnapshotNote />
       {failed && failedCount > 0 && (
         <details className={`notice warning ${styles.failed}`} data-failed-units="">
           <summary>

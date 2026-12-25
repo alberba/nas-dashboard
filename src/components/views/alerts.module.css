@@ -1,0 +1,218 @@
+/* Actividad: one line per episode, its history inside. */
+.calm {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  color: var(--soft);
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+.episode {
+  border-block-start: 1px solid var(--row-line);
+  font-size: 0.875rem;
+}
+.episode[data-incident-selected="true"] {
+  background: var(--row-hover);
+}
+.episode:focus {
+  outline: none;
+}
+.episode:focus-visible,
+.episode summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.episode summary {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-block-size: 2.875rem;
+  padding: 0.5rem 1.125rem;
+  cursor: pointer;
+  list-style: none;
+}
+.episode summary::-webkit-details-marker {
+  display: none;
+}
+.episode summary > svg:first-child {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+}
+.episode summary > svg:last-child {
+  inline-size: 1rem;
+  block-size: 1rem;
+  color: var(--muted);
+}
+.episode summary > time {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.text {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.75rem;
+}
+.text strong {
+  font-weight: 650;
+}
+.critical {
+  color: var(--loss);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+.detail {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+/* Under the title, not under the icon. */
+.more,
+.open {
+  padding-inline: 3rem 1.125rem;
+}
+.more {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding-block-end: 1rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.more strong {
+  color: var(--text);
+  font-weight: 650;
+}
+.pair,
+.delivery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 0.75rem;
+}
+.delivery {
+  justify-content: start;
+}
+.delivery > span:first-child {
+  inline-size: 9.5rem;
+}
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  gap: 0 1.5rem;
+  max-inline-size: 40rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1rem;
+  margin-block-start: -0.375rem;
+  padding-block-end: 0.375rem;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-inline-start: -0.5rem;
+}
+.hubState {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.hubState:empty {
+  block-size: 1px;
+  inline-size: 1px;
+}
+.unverified {
+  display: flex;
+  flex-basis: 100%;
+  gap: 0.5rem;
+  padding-block: 0.25rem;
+  color: var(--peach);
+  font-size: 0.8125rem;
+}
+.unverified > svg {
+  margin-block-start: 0.125rem;
+}
+/* In the timeline the day already gives the time and the lines. */
+li > .episode {
+  border: 0;
+  summary {
+    min-block-size: 2.75rem;
+    padding-inline-start: 0;
+  }
+  .more {
+    padding-inline-start: 1.875rem;
+  }
+}
+
+@container (inline-size < 36rem) {
+  .episode summary {
+    align-items: start;
+    flex-wrap: wrap;
+    padding-block: 0.6875rem;
+    gap: 0 0.75rem;
+  }
+  .text {
+    flex: 1 1 60%;
+  }
+  .open {
+    padding-block-end: 0.625rem;
+  }
+  .episode summary > time {
+    order: 1;
+    flex-basis: 100%;
+    padding-inline-start: 1.875rem;
+  }
+  .detail {
+    flex-basis: 100%;
+  }
+  .state {
+    align-items: baseline;
+  }
+}
+@container (inline-size < 44rem) {
+  li > .episode summary {
+    flex-wrap: nowrap;
+    & > time {
+      order: 0;
+      flex-basis: auto;
+      padding: 0;
+    }
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .episode summary:hover {
+    background: var(--row-hover);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .episode summary > svg:last-child {
+    transition: rotate 150ms ease-out;
+  }
+}

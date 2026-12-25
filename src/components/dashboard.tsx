@@ -4,12 +4,9 @@ import {
   Activity,
   Bell,
   CircleCheck,
-  FolderOpen,
-  Grid2X2,
   House,
   LoaderCircle,
   LogOut,
-  Settings2,
   TriangleAlert,
   Wrench,
   X,
@@ -20,22 +17,22 @@ import { authClient } from "@/lib/auth-client";
 import { requiresVerificationForAction } from "@/lib/sensitive-actions";
 import { updatePresentIncidentNotification } from "@/lib/incident-push";
 import type { Alert, HostStatus, Overview } from "@/lib/types";
-import { FileBrowser, type ActionRequest } from "./file-browser";
+import type { ActionRequest } from "./action-request";
 import {
   HostScopeContext,
   HostSwitcher,
   withHost,
   type HostScope,
 } from "./host-context";
+import { readyUpdates } from "./home/attention-items";
 import { Settings } from "./settings";
 import { AlertsView, type IncidentHubAction } from "./views/alerts";
-import { AppsView } from "./views/apps";
 import { CommandSearch } from "./command-search";
 import {
   useSensitiveAction,
   type SensitiveActionOutcome,
 } from "./sensitive-action/sensitive-action";
-import { Deployments } from "./views/deployments";
+import { Updates } from "./views/updates";
 import { MaintenanceStatus } from "./views/maintenance";
 import { ResourcesView } from "./views/resources";
 import {
@@ -45,29 +42,41 @@ import {
   type Route,
   type View,
 } from "./views/routes";
+import { Range } from "./views/shared";
+import {
+  MaintenanceSnapshotProvider,
+  useMaintenanceSnapshot,
+} from "./views/use-maintenance-snapshot";
 import { SummaryView } from "./views/summary";
 
 const navigation: { id: View; label: string; icon: typeof Activity }[] = [
   { id: "summary", label: "Inicio", icon: House },
   { id: "resources", label: "Recursos", icon: Activity },
   { id: "maintenance", label: "Mantenimiento", icon: Wrench },
-  { id: "files", label: "Archivos", icon: FolderOpen },
-  { id: "apps", label: "Aplicaciones", icon: Grid2X2 },
-  { id: "settings", label: "Ajustes", icon: Settings2 },
 ];
 const headings: Record<View, string> = {
   summary: "Inicio",
   resources: "Recursos",
   maintenance: "Mantenimiento",
-  files: "Archivos",
-  apps: "Aplicaciones",
   settings: "Ajustes",
-  alerts: "Avisos",
+  alerts: "Actividad",
 };
 const maintenanceTabs: { id: MaintenanceTab; label: string }[] = [
   { id: "status", label: "Estado" },
-  { id: "deployments", label: "Despliegues" },
+  { id: "deployments", label: "Actualizaciones" },
 ];
+
+/** Services with a newer image, next to Mantenimiento; nothing when all is up to date. */
+function PendingUpdates() {
+  const { snapshot } = useMaintenanceSnapshot();
+  const count = readyUpdates(snapshot?.containers);
+  return count > 0 ? (
+    <b data-pending-updates={count}>
+      {count}
+      <span className="sr-only"> actualizaciones pendientes</span>
+    </b>
+  ) : null;
+}
 
 export function Dashboard({ name }: { name: string }) {
   const router = useRouter();
@@ -78,9 +87,12 @@ export function Dashboard({ name }: { name: string }) {
   const { view } = route;
   /** Host the visible data belongs to; null is the hub's primary host. */
   const scope = view === "maintenance" ? (route.host ?? null) : null;
-  const [range, setRange] = useState("1h");
+  const [period, setPeriod] = useState("24h");
+  /** Only Recursos draws the history; elsewhere the cheapest period will do. */
+  const range = view === "resources" ? period : "1h";
   const [snapshot, setSnapshot] = useState<{
     scope: string | null;
+    range: string;
     data: Overview;
   } | null>(null);
   /** Point lookup for a linked episode outside the 100 recent. */
@@ -103,13 +115,11 @@ export function Dashboard({ name }: { name: string }) {
     name: string;
   }>({ id: null, name: "" });
   const [blocked, setBlocked] = useState(false);
-  const [destination, setDestination] = useState("");
   const [phrase, setPhrase] = useState("");
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const sensitive = useSensitiveAction();
-  const nav = useRef<HTMLElement>(null);
   const tabId = useRef("");
   /** Last revision already checked against the device tray, per episode. */
   const notifiedRevisions = useRef(new Map<number, number>());
@@ -124,22 +134,6 @@ export function Dashboard({ name }: { name: string }) {
     window.history.replaceState(null, "", routeHref(next));
     if (scroll) window.scrollTo({ top: 0 });
   }, []);
-
-  /** On a phone the navigation scrolls sideways: keep the current item whole. */
-  useEffect(() => {
-    const center = () => {
-      const bar = nav.current;
-      const active = bar?.querySelector<HTMLElement>('[aria-current="page"]');
-      if (bar && active)
-        bar.scrollTo({
-          left: active.offsetLeft - (bar.clientWidth - active.clientWidth) / 2,
-          behavior: "auto",
-        });
-    };
-    center();
-    window.addEventListener("resize", center);
-    return () => window.removeEventListener("resize", center);
-  }, [view]);
 
   /** Rebuild the known internal route so a session expiry keeps the episode. */
   const signInAgain = useCallback(() => {
@@ -200,7 +194,7 @@ export function Dashboard({ name }: { name: string }) {
           return;
         }
         if (!response.ok) throw new Error(result.error);
-        setSnapshot({ scope, data: result });
+        setSnapshot({ scope, range, data: result });
         if (Array.isArray(result.alerts))
           refreshPresentNotifications(result.alerts);
         if (Array.isArray(result.hosts))
@@ -494,9 +488,6 @@ export function Dashboard({ name }: { name: string }) {
         description: hostLabel,
         consequences: [{ tone: "warn", text: action.detail }],
         confirmLabel: "Confirmar",
-        destructive:
-          action.body.action === "purge" ||
-          action.body.action === "empty-trash",
         endpoint: withHost("/api/action", scope),
         body: action.body,
         ...(action.phrase
@@ -520,7 +511,6 @@ export function Dashboard({ name }: { name: string }) {
     setOperation(action);
     setOperationHost({ id: scope, name: hostName });
     setBlocked(reboot && !canReboot);
-    setDestination(action.destination ?? "");
     setPhrase("");
     setActionError(
       reboot && !canReboot
@@ -548,10 +538,7 @@ export function Dashboard({ name }: { name: string }) {
           "Content-Type": "application/json",
           "Idempotency-Key": crypto.randomUUID(),
         },
-        body: JSON.stringify({
-          ...operation.body,
-          ...(operation.destination !== undefined ? { destination } : {}),
-        }),
+        body: JSON.stringify(operation.body),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
@@ -573,12 +560,15 @@ export function Dashboard({ name }: { name: string }) {
     }
   }
   const metrics = data?.latest;
-  const openAlerts = data?.alerts.filter((a) => !a.resolvedAt) ?? [];
-  const alertCount = data?.openAlerts ?? openAlerts.length;
+  const alertCount =
+    data?.openAlerts ??
+    data?.alerts.filter((alert) => !alert.resolvedAt).length ??
+    0;
   const appDomain = process.env.NEXT_PUBLIC_APP_DOMAIN ?? "example.com";
 
   return (
     <HostScopeContext value={hostScope}>
+      <MaintenanceSnapshotProvider>
       <div className="app-frame">
         <div className="shell">
           <aside className="sidebar">
@@ -592,7 +582,7 @@ export function Dashboard({ name }: { name: string }) {
             >
               hub<span>.</span>
             </Link>
-            <nav aria-label="Navegación principal" ref={nav}>
+            <nav aria-label="Navegación principal">
               {navigation.map((item) => (
                 <button
                   key={item.id}
@@ -605,18 +595,7 @@ export function Dashboard({ name }: { name: string }) {
                 >
                   <item.icon />
                   <span>{item.label}</span>
-                  {item.id === "maintenance" && data && (
-                    <b
-                      data-maintenance-count=""
-                      data-tone={
-                        openAlerts.some((a) => a.severity === "critical")
-                          ? "loss"
-                          : undefined
-                      }
-                    >
-                      {alertCount}
-                    </b>
-                  )}
+                  {item.id === "maintenance" && <PendingUpdates />}
                 </button>
               ))}
             </nav>
@@ -656,6 +635,7 @@ export function Dashboard({ name }: { name: string }) {
             <div className="sidebar-account">
               <button
                 className="profile"
+                aria-current={view === "settings" ? "page" : undefined}
                 aria-label={`Ajustes de ${name}`}
                 onClick={() => navigate("settings")}
               >
@@ -685,9 +665,15 @@ export function Dashboard({ name }: { name: string }) {
                   Sin conexión
                 </span>
               )}
+              {view === "resources" && (
+                <Range value={period} set={setPeriod} />
+              )}
               <div className="topbar-tools">
                 <CommandSearch
+                  appDomain={appDomain}
+                  connected={connected}
                   containers={metrics?.containers ?? []}
+                  onView={navigate}
                   onNotice={setToast}
                   onContainer={(id) => {
                     go({ ...route, view: "maintenance", tab: "status" });
@@ -702,11 +688,13 @@ export function Dashboard({ name }: { name: string }) {
                 />
                 <button
                   className="icon-button notification-button"
-                  aria-label={`Avisos, ${openAlerts.length} incidencias abiertas`}
+                  aria-label={`Actividad, ${alertCount} incidencias abiertas`}
+                  aria-current={view === "alerts" ? "page" : undefined}
+                  data-open-alerts={alertCount}
                   onClick={() => navigate("alerts")}
                 >
                   <Bell />
-                  {openAlerts.length > 0 && <b>{openAlerts.length}</b>}
+                  {alertCount > 0 && <b>{alertCount}</b>}
                 </button>
               </div>
             </header>
@@ -775,7 +763,9 @@ export function Dashboard({ name }: { name: string }) {
                   onIncident={runIncidentAction}
                   // Inicio is always about the primary host, never the last one
                   // chosen in Mantenimiento.
-                  navigate={(next) => go({ view: next, tab: "status" })}
+                  navigate={(next, place) =>
+                    go({ view: next, tab: "status", ...place })
+                  }
                 />
               )}
               {metrics && data && view === "resources" && (
@@ -783,7 +773,9 @@ export function Dashboard({ name }: { name: string }) {
                   data={data}
                   metrics={metrics}
                   range={range}
-                  setRange={setRange}
+                  loading={snapshot?.range !== range}
+                  measure={route.measure ?? "cpu"}
+                  onMeasure={(measure) => go({ ...route, measure }, false)}
                 />
               )}
               {metrics &&
@@ -803,16 +795,7 @@ export function Dashboard({ name }: { name: string }) {
                   />
                 )}
               {view === "maintenance" && route.tab === "deployments" && (
-                <Deployments key={selectedId} />
-              )}
-              {view === "files" && (
-                <FileBrowser connected={connected && !busy} request={request} />
-              )}
-              {view === "apps" && (
-                <AppsView
-                  appDomain={appDomain}
-                  containers={connected ? metrics?.containers : undefined}
-                />
+                <Updates key={selectedId} />
               )}
               {view === "settings" && data && (
                 <Settings value={data.settings} refresh={refresh} />
@@ -860,17 +843,6 @@ export function Dashboard({ name }: { name: string }) {
                 </button>
               </div>
               <p className="subtle">{operation?.detail}</p>
-              {operation?.destination !== undefined && (
-                <label>
-                  Ruta de destino
-                  <input
-                    value={destination}
-                    onChange={(e) => setDestination(e.target.value)}
-                    required
-                    autoComplete="off"
-                  />
-                </label>
-              )}
               {operation?.phrase && (
                 <label>
                   Escribe {operation.phrase}
@@ -926,6 +898,7 @@ export function Dashboard({ name }: { name: string }) {
           )}
         </div>
       </div>
+      </MaintenanceSnapshotProvider>
     </HostScopeContext>
   );
 }

@@ -594,6 +594,7 @@ describe("notification policy", () => {
     for (const key of [
       "connection",
       "temperature",
+      "raid",
       "backup-failed",
       "stack-unit-failed",
       "deploy-failed",

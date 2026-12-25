@@ -2,13 +2,14 @@ export const views = [
   "summary",
   "resources",
   "maintenance",
-  "files",
-  "apps",
   "settings",
   "alerts",
 ] as const;
 export type View = (typeof views)[number];
 export const maintenanceTabs = ["status", "deployments"] as const;
+export const measureIds = ["cpu", "memory", "network", "disks"] as const;
+/** What Recursos draws large. */
+export type MeasureId = (typeof measureIds)[number];
 export type MaintenanceTab = (typeof maintenanceTabs)[number];
 /**
  * `host` is the host chosen in Mantenimiento. It is kept while the Operador
@@ -21,10 +22,19 @@ export type Route = {
   host?: string;
   /** Episode selected in Avisos, when the link points at one. */
   incident?: number;
+  /** Measure chosen in Recursos; CPU when missing. */
+  measure?: MeasureId;
 };
-export type Navigate = (view: View) => void;
+/** Where in a view to land: the measure of Recursos or the tab of Mantenimiento. */
+export type Place = Pick<Route, "measure"> & { tab?: MaintenanceTab };
+export type Navigate = (view: View, place?: Place) => void;
 
-const aliases: Record<string, View> = { containers: "maintenance" };
+/** Views of older links, kept so that a bookmark or a notice still opens. */
+const aliases: Record<string, View> = {
+  containers: "maintenance",
+  files: "resources",
+  apps: "summary",
+};
 /** Same shape as the server's host identifiers (`src/lib/hosts.ts`). */
 const hostIdPattern = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const incidentIdPattern = /^[1-9]\d{0,9}$/;
@@ -43,10 +53,11 @@ export function readRoute(search: string): Route {
   const params = new URLSearchParams(search);
   const requested = params.get("view") ?? "summary";
   const view =
-    aliases[requested] ??
+    (Object.hasOwn(aliases, requested) ? aliases[requested] : undefined) ??
     (views.includes(requested as View) ? (requested as View) : "summary");
   const tab = params.get("tab");
   const host = params.get("host");
+  const measure = params.get("measure");
   const incident = params.get("incident");
   const parsedIncident = incident ? incidentIdFrom(incident) : null;
   return {
@@ -56,11 +67,16 @@ export function readRoute(search: string): Route {
       : "status",
     ...(host && hostIdPattern.test(host) ? { host } : {}),
     ...(parsedIncident !== null ? { incident: parsedIncident } : {}),
+    ...(measureIds.includes(measure as MeasureId)
+      ? { measure: measure as MeasureId }
+      : {}),
   };
 }
 
-export function routeHref({ view, tab, host, incident }: Route) {
+export function routeHref({ view, tab, host, incident, measure }: Route) {
   if (view === "summary") return "/";
+  if (view === "resources")
+    return `/?view=resources${measure ? `&measure=${measure}` : ""}`;
   if (view === "maintenance")
     return `/?view=maintenance&tab=${tab}${host ? `&host=${encodeURIComponent(host)}` : ""}`;
   if (view === "alerts") {

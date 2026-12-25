@@ -1,8 +1,23 @@
 .body {
-  padding: 18px;
+  padding: 0.25rem 1.125rem 1rem;
   display: grid;
-  gap: 12px;
+  gap: 0.75rem;
   min-inline-size: 0;
+  font-size: 0.875rem;
+}
+/* A short state in the place of the rows. */
+.line {
+  padding: 0 1.125rem 1rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.line.fault {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--loss);
+  font-size: 0.875rem;
+  font-weight: 650;
 }
 .containerTable {
   min-inline-size: 32rem;
@@ -10,7 +25,7 @@
 .mainStack {
   display: flex;
   flex-direction: column;
-  gap: 1.125rem;
+  gap: 1rem;
 }
 .stoppedPanel summary {
   cursor: pointer;
@@ -34,8 +49,7 @@
   align-items: center;
   gap: 0.35rem;
   color: var(--peach);
-  font-size: 0.75rem;
-  font-weight: 800;
+  font-size: 0.8125rem;
   white-space: nowrap;
 }
 .stoppedProblems svg {
@@ -58,9 +72,9 @@
     transition: none;
   }
 }
-.stateText {
-  font-weight: 700;
-  white-space: nowrap;
+.aside {
+  color: var(--muted);
+  font-size: 0.8125rem;
 }
 .nameLink {
   display: inline-flex;
@@ -92,147 +106,44 @@
   display: inline-flex;
   align-items: center;
   padding: 0.125rem 0.5rem;
-  border: 1px solid currentColor;
-  border-radius: 999px;
+  border-radius: 0.375rem;
   color: var(--accent);
   background: color-mix(in oklch, var(--accent) 12%, transparent);
-  font-family: var(--font-sans);
-  font-size: 0.6875rem;
-  font-weight: 750;
+  font-size: 0.75rem;
+  font-weight: 650;
   line-height: 1.4;
   white-space: nowrap;
 }
-.merge {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-  margin-block-start: 0.35rem;
+.disks > :global(.disclosure):first-child {
+  border-block-start: 1px solid var(--row-line);
 }
-.merge label {
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 0.4rem;
-  min-block-size: 2.75rem;
-}
-.merge input[type="checkbox"] {
-  inline-size: 1.1rem;
-  block-size: 1.1rem;
-  flex: none;
-}
-.list {
+.facts {
   margin: 0;
-  padding: 0;
-  list-style: none;
+  padding: 0 1.125rem 0.75rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
 }
-.row {
+.facts > div {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  padding-block: 12px;
-  border-block-end: 1px solid var(--row-line);
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block: 0.125rem;
 }
-.row > strong {
-  flex: 1 1 140px;
-}
-.note {
+.facts dd {
+  margin: 0;
   color: var(--soft);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.input {
-  inline-size: 100%;
-  min-block-size: 44px;
-  padding: 10px;
-  border: 1px solid var(--ctrl-line);
-  border-radius: 10px;
-  background: var(--bg);
-  color: var(--text);
-}
-.button {
-  min-block-size: 44px;
-  padding-inline: 16px;
-  border-radius: 22px;
-  border: 1px solid var(--ctrl-line);
-  background: var(--panel2);
-  color: var(--text);
-  cursor: pointer;
-}
-.button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.button:active {
-  background: var(--panel);
-}
-.button:focus-visible,
-.input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-@media (hover: hover) and (pointer: fine) {
-  .button:hover:enabled {
-    background: var(--row-hover);
-  }
-}
-.log {
-  padding: 14px;
-  background: var(--code-bg);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.75;
-  max-block-size: 380px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.steps {
-  display: inline-flex;
-  gap: 3px;
-  margin-inline-end: 8px;
-}
-.steps i {
-  display: block;
-  inline-size: 14px;
-  block-size: 5px;
-  background: var(--line);
-  border-radius: 2px;
-}
-.steps i[data-state="done"] {
-  background: var(--gain);
-}
-.steps i[data-state="current"] {
-  background: var(--accent);
-}
-.steps i[data-state="failed"] {
-  background: var(--loss);
+  font-variant-numeric: tabular-nums;
 }
 .pill {
   display: inline-flex;
   align-items: center;
-  min-block-size: 44px;
-  border: 1px solid var(--accent);
-  border-radius: 22px;
-  padding-inline: 10px;
+  padding: 0.125rem 0.5rem;
+  border-radius: 0.375rem;
   color: var(--accent);
-  font-size: 11px;
+  background: color-mix(in oklch, var(--accent) 12%, transparent);
+  font-size: 0.75rem;
+  font-weight: 650;
 }
-.expanded {
-  background: color-mix(in oklch, var(--peach) 5%, var(--panel));
-}
-.dialog {
-  color: var(--text);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  inline-size: min(560px, 90vw);
-}
-.dialog::backdrop {
-  background: color-mix(in oklch, var(--bg) 80%, transparent);
-}
-
 @container (width < 36rem) {
   .containerTable {
     min-inline-size: 0;
@@ -240,56 +151,4 @@
   .pill {
     display: none;
   }
-  .releaseTable:global(.data-table) td {
-    display: block;
-    min-inline-size: 0;
-    overflow-wrap: anywhere;
-  }
-  .releaseTable:global(.data-table) td[colspan] {
-    grid-column: 1 / -1;
-  }
 }
-
-.releaseTable td[colspan] {
-  white-space: normal;
-}
-.body label:has(input[type="checkbox"]) {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 0.6rem;
-  min-block-size: 44px;
-  white-space: normal;
-}
-.body input[type="checkbox"] {
-  inline-size: 20px;
-  block-size: 20px;
-  min-block-size: 20px;
-  flex: 0 0 auto;
-}
-
-.activity {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  overflow: clip;
-}
-.activity > summary {
-  padding: 16px 18px;
-  min-block-size: 56px;
-  cursor: pointer;
-  font-weight: 800;
-}
-.activity > summary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -3px;
-}
-.activity > summary:active { background: var(--panel2); }
-@media (hover: hover) and (pointer: fine) {
-  .activity > summary:hover { background: var(--row-hover); }
-}
-.namedSteps { display: flex; flex-wrap: wrap; gap: 6px; margin-block-end: 8px; }
-.namedSteps > span { padding: 4px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; color: var(--soft); }
-.namedSteps > span[data-state="done"] { color: var(--gain); }
-.namedSteps > span[data-state="current"] { color: var(--accent); }
-.namedSteps > span[data-state="failed"] { color: var(--loss); }

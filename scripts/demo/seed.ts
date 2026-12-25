@@ -49,6 +49,42 @@ async function insert(
 const floats = (names: string[]) =>
   Object.fromEntries(names.map((name) => [name, "float"]));
 
+/** What the host and its containers read at one instant of the month. */
+function reading(at: number, now: number, random: () => number) {
+  const date = new Date(at);
+  const hour = date.getHours() + date.getMinutes() / 60;
+  const evening = Math.exp(-((hour - 21) ** 2) / 6);
+  const ago = now - at;
+  const peak = ago > 28 * BUCKET && ago < 40 * BUCKET;
+  const daysAgo = ago / DAY;
+  return {
+    cpu: 11 + 9 * evening + random() * 4 + (peak ? 52 : 0),
+    memory: 56 + 3 * evening + random() * 1.2 - daysAgo * 0.05,
+    rx: 3e6 + 5e6 * evening + random() * 1.2e6,
+    tx: 6e5 + random() * 4e5,
+    ioRead: 8e6 * evening + random() * 5e6 + (peak ? 9e7 : 0),
+    ioWrite: 3e6 + random() * 3e6,
+    containers: services.map((name) => {
+      const jellyfin = name === "jellyfin";
+      return {
+        name,
+        // Docker counts one thread as 100 %.
+        cpu:
+          name === "tdarr" && peak
+            ? 380
+            : jellyfin
+              ? 6 + 30 * evening
+              : random() * 2,
+        memory: jellyfin
+          ? (1.3 + Math.max(0, 7 - daysAgo) * 0.09) * GB
+          : (200 + random() * 20) * MB,
+        rx: name === "qbittorrent" ? 3e6 : jellyfin ? 4e6 * evening : 2e4,
+        tx: 1e4,
+      };
+    }),
+  };
+}
+
 export async function seedHistory(client: Client) {
   const random = sequence();
   const now = Date.now();
@@ -56,40 +92,21 @@ export async function seedHistory(client: Client) {
   const host: unknown[][] = [];
   const containers: unknown[][] = [];
   for (let i = (DAYS * DAY) / BUCKET - 1; i >= 0; i--) {
-    const at = new Date(last - i * BUCKET);
-    const bucket = at.toISOString();
-    const hour = at.getHours() + at.getMinutes() / 60;
-    const evening = Math.exp(-((hour - 21) ** 2) / 6);
-    const peak = i > 28 && i < 40;
-    const daysAgo = (i * BUCKET) / DAY;
+    const at = last - i * BUCKET;
+    const bucket = new Date(at).toISOString();
+    const read = reading(at, now, random);
     host.push([
       bucket,
       30,
-      11 + 9 * evening + random() * 4 + (peak ? 52 : 0),
-      56 + 3 * evening + random() * 1.2 - daysAgo * 0.05,
-      3e6 + 5e6 * evening + random() * 1.2e6,
-      6e5 + random() * 4e5,
-      8e6 * evening + random() * 5e6 + (peak ? 9e7 : 0),
-      3e6 + random() * 3e6,
+      read.cpu,
+      read.memory,
+      read.rx,
+      read.tx,
+      read.ioRead,
+      read.ioWrite,
     ]);
-    for (const name of services) {
-      const jellyfin = name === "jellyfin";
-      containers.push([
-        name,
-        bucket,
-        30,
-        name === "tdarr" && peak
-          ? 380
-          : jellyfin
-            ? 6 + 30 * evening
-            : random() * 2,
-        jellyfin
-          ? (1.3 + Math.max(0, 7 - daysAgo) * 0.09) * GB
-          : (200 + random() * 20) * MB,
-        name === "qbittorrent" ? 3e6 : jellyfin ? 4e6 * evening : 2e4,
-        1e4,
-      ]);
-    }
+    for (const { name, cpu, memory, rx, tx } of read.containers)
+      containers.push([name, bucket, 30, cpu, memory, rx, tx]);
   }
   await insert(
     client,
@@ -111,6 +128,16 @@ export async function seedHistory(client: Client) {
       ...floats(["cpu", "memory", "rx", "tx"]),
     },
     containers,
+  );
+
+  // The short periods read the samples themselves.
+  const samples: unknown[] = [];
+  for (let at = now - DAY; at < now - MINUTE; at += 2 * MINUTE)
+    samples.push({ at: new Date(at).toISOString(), data: sample(at, now, random) });
+  await client.query(
+    `INSERT INTO samples (at, data)
+     SELECT (item->>'at')::timestamptz, item->'data' FROM jsonb_array_elements($1::jsonb) item`,
+    [JSON.stringify(samples)],
   );
 
   const incident = (
@@ -157,8 +184,9 @@ export async function seedHistory(client: Client) {
   );
 }
 
-/** One live sample. Repeated every few seconds, it keeps the host connected. */
-export async function insertSample(client: Client) {
+/** One answer of the agent. */
+function sample(at: number, now: number, random: () => number) {
+  const read = reading(at, now, random);
   const disk = (name: string, root: string, total: number, used: number) => ({
     name,
     root,
@@ -166,41 +194,72 @@ export async function insertSample(client: Client) {
     used,
     free: total - used,
   });
-  await client.query("INSERT INTO samples (data) VALUES ($1)", [
-    {
-      timestamp: Date.now(),
-      containersObservedAt: Date.now() / 1000,
-      hostname: "nas",
-      cpu: 14,
-      memory: { total: 16 * GB, used: 9.2 * GB },
-      network: { rx: 5.4e6, tx: 0.8e6 },
-      io: { read: 6e6, write: 4e6 },
-      uptime: (34 * DAY) / 1000,
-      disks: [
-        disk("Biblioteca", "/volume1", 12e12, 10.9e12),
-        disk("Descargas", "/volume2", 4e12, 2.5e12),
-      ],
-      temperatures: [{ name: "CPU", value: 52 }],
-      containers: services.map((name) => {
-        const running = name !== stopped;
-        return {
-          id: Buffer.from(name).toString("hex").padEnd(64, "0").slice(0, 64),
-          name,
-          image: `example/${name}:1.0.0`,
-          state: running ? "running" : "exited",
-          status: running ? "Up 3 days" : "Exited (1) 12 minutes ago",
-          protected: false,
-          composeProject: "media-stack",
-          composeService: name,
-          oneShot: false,
-          exitCode: running ? null : 1,
-          orphan: false,
-          recreateOnCompose: true,
-          cpu: running ? 1 : null,
-          memory: running ? 200 * MB : null,
-          compose: { project: "media-stack", service: name },
-        };
-      }),
+  const utilization = Math.min(100, 5 + read.ioRead / 1.5e6);
+  const latency = { readMs: 4 + random() * 2, writeMs: 7 + random() * 3 };
+  return {
+    timestamp: at,
+    containersObservedAt: at / 1000,
+    hostname: "nas",
+    cpu: read.cpu,
+    cpuCores: Array.from({ length: 8 }, () => read.cpu),
+    load: [read.cpu / 12, read.cpu / 13, read.cpu / 14],
+    memory: {
+      total: 16 * GB,
+      used: (read.memory / 100) * 16 * GB,
+      swap: { total: 2 * GB, used: 0.2 * GB },
     },
+    network: { rx: read.rx, tx: read.tx },
+    io: {
+      read: read.ioRead,
+      write: read.ioWrite,
+      latency: {
+        ...latency,
+        utilization,
+        weightedMs: 6,
+        devices: ["sda", "sdb"].map((name) => ({
+          name,
+          ...latency,
+          utilization,
+          weightedMs: 6,
+        })),
+      },
+    },
+    uptime: (34 * DAY) / 1000,
+    disks: [
+      disk("Biblioteca", "/volume1", 12e12, 10.9e12),
+      disk("Descargas", "/volume2", 4e12, 2.5e12),
+    ],
+    temperatures: [{ name: "CPU", value: 52 }],
+    containers: read.containers.map(({ name, cpu, memory, rx, tx }) => {
+      const running = name !== stopped;
+      return {
+        id: Buffer.from(name).toString("hex").padEnd(64, "0").slice(0, 64),
+        name,
+        image: `example/${name}:1.0.0`,
+        state: running ? "running" : "exited",
+        status: running ? "Up 3 days" : "Exited (1) 12 minutes ago",
+        protected: false,
+        composeProject: "media-stack",
+        composeService: name,
+        oneShot: false,
+        exitCode: running ? null : 1,
+        orphan: false,
+        recreateOnCompose: true,
+        cpu: running ? cpu : null,
+        memory: running ? memory : null,
+        network: running ? { rx, tx } : null,
+        compose: { project: "media-stack", service: name },
+      };
+    }),
+  };
+}
+
+const live = sequence();
+
+/** One live sample. Repeated every few seconds, it keeps the host connected. */
+export async function insertSample(client: Client) {
+  const now = Date.now();
+  await client.query("INSERT INTO samples (data) VALUES ($1)", [
+    sample(now, now, live),
   ]);
 }

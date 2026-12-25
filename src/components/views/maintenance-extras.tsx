@@ -1,18 +1,18 @@
 "use client";
 import { useRef, useState } from "react";
 import { useMaintenanceSnapshot } from "./use-maintenance-snapshot";
-import type { TodayEvents } from "@/lib/events";
 import type {
   HostCommand,
   HostCommandResult,
 } from "@/lib/host-command-contract";
 import { sendHostCommand } from "@/lib/host-command-client";
+import { raidFault } from "@/lib/raid";
+import type { RaidArray } from "@/lib/types";
 import { commandResult } from "@/lib/maintenance-ui";
 import { requiresVerificationForCommand } from "@/lib/sensitive-actions";
 import { useHostScope } from "../host-context";
 import { useSensitiveAction } from "../sensitive-action/sensitive-action";
-import { Panel, StatusDot } from "../ui";
-import { useHostRead } from "./use-host-read";
+import { Disclosure, Panel, StatusDot, hasDot } from "../ui";
 import styles from "./maintenance-extra.module.css";
 export const commandLabels: Record<HostCommand, string> = {
   "deploy-now": "Desplegar ahora",
@@ -24,16 +24,17 @@ export const commandLabels: Record<HostCommand, string> = {
   "check-health": "Comprobar salud",
   "reconnect-apps": "Reconectar apps",
 };
-/** Everyday actions only. The rarer unit commands stay in the Ctrl K search. */
+/**
+ * Everyday actions only. Deploying lives in Actualizaciones and the rarer unit
+ * commands stay in the Ctrl K search.
+ */
 const statusCommands: HostCommand[] = [
-  "deploy-now",
   "check-health",
   "reconnect-apps",
   "backup-now",
   "clean-images",
 ];
 const commandShortcuts: Partial<Record<HostCommand, string>> = {
-  "deploy-now": "D",
   "check-health": "H",
   "reconnect-apps": "W",
   "backup-now": "B",
@@ -66,7 +67,7 @@ export function HostCommands({ children }: { children?: React.ReactNode }) {
     detail: string;
     result?: HostCommandResult;
   }>({ key: "", state: "", detail: "" });
-  const state = held.key === key ? held : null;
+  const state = held.state && held.key === key ? held : null;
   /** One way to show a command's outcome, whether it was sent directly or by the dialog. */
   function applyResult(scope: string, status: number, data: unknown) {
     const body = (typeof data === "object" && data !== null ? data : {}) as CommandBody;
@@ -191,7 +192,16 @@ export function HostCommands({ children }: { children?: React.ReactNode }) {
     </Panel>
   );
 }
-export function DisksPanel() {
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+/** SMART state of each disk. RAID takes a row only while an array fails. */
+export function DisksPanel({ raid = [] }: { raid?: RaidArray[] }) {
   const { snapshot, stale, phase } = useMaintenanceSnapshot();
   const error = stale || phase === "error" ? "Sin actualizar" : "";
   const disks = snapshot?.disks;
@@ -209,145 +219,65 @@ export function DisksPanel() {
   } as const;
   return (
     <Panel title="Discos" id="smart-disks">
-      <div className={styles.body} data-smart-disks="">
-        {error && <p role="status">{error}</p>}
+      <div className={styles.disks} data-smart-disks="">
+        {error && (
+          <p className={styles.line} role="status">
+            {error}
+          </p>
+        )}
+        {raid.map((array) => {
+          const fault = raidFault(array);
+          return (
+            fault && (
+              <p
+                key={array.name}
+                className={`${styles.line} ${styles.fault}`}
+                data-raid={array.name}
+              >
+                <StatusDot tone="loss" />
+                RAID {array.name}: {fault}
+              </p>
+            )
+          );
+        })}
         {!disks?.available ? (
-          <p className={styles.note}>Sin datos SMART</p>
+          <p className={styles.line}>Sin datos SMART</p>
         ) : (
-          <ul className={styles.list}>
-            {disks.devices.map((d) => (
-              <li
+          disks.devices.map((d) => {
+            const tone = tones[d.status];
+            const heat = d.temperature === null ? "—" : `${d.temperature} °C`;
+            return (
+              <Disclosure
                 key={d.device}
-                className={styles.row}
+                title={d.model ?? d.device}
+                value={d.status === "ok" ? heat : labels[d.status]}
+                tone={hasDot(tone) ? tone : undefined}
                 data-disk={d.device}
                 data-state={d.status}
               >
-                <StatusDot tone={tones[d.status]} />
-                <strong>{d.model ?? d.device}</strong>
-                <span>{labels[d.status]}</span>
-                <span className={styles.note}>
-                  {d.temperature === null ? "—" : `${d.temperature} °C`} ·{" "}
-                  {d.kind === "nvme"
-                    ? `desgaste ${d.wear ?? "—"} %`
-                    : `reasignados ${d.reallocatedSectors ?? "—"} · pendientes ${d.pendingSectors ?? "—"}`}
-                  {d.selfTest === "failed" && " · autotest fallido"}
-                </span>
-              </li>
-            ))}
-          </ul>
+                <dl className={styles.facts}>
+                  <Fact label="SMART">{labels[d.status]}</Fact>
+                  <Fact label="Temperatura">{heat}</Fact>
+                  {d.kind === "nvme" ? (
+                    <Fact label="Desgaste">{d.wear ?? "—"} %</Fact>
+                  ) : (
+                    <>
+                      <Fact label="Sectores reasignados">
+                        {d.reallocatedSectors ?? "—"}
+                      </Fact>
+                      <Fact label="Sectores pendientes">
+                        {d.pendingSectors ?? "—"}
+                      </Fact>
+                    </>
+                  )}
+                  {d.selfTest === "failed" && (
+                    <Fact label="Autotest">Fallido</Fact>
+                  )}
+                </dl>
+              </Disclosure>
+            );
+          })
         )}
-      </div>
-    </Panel>
-  );
-}
-export function EventsPanel() {
-  const { data, error } = useHostRead<TodayEvents>("/api/events");
-  const labels = {
-    deploy: "Despliegue",
-    health: "Salud",
-    retention: "Release retenida",
-    backup: "Copia",
-    security: "Seguridad",
-  };
-  return (
-    <Panel title="Eventos de hoy" id="today-events">
-      <div className={styles.body} data-events="">
-        {error && <p role="status">{error}</p>}
-        {data?.degraded.length ? (
-          <p className={styles.note}>
-            Registro parcial: hay fuentes sin datos.
-          </p>
-        ) : null}
-        <ul className={styles.list}>
-          {data?.events.map((e) => (
-            <li
-              key={e.id}
-              className={styles.row}
-              data-event={e.kind}
-              data-state={e.status}
-            >
-              <time>
-                {new Date(e.at).toLocaleTimeString("es", {
-                  timeZone: "Europe/Madrid",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-              </time>
-              <StatusDot
-                tone={
-                  e.status === "failed"
-                    ? "loss"
-                    : e.status === "ok"
-                      ? "gain"
-                      : "peach"
-                }
-              />
-              <span>
-                {labels[e.kind]}
-                {e.kind === "health" && e.status === "ok" ? " correcta" : ""}
-                {e.release && e.release !== "—" ? ` ${e.release}` : ""}
-                {e.status === "failed"
-                  ? " · falló"
-                  : e.status === "pending"
-                    ? " · pendiente"
-                    : ""}
-              </span>
-            </li>
-          ))}
-        </ul>
-        {data && !data.events.length && (
-          <p className={styles.note}>Sin eventos hoy.</p>
-        )}
-      </div>
-    </Panel>
-  );
-}
-
-export function SecurityPanel() {
-  const { snapshot } = useMaintenanceSnapshot();
-  const pins = snapshot?.security.pins ?? [];
-  const review = snapshot?.security.review ?? [];
-  const pending = snapshot?.security.pending ?? null;
-  const count = pins.length
-    ? `${pins.length} ${pins.length === 1 ? "pin" : "pins"}`
-    : undefined;
-  return (
-    <Panel title="Seguridad" id="security-details" count={count}>
-      <div className={styles.body}>
-        {pins.length > 0 && (
-          <ul className={styles.list} data-security-pins="">
-            {pins.map((pin) => (
-              <li
-                key={pin.service}
-                className={styles.row}
-                data-security-pin={pin.service}
-              >
-                <strong>{pin.service}</strong>
-                <span className="mono soft">{pin.version ?? pin.image}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-        {pending && (
-          <p className="accent">
-            Actualizando {pending.service} · {pending.status}
-          </p>
-        )}
-        {review.length > 0 && (
-          <ul className={styles.list} data-security-reviews="">
-            {review.map((r, i) => (
-              <li key={i} className={styles.row} data-security-review="">
-                <strong>{r.names.join(", ")}</strong>
-                <span className="peach">{r.newSevere} graves</span>
-                {r.reason && <span className={styles.note}>{r.reason}</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-        {snapshot && !pins.length && !pending && !review.length && (
-          <p className={styles.note}>Sin pins ni revisiones pendientes.</p>
-        )}
-        {!snapshot && <p className={styles.note}>Sin datos</p>}
       </div>
     </Panel>
   );

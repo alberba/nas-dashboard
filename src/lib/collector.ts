@@ -33,6 +33,7 @@ import {
   deploymentAlertSignals,
   maintenanceAlertSignals,
 } from "./maintenance-alerts";
+import { raidFault } from "./raid";
 import type { DeploymentsSnapshot } from "./deployments";
 import type { MaintenanceSnapshot } from "./maintenance";
 import type { IncidentInventoryContext, Metrics } from "./types";
@@ -528,6 +529,24 @@ export async function collectHost(host: HostConfig, now = Date.now()) {
     );
   } else {
     forget(host, "temperature");
+  }
+  if (metrics.raid?.length) {
+    const faults = metrics.raid.flatMap((array) => {
+      const fault = raidFault(array);
+      return fault ? [`${array.name}: ${fault}`] : [];
+    });
+    await condition(
+      host,
+      "raid",
+      faults.length > 0,
+      `RAID degradado en ${host.name}`,
+      faults.join(" · "),
+      now,
+      30,
+      "critical",
+    );
+  } else {
+    forget(host, "raid");
   }
   const pendingNames = new Set(
     pendingWatch(settings).map((pending) => pending.name),

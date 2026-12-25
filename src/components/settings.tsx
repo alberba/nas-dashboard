@@ -1,17 +1,25 @@
 "use client";
 import { useEffect, useState } from "react";
-import {
-  BellRing,
-  Fingerprint,
-  Plus,
-  Trash2,
-  Check,
-  ShieldCheck,
-  LogOut,
-} from "lucide-react";
-import { useRouter } from "next/navigation";
+import { Check, Trash2 } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import type { Settings as SettingsType } from "@/lib/types";
+import { Panel } from "./ui";
+import styles from "./settings.module.css";
+
+const thresholds = [
+  ["cpu", "CPU", "%", 50, 100],
+  ["memory", "Memoria", "%", 50, 100],
+  ["sustainedSeconds", "CPU o memoria altas durante", "s", 30, 1800],
+  ["disk", "Disco ocupado", "%", 50, 99],
+  ["temperature", "Temperatura", "°C", 40, 110],
+] as const;
+
+/** The push subscription of this browser, if it has one. */
+async function pushSubscription() {
+  if (!("serviceWorker" in navigator)) return null;
+  const registration = await navigator.serviceWorker.getRegistration();
+  return (await registration?.pushManager?.getSubscription()) ?? null;
+}
 
 type PasskeyItem = {
   id: string;
@@ -25,11 +33,12 @@ export function Settings({
   value: SettingsType;
   refresh: () => void;
 }) {
-  const router = useRouter();
   const [keys, setKeys] = useState<PasskeyItem[]>([]);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const [subscribed, setSubscribed] = useState(false);
   async function loadKeys() {
     const result = await authClient.passkey.listUserPasskeys();
     if (result.data) setKeys(result.data);
@@ -39,6 +48,13 @@ export function Settings({
     void authClient.passkey.listUserPasskeys().then((result) => {
       if (!disposed && result.data) setKeys(result.data);
     });
+    void pushSubscription()
+      .then((subscription) => {
+        if (!disposed) setSubscribed(subscription !== null);
+      })
+      .catch(() => {
+        // Unreadable: the page keeps offering to turn them on.
+      });
     return () => {
       disposed = true;
     };
@@ -94,11 +110,11 @@ export function Settings({
       body: JSON.stringify(subscription.toJSON()),
     });
     if (!saved.ok) throw new Error((await saved.json()).error);
+    setSubscribed(true);
     setMessage("Notificaciones activadas en este dispositivo.");
   }
   async function disablePush() {
-    const registration = await navigator.serviceWorker.ready;
-    const subscription = await registration.pushManager.getSubscription();
+    const subscription = await pushSubscription();
     if (subscription) {
       const response = await fetch("/api/push", {
         method: "DELETE",
@@ -108,6 +124,7 @@ export function Settings({
       if (!response.ok) throw new Error((await response.json()).error);
       await subscription.unsubscribe();
     }
+    setSubscribed(false);
     setMessage("Notificaciones desactivadas en este dispositivo.");
   }
   async function addKey() {
@@ -133,133 +150,63 @@ export function Settings({
         ),
       });
       if (!response.ok) throw new Error((await response.json()).error);
+      setChanged(false);
       setMessage("Umbrales guardados.");
       refresh();
     });
   }
+  async function sendTest() {
+    const response = await fetch("/api/push/test", { method: "POST" });
+    if (!response.ok) throw new Error((await response.json()).error);
+    setMessage("Prueba enviada a tus dispositivos con avisos activados.");
+  }
+  async function removeKey(key: PasskeyItem) {
+    if (
+      !window.confirm(
+        "¿Eliminar esta passkey? Podrás seguir entrando con tu contraseña.",
+      )
+    )
+      return;
+    await task(async () => {
+      const result = await authClient.passkey.deletePasskey({ id: key.id });
+      if (result.error) throw new Error(result.error.message);
+      await loadKeys();
+    });
+  }
   return (
-    <div className="stack section-gap">
+    <div className="page-stack">
       {message && (
-        <p className="notice success" role="status">
+        <p className={`notice success ${styles.notice}`} role="status">
           <Check />
           {message}
         </p>
       )}
       {error && (
-        <p className="notice error" role="alert">
+        <p className={`notice error ${styles.notice}`} role="alert">
           {error}
         </p>
       )}
-      <div className="settings-grid">
-        <section className="panel stack">
-          <div className="section-heading">
-            <h2>
-              <Fingerprint />
-              Tus passkeys
-            </h2>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => task(addKey)}
-            >
-              <Plus />
-              Añadir
-            </button>
-          </div>
-          {!keys.length && (
-            <p className="empty-note">
-              Todavía no has registrado ninguna passkey.
-            </p>
-          )}
-          {keys.map((key) => (
-            <div className="setting-row" key={key.id}>
-              <span>{key.name || "Passkey"}</span>
+      <div className={styles.grid}>
+        <form
+          onSubmit={save}
+          onChange={() => setChanged(true)}
+          data-thresholds=""
+        >
+          <Panel
+            id="thresholds-title"
+            title="Cuándo avisarte"
+            tools={
               <button
-                className="icon-button danger-text"
-                disabled={busy}
-                aria-label={`Eliminar ${key.name || "passkey"}`}
-                onClick={() => {
-                  if (
-                    window.confirm(
-                      "¿Eliminar esta passkey? Podrás seguir entrando con tu contraseña.",
-                    )
-                  )
-                    void task(async () => {
-                      const result = await authClient.passkey.deletePasskey({
-                        id: key.id,
-                      });
-                      if (result.error) throw new Error(result.error.message);
-                      await loadKeys();
-                    });
-                }}
+                className={changed ? "primary" : "secondary"}
+                disabled={busy || !changed}
               >
-                <Trash2 />
+                Guardar
               </button>
-            </div>
-          ))}
-        </section>
-        <section className="panel stack">
-          <h2>
-            <BellRing />
-            En tu móvil
-          </h2>
-          <div className="toolbar wrap">
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() => task(enablePush)}
-            >
-              <BellRing />
-              Activar avisos
-            </button>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() =>
-                task(async () => {
-                  const response = await fetch("/api/push/test", {
-                    method: "POST",
-                  });
-                  if (!response.ok)
-                    throw new Error((await response.json()).error);
-                  setMessage(
-                    "Prueba en cola: el worker la enviará a tus dispositivos suscritos. Recibirla no confirma que la hayas visto.",
-                  );
-                })
-              }
-            >
-              Enviar prueba
-            </button>
-            <button
-              className="text-button"
-              disabled={busy}
-              onClick={() => task(disablePush)}
-            >
-              Desactivar aquí
-            </button>
-          </div>
-        </section>
-      </div>
-      <section className="panel stack">
-        <h2>Cuándo avisarte</h2>
-        <form onSubmit={save} className="stack">
-          <div className="form-grid">
-            {(
-              [
-                ["cpu", "CPU (%)", 50, 100],
-                ["memory", "Memoria (%)", 50, 100],
-                ["disk", "Disco ocupado (%)", 50, 99],
-                ["temperature", "Temperatura (°C)", 40, 110],
-                [
-                  "sustainedSeconds",
-                  "CPU / RAM sostenidas (segundos)",
-                  30,
-                  1800,
-                ],
-              ] as const
-            ).map(([key, label, min, max]) => (
-              <label key={key}>
-                {label}
+            }
+          >
+            {thresholds.map(([key, label, unit, min, max]) => (
+              <label className={styles.row} key={key}>
+                <span>{label}</span>
                 <input
                   name={key}
                   type="number"
@@ -268,31 +215,75 @@ export function Settings({
                   required
                   defaultValue={value[key]}
                 />
+                <span className={styles.unit}>{unit}</span>
               </label>
             ))}
-          </div>
-          <button className="primary align-start" disabled={busy}>
-            Guardar umbrales
-          </button>
+          </Panel>
         </form>
-      </section>
-      <section className="panel setting-row">
-        <h2>
-            <ShieldCheck />
-            Tu cuenta
-          </h2>
-        <button
-          className="secondary"
-          onClick={async () => {
-            await authClient.signOut();
-            router.replace("/");
-            router.refresh();
-          }}
-        >
-          <LogOut />
-          Cerrar sesión
-        </button>
-      </section>
+        <div className={styles.column}>
+          <Panel
+            id="passkeys-title"
+            title="Passkeys"
+            tools={
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => task(addKey)}
+              >
+                Añadir
+              </button>
+            }
+          >
+            {!keys.length && <p className={styles.empty}>Ninguna todavía</p>}
+            {keys.map((key) => (
+              <div className={styles.row} key={key.id} data-passkey={key.id}>
+                <span>{key.name || "Passkey"}</span>
+                <button
+                  type="button"
+                  className="row-button"
+                  disabled={busy}
+                  aria-label={`Eliminar ${key.name || "passkey"}`}
+                  onClick={() => void removeKey(key)}
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            ))}
+          </Panel>
+          <Panel id="push-title" title="Avisos en este dispositivo">
+            <div className={styles.actions} data-push={subscribed}>
+              {subscribed ? (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => task(disablePush)}
+                >
+                  Desactivar
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => task(enablePush)}
+                >
+                  Activar
+                </button>
+              )}
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy}
+                onClick={() => task(sendTest)}
+              >
+                Enviar prueba
+              </button>
+            </div>
+          </Panel>
+        </div>
+      </div>
     </div>
   );
 }

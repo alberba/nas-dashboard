@@ -1,15 +1,10 @@
-import type { ComponentProps } from "react";
-import {
-  useMaintenanceSnapshot,
-  MaintenanceSnapshotProvider,
-} from "./use-maintenance-snapshot";
+import { useMaintenanceSnapshot } from "./use-maintenance-snapshot";
 import { Fragment, useRef, useState } from "react";
 import {
   ArrowUpRight,
   ChevronDown,
   Lock,
   Play,
-  Power,
   RefreshCw,
   ScrollText,
   Square,
@@ -25,18 +20,16 @@ import {
   type ContainerHealth,
 } from "@/lib/containers";
 import type { Container, ContainerWatchPending, Metrics } from "@/lib/types";
-import type { ActionRequest } from "../file-browser";
+import type { ActionRequest } from "../action-request";
 import { useHostScope } from "../host-context";
 import {
   useSensitiveAction,
   type SensitiveActionOutcome,
 } from "../sensitive-action/sensitive-action";
-import { FilterChips, Panel, StatusDot, type Tone } from "../ui";
+import { FilterChips, Panel, RowHint, StatusDot, type Tone } from "../ui";
 import { MaintenanceSnapshotStatus } from "./maintenance-status";
 import {
   HostCommands,
-  DisksPanel,
-  EventsPanel,
 } from "./maintenance-extras";
 import {
   RemoveContainerButton,
@@ -90,16 +83,7 @@ function emptySectionMessage(
     : "Ningún contenedor detenido en este filtro";
 }
 
-export function MaintenanceStatus(
-  props: ComponentProps<typeof MaintenanceContent>,
-) {
-  return (
-    <MaintenanceSnapshotProvider>
-      <MaintenanceContent {...props} />
-    </MaintenanceSnapshotProvider>
-  );
-}
-function MaintenanceContent({
+export function MaintenanceStatus({
   metrics,
   expected,
   watchPending = [],
@@ -291,12 +275,9 @@ function MaintenanceContent({
                 })
               }
             >
-              <Power />
-              <span>Reiniciar NAS</span>
+              Reiniciar NAS
             </button>
           </HostCommands>
-          <EventsPanel />
-          <DisksPanel />
         </div>
       </div>
       {sensitive.dialog}
@@ -541,7 +522,7 @@ function ContainerLine({
             )}
             <ContainerLifecycleTag container={c} />
             {pin && (
-              <span className="gain" data-container-pin="">
+              <span className={extraStyles.aside} data-container-pin="">
                 pin · {pin.version ?? "seguridad"}
               </span>
             )}
@@ -566,7 +547,7 @@ function ContainerLine({
               <Lock className="lock" role="img" aria-label="Protegido" />
             )}
           </span>
-          <span className={`row-meta ${tone}`}>
+          <span className={`row-meta ${tone === "gain" ? "muted" : tone}`}>
             {stateText}
             {access.version && (
               <span className="muted">{" · "}{access.version}</span>
@@ -579,8 +560,8 @@ function ContainerLine({
             )}
           </span>
         </td>
-        <td className={`${tone} ${extraStyles.stateText}`}>{stateText}</td>
-        <td className="mono" data-container-version={access.version ?? ""}>
+        <td className={tone === "gain" ? "muted" : tone}>{stateText}</td>
+        <td className="soft" data-container-version={access.version ?? ""}>
           <span className="row-title">
             {access.version ?? "—"}
             {access.updateAvailable === true && (
@@ -595,6 +576,7 @@ function ContainerLine({
         </td>
         <td className="numeric actions-cell">
           <div className="row-actions">
+            <RowHint />
             {removal.dialog}
             {updater.dialog}
             <RemoveContainerButton
