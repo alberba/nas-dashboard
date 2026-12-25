@@ -1,0 +1,63 @@
+.view {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+.pair:empty {
+  display: none;
+}
+@container (inline-size >= 52rem) {
+  .pair:has(> :nth-child(2)) {
+    grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+  }
+}
+
+.open {
+  display: grid;
+  place-items: center;
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
+  border-radius: 0.6875rem;
+  color: var(--soft);
+}
+.open > svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+}
+@media (hover: hover) {
+  .open:hover {
+    background: var(--panel2);
+  }
+}
+
+.unavailable {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  min-block-size: 4.375rem;
+  padding: 0.8125rem 1.125rem;
+  border-radius: 1rem;
+  background: color-mix(in oklch, var(--loss) 12%, var(--panel));
+  font-size: 0.875rem;
+}
+.unavailable > svg {
+  color: var(--loss);
+}
+.unavailable > button {
+  margin-inline-start: auto;
+  gap: 0.5rem;
+  padding-inline: 0.9375rem;
+  border-radius: 0.5625rem;
+  background: color-mix(in oklch, var(--loss) 20%, var(--panel));
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+.unavailable > button:not(:disabled):hover {
+  background: color-mix(in oklch, var(--loss) 28%, var(--panel));
+}

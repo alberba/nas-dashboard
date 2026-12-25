@@ -1,0 +1,83 @@
+/* «Errores»: one line per error, which opens its message below. */
+.errors {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.errors > li + li {
+  border-block-start: 1px solid var(--row-line);
+}
+.error {
+  justify-content: flex-start;
+  gap: 0.8125rem;
+  inline-size: 100%;
+  min-block-size: 3.625rem;
+  padding: 0.4375rem var(--pad);
+  border-radius: 0;
+  font-weight: 500;
+  text-align: start;
+}
+.errors > li:last-child > .error[aria-expanded="false"] {
+  border-end-start-radius: 1rem;
+  border-end-end-radius: 1rem;
+}
+.error:focus-visible {
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .error:hover {
+    background: var(--row-hover);
+  }
+}
+.error > svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+}
+.error > svg:first-child {
+  color: var(--peach);
+}
+.error > svg:last-child {
+  color: var(--muted);
+}
+.error[aria-expanded="true"] > svg:last-child {
+  rotate: 90deg;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .error > svg:last-child {
+    transition: rotate 150ms;
+  }
+}
+.text {
+  flex: 1;
+  min-inline-size: 0;
+}
+.text > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.text > strong {
+  font-weight: 650;
+}
+.text > span {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.detail {
+  /* Under the title: past the icon and its gap. */
+  padding: 0 var(--pad) 0.875rem calc(var(--pad) + 1.9375rem);
+  color: var(--soft);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.detail ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.unread {
+  padding: 0.25rem var(--pad) 1.125rem;
+  color: var(--soft);
+}

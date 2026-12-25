@@ -1,0 +1,81 @@
+.short {
+  padding-block: 0.5rem;
+}
+.more {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 0.25rem;
+  min-block-size: 2.75rem;
+  margin-block-start: auto;
+  padding-inline: var(--pad);
+  border-block-start: 1px solid var(--row-line);
+  border-radius: 0 0 1rem 1rem;
+  color: var(--soft);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+.more:not(:disabled):hover {
+  background: var(--row-hover);
+  color: var(--text);
+}
+.more:focus-visible {
+  outline-offset: -2px;
+}
+.more > svg {
+  inline-size: 0.9375rem;
+  color: var(--muted);
+}
+
+.dialog {
+  inline-size: min(36rem, calc(100% - 2rem));
+  max-block-size: 85dvh;
+  margin: auto;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--ctrl-line);
+  border-radius: 1rem;
+  background: var(--panel);
+  color: var(--text);
+}
+.dialog::backdrop {
+  background: oklch(0% 0 none / 0.7);
+}
+.head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5rem 0.5rem 0.5rem var(--pad);
+  border-block-end: 1px solid var(--row-line);
+  background: var(--panel);
+}
+.head > h2 {
+  font-family: var(--font-display);
+  font-size: 1.0625rem;
+  letter-spacing: -0.05em;
+}
+.head > span {
+  color: var(--muted);
+}
+.head > button {
+  display: grid;
+  place-items: center;
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
+  margin-inline-start: auto;
+  padding: 0;
+  border-radius: 0.6875rem;
+}
+.head > button > svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+}
+/* There can be thousands: only what is near the screen is laid out. */
+.list li {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 3.75rem;
+}

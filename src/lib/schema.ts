@@ -12,6 +12,7 @@ import {
   primaryKey,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import type { JellyfinLibrarySummary } from "./jellyfin/library";
 import type { IncidentInventoryContext, Metrics, Settings } from "./types";
 
 export const user = pgTable("user", {
@@ -167,6 +168,60 @@ export const containerRollups = pgTable(
   },
   (t) => [primaryKey({ columns: [t.hostId, t.container, t.bucket] })],
 );
+/** Milliseconds `[watched, converted]` per UTC hour (hours since the epoch). */
+export type JellyfinPlayHours = Record<string, [number, number]>;
+/**
+ * One row per Jellyfin playback, kept 12 months. `hours` splits its time by UTC
+ * hour: Madrid is always whole hours away from UTC, so each piece belongs to
+ * exactly one Madrid day and hour. `watchedMs` and `convertedMs` are its totals.
+ */
+export const jellyfinPlays = pgTable(
+  "jellyfin_plays",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    /** `JellyfinSession.id`: it may come back for a later playback. */
+    playbackId: text().notNull(),
+    itemId: text().notNull(),
+    imageId: text(),
+    kind: text().$type<"movie" | "series" | "other">().notNull(),
+    /** The series for an episode. */
+    title: text().notNull(),
+    person: text().notNull(),
+    device: text().notNull(),
+    startedAt: timestamp({ withTimezone: true }).notNull(),
+    lastSeenAt: timestamp({ withTimezone: true }).notNull(),
+    watchedMs: bigint({ mode: "number" }).notNull(),
+    convertedMs: bigint({ mode: "number" }).notNull(),
+    hours: jsonb().$type<JellyfinPlayHours>().notNull(),
+  },
+  (t) => [
+    index("jellyfin_plays_playback_idx").on(t.playbackId, t.lastSeenAt),
+    index("jellyfin_plays_last_seen_idx").on(t.lastSeenAt),
+  ],
+);
+/**
+ * How long Jellyfin was actually observed on each Madrid day. It tells a day
+ * when nobody watched anything from a day the hub knows nothing about.
+ */
+export const jellyfinCoverage = pgTable("jellyfin_coverage", {
+  /** Civil date in Europe/Madrid, `YYYY-MM-DD`. */
+  day: text().primaryKey(),
+  firstAt: timestamp({ withTimezone: true }).notNull(),
+  observedMs: integer().notNull(),
+});
+
+/**
+ * The daily summary of the Jellyfin library, in a single row. A failed attempt
+ * only moves `failures` and `nextAttemptAt`: the last good summary stays.
+ */
+export const jellyfinLibrary = pgTable("jellyfin_library", {
+  id: text().primaryKey(),
+  summary: jsonb().$type<JellyfinLibrarySummary>(),
+  takenAt: timestamp({ withTimezone: true }),
+  /** Failures in a row since `takenAt`. */
+  failures: integer().notNull().default(0),
+  nextAttemptAt: timestamp({ withTimezone: true }).notNull(),
+});
 export const presence = pgTable("presence", {
   id: text().primaryKey(),
   userId: text()

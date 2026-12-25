@@ -1,4 +1,8 @@
 import type { Client } from "pg";
+import { byHour } from "../../src/lib/jellyfin/history";
+import type { JellyfinLibrarySummary } from "../../src/lib/jellyfin/library";
+import { madridDateOf, madridTarget, shiftCivilDate } from "../../src/lib/madrid-day";
+import { demoId } from "./jellyfin";
 
 /** Invented month of one NAS: daily rhythm, one peak, some outages. */
 const GB = 1024 ** 3;
@@ -86,6 +90,8 @@ function reading(at: number, now: number, random: () => number) {
 }
 
 export async function seedHistory(client: Client) {
+  await seedJellyfin(client);
+  await seedLibrary(client);
   const random = sequence();
   const now = Date.now();
   const last = Math.floor(now / BUCKET) * BUCKET;
@@ -181,6 +187,132 @@ export async function seedHistory(client: Client) {
         initialized: true,
       },
     ],
+  );
+}
+
+/** Invented playbacks of three people, with one day the hub was not looking. */
+export async function seedJellyfin(client: Client) {
+  const random = sequence();
+  const now = Date.now();
+  const today = madridDateOf(now);
+  const unknownDay = 16;
+  const titles: [string, "movie" | "series", number][] = [
+    ["Flash Gordon", "series", 20],
+    ["Metrópolis", "movie", 153],
+    ["El maquinista de La General", "movie", 79],
+    ["Charada", "movie", 113],
+    ["Nosferatu", "movie", 94],
+    ["El chico", "movie", 68],
+    ["El moderno Sherlock Holmes", "movie", 45],
+    ["El gabinete del doctor Caligari", "movie", 76],
+  ];
+  const people: [string, string, number][] = [
+    ["Marta", "Tele del salón", 0.85],
+    ["Dani", "Móvil de Dani", 0.6],
+    ["Lucía", "Portátil", 0.4],
+  ];
+  for (let ago = DAYS - 1; ago >= 0; ago--) {
+    if (ago === unknownDay) continue;
+    const day = shiftCivilDate(today, -ago);
+    const start = madridTarget(day, 0, 0).getTime();
+    const end = Math.min(now, madridTarget(shiftCivilDate(day, 1), 0, 0).getTime());
+    await client.query(
+      `INSERT INTO jellyfin_coverage (day, "firstAt", "observedMs") VALUES ($1, $2, $3)`,
+      [day, new Date(start), end - start],
+    );
+    for (const [person, device, chance] of people) {
+      if (random() > chance) continue;
+      const pick = Math.floor(random() ** 2 * titles.length);
+      const [title, kind, length] = titles[pick];
+      const hour = random() < 0.25 ? 16 : 20 + Math.floor(random() * 3);
+      const from = madridTarget(day, hour, Math.floor(random() * 60)).getTime();
+      const episodes = kind === "series" ? 1 + Math.floor(random() * 4) : 1;
+      const converts = random() < (device === "Tele del salón" ? 0.1 : 0.5);
+      for (let episode = 0; episode < episodes; episode++) {
+        const begin = from + episode * length * MINUTE;
+        const finish = begin + length * MINUTE;
+        // The outage day stays empty even for a film that crosses midnight.
+        if (finish > now || (ago === unknownDay + 1 && finish > end)) break;
+        const item = demoId(kind === "series" ? `${title} ${ago}x${episode}` : title);
+        const watched = finish - begin;
+        await client.query(
+          `INSERT INTO jellyfin_plays ("playbackId", "itemId", "imageId", kind, title, person, device,
+             "startedAt", "lastSeenAt", "watchedMs", "convertedMs", hours)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          [
+            `${person}-${item}`,
+            item,
+            demoId(title),
+            kind,
+            title,
+            person,
+            device,
+            new Date(begin),
+            new Date(finish),
+            watched,
+            converts ? watched : 0,
+            Object.fromEntries(
+              byHour({ from: begin, to: finish }).map(({ hour, ms }) => [
+                hour,
+                [ms, converts ? ms : 0],
+              ]),
+            ),
+          ],
+        );
+      }
+    }
+  }
+}
+
+/** The daily summary of the library. No title here is played in the history. */
+export async function seedLibrary(client: Client) {
+  const now = Date.now();
+  const titles: [string, "movie" | "series", number, number][] = [
+    ["Sintel", "series", 212, 410],
+    ["Los vampiros", "series", 148, 290],
+    ["Judex", "series", 96.4, 335],
+    ["Los nibelungos", "movie", 61.8, 520],
+    ["Intolerancia", "movie", 54.2, 198],
+    ["Napoleón", "movie", 48.7, 87],
+    ["El doctor Mabuse", "movie", 44.1, 154],
+    ["Avaricia", "movie", 39.6, 611],
+    ["El acorazado Potemkin", "movie", 31.6, 4],
+    ["La mujer en la Luna", "movie", 29.5, 9],
+    ["Fausto", "movie", 26.3, 243],
+    ["Amanecer", "movie", 22.9, 32],
+    ["El último", "movie", 17.4, 75],
+    ["Las dos huérfanas", "movie", 12.8, 460],
+    ["El gólem", "movie", 9.7, 128],
+    ["La carreta fantasma", "movie", 8.6, 366],
+    ["La quimera del oro", "movie", 6.7, 7],
+    ["Tres luces", "movie", 5.2, 702],
+    ["Häxan", "movie", 3.2, 12],
+  ];
+  const unseen = titles.map(([title, kind, gb, days]) => ({
+    id: demoId(title),
+    imageId: demoId(title),
+    kind,
+    title,
+    bytes: gb * 1e9,
+    addedAt: new Date(now - days * DAY).toISOString(),
+  }));
+  const share = (label: string, tb: number) => ({ label, bytes: tb * 1e12 });
+  const summary: JellyfinLibrarySummary = {
+    totalBytes: 7.3e12,
+    addedWeekBytes: 181e9,
+    quality: [share("4K", 3.9), share("1080p", 2.8), share("720p", 0.5), share("Otros", 0.1)],
+    codec: [share("HEVC", 4.6), share("H.264", 2.2), share("AV1", 0.4), share("Otros", 0.1)],
+    kind: [share("Películas", 4.4), share("Series", 2.9)],
+    movies: 612,
+    series: 84,
+    episodes: 3120,
+    unseenBytes: unseen.reduce((sum, item) => sum + item.bytes, 0),
+    unseen,
+  };
+  await client.query(
+    `INSERT INTO jellyfin_library (id, summary, "takenAt", "nextAttemptAt")
+     VALUES ('library', $1, $2, $3)`,
+    [summary, new Date(now - 6 * 60 * MINUTE), new Date(now + 18 * 60 * MINUTE)],
   );
 }
 

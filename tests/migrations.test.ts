@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as schema from "@/lib/schema";
 import {
   createTestDatabase,
@@ -1949,12 +1949,12 @@ describe.skipIf(!baseUrl)("storage migration 0011", () => {
     const client = new Client({ connectionString: context.url });
     await client.connect();
     try {
-      await migrateAll(client);
+      await migrateThrough(client, 11);
       await client.query(
         `INSERT INTO sample_rollups ("hostId", bucket, n, storage)
          VALUES ('nas-home', '2026-01-01 00:00', 3, 42.5)`,
       );
-      const last = journal().entries.at(-1)!;
+      const last = journal().entries.find((entry) => entry.idx === 11)!;
       expect(last.tag).toBe("0011_storage_history");
       expect((await journalWhens(client)).at(-1)).toBe(last.when);
       expect(
@@ -1971,17 +1971,19 @@ describe.skipIf(!baseUrl)("storage migration 0011", () => {
       expect(rows.rows[0]).toEqual({ count: 1, n: 3 });
       expect(await journalWhens(client)).toEqual(
         journal()
-          .entries.slice(0, -1)
+          .entries.filter((entry) => entry.idx < 11)
           .map((entry) => entry.when),
       );
 
-      await migrateAll(client);
+      await migrateThrough(client, 11);
 
       expect(await storageColumn(client)).toEqual({ is_nullable: "YES" });
       const again = await client.query("SELECT storage FROM sample_rollups");
       expect(again.rows).toEqual([{ storage: null }]);
       expect(await journalWhens(client)).toEqual(
-        journal().entries.map((entry) => entry.when),
+        journal()
+          .entries.filter((entry) => entry.idx <= 11)
+          .map((entry) => entry.when),
       );
     } finally {
       await client.end();
@@ -1994,8 +1996,8 @@ describe.skipIf(!baseUrl)("storage migration 0011", () => {
     const client = new Client({ connectionString: context.url });
     await client.connect();
     try {
-      await migrateAll(client);
-      const future = journal().entries.at(-1)!.when + 1;
+      await migrateThrough(client, 11);
+      const future = journal().entries.find((entry) => entry.idx === 11)!.when + 1;
       await client.query(
         `INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('future-migration', $1)`,
         [future],
@@ -2014,5 +2016,133 @@ describe.skipIf(!baseUrl)("storage migration 0011", () => {
       await client.end();
       await dropTestDatabase(context);
     }
+  });
+});
+
+describe.skipIf(!baseUrl)("Jellyfin history migration 0012", () => {
+  const tables = ["jellyfin_coverage", "jellyfin_plays"];
+  const rollback = () =>
+    readFileSync("scripts/rollback/0012_jellyfin_plays.sql", "utf8");
+  const whens = (last: number) =>
+    journal()
+      .entries.filter((entry) => entry.idx <= last)
+      .map((entry) => entry.when);
+
+  async function applied(client: Client) {
+    const { rows } = await client.query<{ created_at: string }>(
+      "SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY id",
+    );
+    return rows.map((row) => Number(row.created_at));
+  }
+
+  async function present(client: Client) {
+    const { rows } = await client.query<{ name: string }>(
+      `SELECT table_name AS name FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = ANY($1) ORDER BY 1`,
+      [tables],
+    );
+    return rows.map((row) => row.name);
+  }
+
+  let context: TestDatabase;
+  let client: Client;
+  beforeEach(async () => {
+    context = await createTestDatabase(baseUrl!);
+    client = new Client({ connectionString: context.url });
+    await client.connect();
+    await migrateThrough(client, 12);
+  });
+  afterEach(async () => {
+    await client.end();
+    await dropTestDatabase(context);
+  });
+
+  it("rehearses 0012 → rollback → 0012 and leaves the rest untouched", async () => {
+    await client.query(
+      `INSERT INTO sample_rollups ("hostId", bucket, n) VALUES ('nas-home', '2026-01-01 00:00', 3)`,
+    );
+    expect(await present(client)).toEqual(tables);
+
+    await client.query(rollback());
+
+    expect(await present(client)).toEqual([]);
+    expect(await applied(client)).toEqual(whens(11));
+    const kept = await client.query("SELECT n FROM sample_rollups");
+    expect(kept.rows).toEqual([{ n: 3 }]);
+
+    await migrateThrough(client, 12);
+    expect(await present(client)).toEqual(tables);
+    expect(await applied(client)).toEqual(whens(12));
+  });
+
+  it("refuses to run when 0012 is not the last applied advance", async () => {
+    await client.query(
+      `INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('future-migration', $1)`,
+      [whens(12).at(-1)! + 1],
+    );
+    await expect(client.query(rollback())).rejects.toThrow(
+      "no es el último avance",
+    );
+    await client.query("ROLLBACK");
+    expect(await present(client)).toEqual(tables);
+  });
+});
+
+describe.skipIf(!baseUrl)("Jellyfin library migration 0013", () => {
+  const rollback = () =>
+    readFileSync("scripts/rollback/0013_jellyfin_library.sql", "utf8");
+  const whens = (last: number) =>
+    journal()
+      .entries.filter((entry) => entry.idx <= last)
+      .map((entry) => entry.when);
+
+  async function applied(client: Client) {
+    const { rows } = await client.query<{ created_at: string }>(
+      "SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY id",
+    );
+    return rows.map((row) => Number(row.created_at));
+  }
+
+  let context: TestDatabase;
+  let client: Client;
+  beforeEach(async () => {
+    context = await createTestDatabase(baseUrl!);
+    client = new Client({ connectionString: context.url });
+    await client.connect();
+    await migrateThrough(client, 13);
+  });
+  afterEach(async () => {
+    await client.end();
+    await dropTestDatabase(context);
+  });
+
+  it("rehearses 0013 → rollback → 0013 and keeps the playback history", async () => {
+    await client.query(
+      `INSERT INTO jellyfin_coverage (day, "firstAt", "observedMs") VALUES ('2026-01-01', now(), 5)`,
+    );
+    expect(await liveColumns(client, "jellyfin_library")).toHaveLength(5);
+
+    await client.query(rollback());
+
+    expect(await liveColumns(client, "jellyfin_library")).toEqual([]);
+    expect(await applied(client)).toEqual(whens(12));
+    const kept = await client.query("SELECT day FROM jellyfin_coverage");
+    expect(kept.rows).toEqual([{ day: "2026-01-01" }]);
+
+    await migrateThrough(client, 13);
+    expect(await liveColumns(client, "jellyfin_library")).toHaveLength(5);
+    expect(await applied(client)).toEqual(whens(13));
+  });
+
+  it("refuses to run when 0013 is not the last applied advance", async () => {
+    await client.query(
+      `INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ('future-migration', $1)`,
+      [whens(13).at(-1)! + 1],
+    );
+    await expect(client.query(rollback())).rejects.toThrow(
+      "no es el último avance",
+    );
+    await client.query("ROLLBACK");
+    expect(await liveColumns(client, "jellyfin_library")).toHaveLength(5);
   });
 });

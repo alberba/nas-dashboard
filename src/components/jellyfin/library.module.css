@@ -1,0 +1,164 @@
+/* Shared with «Sin ver»: the figure that opens the block, and its notices. */
+.figure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.375rem;
+  padding-inline: var(--pad);
+  line-height: 1.25;
+}
+.figure > strong {
+  font-size: 1.875rem;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+.figure > span {
+  color: var(--muted);
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+.figure > small {
+  margin-inline-start: 0.375rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.quiet {
+  padding: 0.25rem var(--pad) 1.25rem;
+  color: var(--muted);
+}
+
+/* The first three pieces are light and carry dark text; the rest, the reverse.
+   Both keep 4.5:1. */
+.bar,
+.legend {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bar > li,
+.legend > li {
+  --tone: 24%;
+  --share-color: color-mix(in oklab, var(--gain) var(--tone), var(--panel));
+}
+:is(.bar, .legend) > :nth-child(1) {
+  --tone: 100%;
+}
+:is(.bar, .legend) > :nth-child(2) {
+  --tone: 81%;
+}
+:is(.bar, .legend) > :nth-child(3) {
+  --tone: 66%;
+}
+:is(.bar, .legend) > :nth-child(4) {
+  --tone: 44%;
+}
+:is(.bar, .legend) > :nth-child(5) {
+  --tone: 40%;
+}
+:is(.bar, .legend) > :nth-child(6) {
+  --tone: 35%;
+}
+:is(.bar, .legend) > :nth-child(7) {
+  --tone: 31%;
+}
+:is(.bar, .legend) > :nth-child(8) {
+  --tone: 27%;
+}
+.bar {
+  display: flex;
+  gap: 3px;
+  margin: 0.875rem var(--pad) 0.25rem;
+}
+.bar > li {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-inline-size: 0.25rem;
+  block-size: 3.375rem;
+  overflow: clip;
+  border-radius: 0.375rem;
+  background: var(--share-color);
+  color: var(--side);
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.bar > :nth-child(n + 4) {
+  color: var(--text);
+}
+.bar span,
+.bar strong {
+  padding-inline: 0.5rem;
+}
+.bar span {
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.125rem;
+  padding-inline: var(--pad);
+  font-size: 0.8125rem;
+}
+.legend > li {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  margin-block-start: 0.375rem;
+}
+.legend > li::before {
+  content: "";
+  inline-size: 0.5625rem;
+  block-size: 0.5625rem;
+  border-radius: 0.1875rem;
+  background: var(--share-color);
+}
+.legend span {
+  color: var(--muted);
+}
+
+/* A name goes inside its piece when it fits and below the bar when it does not.
+   `data-fits` is the narrowest block in which it fits. */
+.bar > :not([data-fits="narrow"]) > *,
+.legend > [data-fits="narrow"] {
+  display: none;
+}
+@container (inline-size >= 36rem) {
+  .bar > [data-fits="medium"] > * {
+    display: block;
+  }
+  .legend > [data-fits="medium"] {
+    display: none;
+  }
+}
+@container (inline-size >= 68rem) {
+  .bar > [data-fits="wide"] > * {
+    display: block;
+  }
+  .legend > [data-fits="wide"] {
+    display: none;
+  }
+}
+
+.counts {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.875rem var(--pad) 1.125rem;
+}
+.counts > div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.counts dt {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.counts dd {
+  margin: 0;
+  font-size: 1.1875rem;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
