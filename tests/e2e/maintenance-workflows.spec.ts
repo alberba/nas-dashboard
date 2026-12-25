@@ -1,7 +1,8 @@
 import { test, expect } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Cookie, Page } from "@playwright/test";
 import { hostCommandPolicies } from "../../src/lib/sensitive-actions";
-import { origin } from "./origin";
+import { maintenanceSnapshot } from "../host-fixtures";
+import { sharedSession } from "./login";
 const host = {
   id: "nas-home",
   name: "NAS-HOME",
@@ -63,43 +64,9 @@ const retained = {
   sourceCommit: null,
   at: null,
 };
-let cookies: Awaited<
-  ReturnType<import("@playwright/test").BrowserContext["cookies"]>
-> = [];
+let cookies: Cookie[] = [];
 test.beforeAll(async ({ request }) => {
-  test.setTimeout(90_000);
-  const state = await (await request.get("/api/setup")).json();
-  if (state.required)
-    expect(
-      (
-        await request.post("/api/setup", {
-          headers: { Origin: origin },
-          data: {
-            token: process.env.SETUP_TOKEN,
-            name: "Test",
-            email: "ci@hub.invalid",
-            password: "Ci-only-password-not-used-in-production!",
-          },
-        })
-      ).ok(),
-    ).toBeTruthy();
-  // Earlier spec files may have spent the sign-in budget: wait it out.
-  for (let attempt = 0; ; attempt++) {
-    const response = await request.post("/api/auth/sign-in/email", {
-      headers: { Origin: origin },
-      data: {
-        email: "ci@hub.invalid",
-        password: "Ci-only-password-not-used-in-production!",
-      },
-    });
-    if (response.status() !== 429 || attempt === 5) {
-      expect(response.ok()).toBeTruthy();
-      break;
-    }
-    const wait = Number(response.headers()["x-retry-after"] ?? 10);
-    await new Promise((resolve) => setTimeout(resolve, (wait + 1) * 1000));
-  }
-  cookies = (await request.storageState()).cookies;
+  cookies = await sharedSession(request);
 });
 test.beforeEach(async ({ page }) => {
   await page.context().addCookies(cookies);
@@ -184,6 +151,47 @@ test("retained releases expose missing secrets only as write-only inputs and req
   await form.getByRole("button", { name: "Guardar ajustes" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
 });
+for (const status of [200, 409])
+  test(`saving release settings sends one request without leaving the page (${status})`, async ({
+    page,
+  }) => {
+    const calls: { url: string; body: unknown; key: string | undefined }[] = [];
+    await page.route("**/api/deployments/settings*", (r) => {
+      calls.push({
+        url: r.request().url(),
+        body: r.request().postDataJSON(),
+        key: r.request().headers()["idempotency-key"],
+      });
+      return r.fulfill({
+        status,
+        json: status === 200 ? { status: "success" } : { error: "rechazado" },
+      });
+    });
+    await page.goto("/?view=maintenance&tab=deployments&host=nas-home");
+    await page.locator('[data-release="v9.0.0"] summary').click();
+    const form = page.locator('[data-release-settings="v9.0.0"]');
+    const input = form.locator('input[name="NEW_TOKEN"]');
+    await input.fill("secret-value");
+    await form.locator('input[type="checkbox"]').check();
+    await form.getByRole("button", { name: "Guardar ajustes" }).click();
+    const dialog = page.locator("dialog[data-sensitive-action]");
+    await dialog.locator('input[type="checkbox"]').check();
+    await dialog.locator("[data-confirm]").click();
+    if (status === 200) await expect(dialog).toHaveCount(0);
+    else await expect(dialog).toHaveAttribute("data-phase", "failed");
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0].url).searchParams.get("host")).toBe("nas-home");
+    expect(calls[0].key).toMatch(/^[0-9a-f-]{36}$/);
+    expect(calls[0].body).toEqual({
+      release: "v9.0.0",
+      values: { NEW_TOKEN: "secret-value" },
+      acknowledgedManualSteps: true,
+    });
+    await expect(page).toHaveURL(/tab=deployments/);
+    // A rejected save keeps what was typed.
+    await expect(input).toHaveValue(status === 200 ? "" : "secret-value");
+  });
+
 test("search toggles with Ctrl K, shortcuts ignore inputs and removal always opens exact-name confirmation", async ({
   page,
 }) => {
@@ -258,6 +266,151 @@ test("merge sends the reviewed SHA once, with explicit major acknowledgement and
   expect(calls).toHaveLength(1);
   expect(calls[0].body).toEqual({ number: 17, headSha: sha, deployNow: false });
   expect(calls[0].key).toMatch(/^[0-9a-f-]{36}$/);
+  // The list still brings the PR, but its uncertain merge cannot be sent again.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('[data-renovate-pr="17"]')).toHaveAttribute(
+    "data-merge",
+    "pending",
+  );
+  await expect(page.locator('[data-merge-pr="17"]')).toHaveCount(0);
+});
+
+test("a merged PR stops offering the merge before the list is read again", async ({
+  page,
+}) => {
+  const pr = (number: number) => ({
+    number,
+    title: "Update image",
+    url: `https://github.com/alberba/media-stack/pull/${number}`,
+    branch: `renovate/${number}`,
+    author: "renovate[bot]",
+    headSha: "c".repeat(40),
+    draft: false,
+    automerge: false,
+    requiresWorker: false,
+    ci: "success",
+    type: "patch",
+    updates: [],
+    containers: [],
+  });
+  await page.route(/\/api\/renovate(?:\?.*)?$/, (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        repository: "alberba/media-stack",
+        prs: [pr(21), pr(22)],
+      },
+    }),
+  );
+  await page.route(/\/api\/renovate\/merge(?:\?.*)?$/, (r) =>
+    r.fulfill({ json: { status: "success" } }),
+  );
+  await page.goto("/?view=maintenance&tab=deployments");
+  await page.locator('[data-merge-pr="21"]').click();
+  await page.locator("dialog [data-confirm]").click();
+  await expect(page.locator('[data-renovate-pr="21"]')).toHaveAttribute(
+    "data-merge",
+    "merged",
+  );
+  await expect(page.locator('[data-merge-pr="21"]')).toHaveCount(0);
+  await expect(page.locator('[data-merge-pr="22"]')).toBeEnabled();
+});
+
+test("an uncertain merge or deployment is not offered again after leaving the page", async ({
+  page,
+}) => {
+  const apps = { ...host, id: "apps", name: "Apps", role: "apps-server" };
+  const hosts = [host, apps];
+  let headSha = "d".repeat(40);
+  await page.route("**/api/overview?*", (r) => {
+    const asked = new URL(r.request().url()).searchParams.get("host");
+    return r.fulfill({
+      json: { ...overview, hosts, host: asked === apps.id ? apps : host },
+    });
+  });
+  await page.route(/\/api\/renovate(?:\?.*)?$/, (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        repository: "alberba/media-stack",
+        prs: [
+          {
+            number: 31,
+            title: "Update image",
+            url: "https://github.com/alberba/media-stack/pull/31",
+            branch: "renovate/31",
+            author: "renovate[bot]",
+            headSha,
+            draft: false,
+            automerge: false,
+            requiresWorker: false,
+            ci: "success",
+            type: "patch",
+            updates: [],
+            containers: [],
+          },
+        ],
+      },
+    }),
+  );
+  await page.route(/\/api\/(renovate\/merge|host-command)(?:\?.*)?$/, (r) =>
+    r.fulfill({ status: 502, json: { error: "x" } }),
+  );
+  let release = "v2.4.1";
+  await page.route("**/api/maintenance*", (r) => {
+    const { follower, ...snapshot } = maintenanceSnapshot();
+    const installed = { ...follower.installed!, release };
+    return r.fulfill({
+      json: {
+        host,
+        snapshot: { ...snapshot, follower: { ...follower, installed } },
+      },
+    });
+  });
+  await page.goto("/?view=maintenance&tab=deployments");
+  const installed = page.locator("[data-installed]");
+  await expect(installed).toContainText(release);
+  const merge = page.locator('[data-merge-pr="31"]');
+  const deploy = page.locator('[data-host-command="deploy-now"]');
+  const row = page.locator('[data-renovate-pr="31"]');
+  const dialog = page.locator("dialog[data-sensitive-action]");
+  for (const button of [merge, deploy]) {
+    await button.click();
+    await dialog.locator("[data-confirm]").click();
+    await expect(dialog).toHaveAttribute("data-phase", "pending");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  }
+
+  // The other host has nothing pending.
+  await page.locator('[data-host-option="apps"]').click();
+  await expect(merge).toBeEnabled();
+  await expect(deploy).toBeEnabled();
+  await page.locator(`[data-host-option="${host.id}"]`).click();
+  await page.locator('[data-subview-link="status"]').click();
+  await expect(page.locator('[data-subview="status"]')).toBeVisible();
+  // A new head means the earlier merge did not go through.
+  for (const outcome of ["pending", null]) {
+    await page.locator('[data-subview-link="deployments"]').click();
+    await expect(row).toBeVisible();
+    await expect(deploy).toBeDisabled();
+    if (outcome) {
+      await expect(row).toHaveAttribute("data-merge", outcome);
+      await expect(merge).toHaveCount(0);
+    } else await expect(merge).toBeEnabled();
+    headSha = "e".repeat(40);
+    await page.locator('[data-subview-link="status"]').click();
+  }
+
+  // Neither does the deployment stay in doubt once the host shows a newer release.
+  release = "v2.5.0";
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("maintenance-refresh")),
+  );
+  await page.locator('[data-subview-link="deployments"]').click();
+  await expect(installed).toContainText(release);
+  await expect(deploy).toBeEnabled();
 });
 
 const uuid = /^[0-9a-f-]{36}$/;
@@ -401,4 +554,57 @@ test("confirming clean-images in the dialog sends one request and the card shows
   expect(calls[0].body).toEqual({ command: "clean-images" });
   expect(calls[0].key).toMatch(uuid);
   expect(native).toEqual([]);
+});
+
+test.describe("on a device in another zone", () => {
+  test.use({ timezoneId: "America/Los_Angeles" });
+
+  test("maintenance times are the ones of Madrid", async ({ page }) => {
+    // 00:05:03 of the next day in Madrid.
+    const at = "2026-07-05T22:05:03Z";
+    const seconds = Date.parse(at) / 1000;
+    await page.route("**/api/overview?*", (r) =>
+      r.fulfill({
+        json: {
+          ...overview,
+          watchPending: [
+            {
+              name: "ghost",
+              state: "pending",
+              absentSince: seconds,
+              accreditedMs: 600_000,
+              thresholdMs: 1_800_000,
+            },
+          ],
+        },
+      }),
+    );
+    await page.route("**/api/deployments?*", (r) =>
+      r.fulfill({
+        json: {
+          host,
+          deployments: {
+            timestamp: seconds,
+            role: "instance",
+            available: true,
+            follower: {},
+            blocker: null,
+            history: [],
+            retained: [{ ...retained, at }],
+            journal: {
+              entries: [{ at, level: "info", unit: "u", message: "m" }],
+            },
+            degraded: [],
+          },
+        },
+      }),
+    );
+    await page.goto("/?view=maintenance&tab=status");
+    await expect(page.locator('[data-watch-row="ghost"] time')).toContainText(
+      "0:05:03",
+    );
+    await page.goto("/?view=maintenance&tab=deployments");
+    await expect(page.locator('[data-release="v9.0.0"]')).toContainText("0:05");
+    await expect(page.locator('[role="log"] time')).toHaveText("0:05:03");
+  });
 });

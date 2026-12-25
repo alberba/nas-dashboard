@@ -1,9 +1,6 @@
-import { submitLogin } from "./login";
 import { expect, test, type Cookie, type Page } from "@playwright/test";
 import { requiresVerificationForAction } from "../../src/lib/sensitive-actions";
-import { origin } from "./origin";
-const email = "ci@hub.invalid",
-  password = "Ci-only-password-not-used-in-production!";
+import { sharedSession } from "./login";
 
 const containers = [
   ["jellyfin", "running", "Up 2 hours (healthy)", false],
@@ -59,27 +56,8 @@ const overview = {
 let session: Cookie[] = [];
 
 test.describe.configure({ mode: "serial" });
-test.beforeAll(async ({ request, browser }) => {
-  const state = await (await request.get("/api/setup")).json();
-  if (state.required) {
-    const response = await request.post("/api/setup", {
-      headers: { Origin: origin },
-      data: { token: process.env.SETUP_TOKEN, name: "Test", email, password },
-    });
-    expect(response.status()).toBe(200);
-  }
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.route("**/api/overview?*", (route) =>
-    route.fulfill({ json: overview }),
-  );
-  await page.goto("/");
-  await page.getByLabel("Correo", { exact: true }).fill(email);
-  await page.getByLabel("Contraseña", { exact: true }).fill(password);
-  await submitLogin(page);
-  await expect(page.locator('[data-view="summary"]')).toBeVisible();
-  session = await context.cookies();
-  await context.close();
+test.beforeAll(async ({ request }) => {
+  session = await sharedSession(request);
 });
 
 async function signIn(page: Page) {
@@ -483,6 +461,12 @@ test("an absent name is pending for its host without Docker actions", async ({
   await expect(row).toBeVisible();
   await expect(row).toHaveAttribute("data-watch-state", "pending");
   await expect(row).toHaveAttribute("data-watch-since", String(absentSince));
+  // A phone hides the other columns: the row itself has to carry their values.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(row.locator("[data-watch-label]")).toBeHidden();
+  await expect(row.locator(".row-meta")).toBeVisible();
+  await expect(row.locator(".row-meta")).toContainText("10");
+  await page.setViewportSize({ width: 1280, height: 720 });
   await expect(row.locator("[data-action]")).toHaveCount(0);
   await expect(
     page.locator('[data-container="ghost"]'),
@@ -612,8 +596,12 @@ test("container row actions open the passkey dialog exactly for the protected on
       expect(sent[before].key).toMatch(/^[0-9a-f-]{36}$/);
       expect(sent[before].body).toEqual({ action, id: name.padEnd(64, "0") });
     } else {
-      await expect(page.locator("dialog[open]")).toBeVisible();
-      await expect(page.locator("dialog[data-sensitive-action]")).toHaveCount(0);
+      const dialog = page.locator("dialog[data-sensitive-action]");
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toHaveAttribute(
+        "data-verification-required",
+        "false",
+      );
       expect(sent).toHaveLength(before);
       await page.keyboard.press("Escape");
       await expect(page.locator("dialog[open]")).toHaveCount(0);
@@ -725,4 +713,94 @@ test("a container links to its page, shows its version and updates with warnings
   await dialog.locator('input[type="checkbox"]').check();
   await confirm.click();
   expect(sent).toEqual([{ action: "update-container", id: jellyfinId }]);
+});
+
+test("an uncertain update survives Docker recreating the container under a new id", async ({
+  page,
+}) => {
+  await signIn(page);
+  const ids = ["d".repeat(64), "e".repeat(64)];
+  let id = ids[0];
+  await page.unroute("**/api/overview?*");
+  await page.route("**/api/overview?*", (route) =>
+    route.fulfill({
+      json: {
+        ...overview,
+        latest: {
+          ...overview.latest,
+          containers: [{ ...containers[0], id }],
+        },
+      },
+    }),
+  );
+  await page.route("**/api/maintenance*", (route) =>
+    route.fulfill({
+      json: {
+        host: { id: "nas-home", name: "NAS-HOME", role: "instance" },
+        snapshot: {
+          timestamp: Math.floor(Date.now() / 1000),
+          role: "instance",
+          follower: {
+            available: true,
+            state: "idle",
+            installed: null,
+            pending: null,
+            failed: null,
+          },
+          security: { pins: [], pending: null, review: [] },
+          backup: { status: "ok", at: null },
+          disks: { available: false, devices: [] },
+          containers: {
+            available: true,
+            items: ids.map((item) => ({
+              id: item,
+              name: "jellyfin",
+              image: "jellyfin:latest",
+              version: "1",
+              tag: "latest",
+              url: null,
+              canUpdate: true,
+              updateAvailable: true,
+              checkedAt: 1,
+            })),
+          },
+          units: [],
+          failedUnits: { stack: [], other: [] },
+          reboot: { available: true, required: false },
+          docker: { available: false },
+          degraded: [],
+        },
+      },
+    }),
+  );
+  await page.route("**/api/verification", (route) =>
+    route.fulfill({ json: { method: "passkey", recent: true, reason: null } }),
+  );
+  let answer = () => {};
+  const gate = new Promise<void>((resolve) => (answer = resolve));
+  let sent = 0;
+  await page.route("**/api/action*", async (route) => {
+    sent++;
+    await gate;
+    await route.fulfill({ status: 502, json: { error: "sin confirmar" } });
+  });
+  await page.goto("/?view=maintenance&tab=status");
+  await mainContainer(page, "jellyfin").locator('[data-action="update"]').click();
+  const dialog = page.locator("dialog[data-sensitive-action]");
+  await dialog.locator('input[type="checkbox"]').check();
+  await dialog.locator("[data-confirm]").click();
+  await expect(dialog).toHaveAttribute("data-phase", "executing");
+
+  id = ids[1];
+  await expect(page.locator(`#container-${ids[1]}`)).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(dialog).toHaveAttribute("data-phase", "executing");
+  answer();
+  await expect(dialog).toHaveAttribute("data-phase", "pending");
+  await page.keyboard.press("Escape");
+  const row = mainContainer(page, "jellyfin");
+  await expect(row.locator("[data-update-pending]")).toBeVisible();
+  await expect(row.locator('[data-action="update"]')).toHaveCount(0);
+  expect(sent).toBe(1);
 });

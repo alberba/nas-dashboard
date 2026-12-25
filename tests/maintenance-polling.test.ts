@@ -3,6 +3,7 @@ import {
   startSnapshotPolling,
   type SnapshotState,
 } from "@/lib/maintenance-polling";
+import { SLOW_READ_TIMEOUT_MS } from "@/lib/visible-polling";
 
 const body = (timestamp: number) => ({
   host: { id: "nas", name: "NAS", role: "instance" },
@@ -103,6 +104,23 @@ describe("snapshot polling", () => {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(states).toHaveLength(0);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats an answer that never arrives as a failure and keeps polling", async () => {
+    const fetcher = vi.fn<typeof fetch>(
+      (_url, init) =>
+        new Promise((_, reject) =>
+          init?.signal?.addEventListener("abort", () =>
+            reject(new Error("abort")),
+          ),
+        ),
+    );
+    const { last, stop } = run(fetcher);
+    await vi.advanceTimersByTimeAsync(SLOW_READ_TIMEOUT_MS);
+    expect(last()).toMatchObject({ phase: "error" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    stop();
   });
 
   describe("a response the hub refused as too large", () => {

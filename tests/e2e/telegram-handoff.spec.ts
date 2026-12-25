@@ -7,10 +7,8 @@ import {
   type Page,
   type Request,
 } from "@playwright/test";
-import { submitLogin } from "./login";
+import { email, newSession, password, submitLogin } from "./login";
 
-const email = "ci@hub.invalid";
-const password = "Ci-only-password-not-used-in-production!";
 const host = "nas-home";
 const inspectPath = "**/api/telegram/intents/inspect";
 const executePath = "**/api/telegram/intents/execute";
@@ -86,16 +84,8 @@ async function clean() {
   await database.query(`DELETE FROM incidents WHERE key LIKE 'e2e-handoff-%'`);
 }
 
-test.beforeAll(async ({ request, baseURL, browser }) => {
-  test.setTimeout(90_000);
-  const state = await (await request.get("/api/setup")).json();
-  if (state.required) {
-    const response = await request.post("/api/setup", {
-      headers: { Origin: new URL(baseURL!).origin },
-      data: { token: process.env.SETUP_TOKEN, name: "Test", email, password },
-    });
-    expect(response.status()).toBe(200);
-  }
+test.beforeAll(async ({ request }) => {
+  session = await newSession(request);
   database = new Client({ connectionString: process.env.DATABASE_URL });
   await database.connect();
   const found = await database.query<{ id: string }>(
@@ -104,23 +94,6 @@ test.beforeAll(async ({ request, baseURL, browser }) => {
   );
   userId = found.rows[0].id;
   await clean();
-
-  // Earlier spec files may have spent the sign-in budget: wait it out.
-  const context = await browser.newContext({ baseURL });
-  for (let attempt = 0; ; attempt++) {
-    const response = await context.request.post("/api/auth/sign-in/email", {
-      headers: { Origin: new URL(baseURL!).origin },
-      data: { email, password },
-    });
-    if (response.status() !== 429 || attempt === 5) {
-      expect(response.status()).toBe(200);
-      break;
-    }
-    const wait = Number(response.headers()["x-retry-after"] ?? 10);
-    await new Promise((resolve) => setTimeout(resolve, (wait + 1) * 1000));
-  }
-  session = await context.cookies();
-  await context.close();
 });
 
 test.afterAll(async () => {

@@ -64,8 +64,7 @@ export async function runAgentAction({
       status: "unavailable",
       error: `${host.name} no está conectado. No se ha enviado la acción.`,
     };
-  const target =
-    "id" in body ? body.id : "path" in body ? body.path : host.name;
+  const target = "id" in body ? body.id : host.name;
   const inserted = await db
     .insert(operations)
     .values({
@@ -106,10 +105,9 @@ export async function runAgentAction({
       return { status: "requested", result };
     }
     if (
-      (body.action === "start" ||
-        body.action === "stop" ||
-        body.action === "restart") &&
-      "id" in body
+      body.action === "start" ||
+      body.action === "stop" ||
+      body.action === "restart"
     ) {
       const metrics = latest.data as Metrics;
       const container = metrics.containers.find((c) => c.id === body.id);
@@ -141,10 +139,7 @@ export async function runAgentAction({
       .update(operations)
       .set({
         status: "success",
-        detail:
-          body.action === "update-container"
-            ? "Contenedor actualizado: imagen descargada y servicio recreado."
-            : "Operación completada y comprobada.",
+        detail: "Contenedor actualizado: imagen descargada y servicio recreado.",
       })
       .where(eq(operations.id, operationId));
     return { status: "success", result };

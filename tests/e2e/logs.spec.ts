@@ -1,9 +1,6 @@
-import { submitLogin } from "./login";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Cookie, type Page } from "@playwright/test";
-import { origin } from "./origin";
-const email = "ci@hub.invalid",
-  password = "Ci-only-password-not-used-in-production!";
+import { sharedSession } from "./login";
 
 type HostFixture = {
   id: string;
@@ -155,25 +152,8 @@ const incremental = (seen: Seen): Reply =>
 
 let session: Cookie[] = [];
 test.describe.configure({ mode: "serial" });
-test.beforeAll(async ({ request, browser }) => {
-  const state = await (await request.get("/api/setup")).json();
-  if (state.required) {
-    const response = await request.post("/api/setup", {
-      headers: { Origin: origin },
-      data: { token: process.env.SETUP_TOKEN, name: "Test", email, password },
-    });
-    expect(response.status()).toBe(200);
-  }
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await serve(page, incremental);
-  await page.goto("/");
-  await page.getByLabel("Correo", { exact: true }).fill(email);
-  await page.getByLabel("Contraseña", { exact: true }).fill(password);
-  await submitLogin(page);
-  await expect(page.locator('[data-view="summary"]')).toBeVisible();
-  session = await context.cookies();
-  await context.close();
+test.beforeAll(async ({ request }) => {
+  session = await sharedSession(request);
 });
 
 async function open(
@@ -325,6 +305,24 @@ test("a failed read shows the reason and does not break the viewer", async ({
   await page.locator("[data-logs-refresh]").click();
   await expect(viewer(page).locator("[data-log-line]")).toHaveCount(3);
   await expect(page.locator("[data-logs] [role=alert]")).toHaveCount(0);
+});
+
+test("a malformed answer is rejected and not drawn", async ({ page }) => {
+  let malformed = true;
+  await open(page, (seen) => {
+    const answer = incremental(seen);
+    return malformed
+      ? { body: { ...(answer.body as object), lines: [{ message: "x" }] } }
+      : answer;
+  });
+  await logsButton(page, "jellyfin").click();
+  const logs = page.locator("[data-logs]");
+  await expect(logs).toHaveAttribute("data-phase", "error");
+  await expect(logs.locator("[role=alert]")).toBeVisible();
+  await expect(viewer(page).locator("[data-log-line]")).toHaveCount(0);
+  malformed = false;
+  await page.locator("[data-logs-refresh]").click();
+  await expect(viewer(page).locator("[data-log-line]")).toHaveCount(3);
 });
 
 test("changing host restarts the buffer and drops the old host's answer", async ({

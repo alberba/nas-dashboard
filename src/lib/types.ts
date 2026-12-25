@@ -194,22 +194,6 @@ export type Settings = {
   /** Optional so older rows and the previous binary keep working. */
   watch?: ContainerWatch;
 };
-export type FileEntry = {
-  name: string;
-  path: string;
-  directory: boolean;
-  symlink: boolean;
-  size: number;
-  modified: number;
-};
-export type TrashEntry = {
-  id: string;
-  root: "media" | "torrents";
-  name: string;
-  path: string;
-  deletedAt: number;
-  expiresAt: number;
-};
 /**
  * Delivery information that the hub is allowed to publish. The channel is the
  * public route (never an endpoint), and the reason belongs to a finite set so
@@ -349,8 +333,6 @@ export type Alert = {
   inhibited: Alert[] | null;
 };
 
-/** Pending absence rows of the selected host, never fabricated containers. */
-export type ContainerWatchView = ContainerWatchPending[];
 export type Operation = {
   id: string;
   hostId: string;
@@ -435,6 +417,8 @@ export type DeployRelease = {
 export type DeployContainer = RenovateContainer & {
   state: string;
   status: string;
+  oneShot: boolean;
+  exitCode: number | null;
 };
 export type DeployProgressPullRequest = RenovatePullRequest & {
   merged: boolean;
@@ -472,14 +456,6 @@ export type DeployProgressOverview = {
   snapshotAvailable: boolean;
   updates: DeployProgressUpdate[];
 };
-export type ContainerHistoryPoint = {
-  at: string;
-  cpu: number | null;
-  memory: number | null;
-  rx: number | null;
-  tx: number | null;
-};
-
 export type Overview = {
   host: HostInfo;
   hosts: HostStatus[];

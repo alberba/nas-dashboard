@@ -203,8 +203,15 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 /** SMART state of each disk. RAID takes a row only while an array fails. */
 export function DisksPanel({ raid = [] }: { raid?: RaidArray[] }) {
   const { snapshot, stale, phase } = useMaintenanceSnapshot();
-  const error = stale || phase === "error" ? "Sin actualizar" : "";
   const disks = snapshot?.disks;
+  const state =
+    phase !== "ready"
+      ? phase
+      : snapshot?.degraded.includes("disks")
+        ? "error"
+        : disks?.available
+          ? "ready"
+          : "empty";
   const labels = {
     ok: "Correcto",
     watch: "Vigilar",
@@ -219,10 +226,10 @@ export function DisksPanel({ raid = [] }: { raid?: RaidArray[] }) {
   } as const;
   return (
     <Panel title="Discos" id="smart-disks">
-      <div className={styles.disks} data-smart-disks="">
-        {error && (
+      <div className={styles.disks} data-smart-disks={state}>
+        {stale && (
           <p className={styles.line} role="status">
-            {error}
+            Sin actualizar
           </p>
         )}
         {raid.map((array) => {
@@ -241,7 +248,13 @@ export function DisksPanel({ raid = [] }: { raid?: RaidArray[] }) {
           );
         })}
         {!disks?.available ? (
-          <p className={styles.line}>Sin datos SMART</p>
+          <p className={styles.line} role="status">
+            {state === "loading"
+              ? "Cargando…"
+              : state === "error"
+                ? "No se han podido leer los discos"
+                : "Sin datos SMART"}
+          </p>
         ) : (
           disks.devices.map((d) => {
             const tone = tones[d.status];

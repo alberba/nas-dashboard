@@ -11,6 +11,7 @@ import type {
   PublicDeliveryState,
   Overview,
 } from "@/lib/types";
+import { clock, dateTime, dayClock } from "@/lib/format";
 import { Timeline } from "./timeline";
 import { TelegramHandoff } from "./telegram-handoff";
 import styles from "./alerts.module.css";
@@ -78,7 +79,7 @@ function DeliveryStatus({
 }
 
 function inventoryTime(value: number | null) {
-  return value === null ? "Sin inventario conocido" : new Date(value * 1000).toLocaleString("es");
+  return value === null ? "Sin inventario conocido" : dateTime(value * 1000);
 }
 
 function InventoryDetail({ alert }: { alert: Alert }) {
@@ -185,15 +186,6 @@ function InhibitedEpisodes({ alert }: { alert: Alert }) {
   );
 }
 
-/** Madrid wall clock of an instant, independent of the browser time zone. */
-function madridTime(value: string) {
-  return new Date(value).toLocaleTimeString("es", {
-    timeZone: "Europe/Madrid",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 /**
  * Current acknowledgement and silence of an open episode. A closed episode
  * keeps no controls and no state: after resolution the silence expires on its
@@ -221,13 +213,13 @@ function HubState({ alert }: { alert: Alert }) {
       {acknowledged && (
         <span
           data-ack-by={acknowledged.by ?? undefined}
-          title={new Date(acknowledged.at).toLocaleString("es")}
+          title={dateTime(acknowledged.at)}
         >
           Reconocida{actor}
         </span>
       )}
       {snooze && (
-        <span>Silenciada hasta {madridTime(snooze.until)}</span>
+        <span>Silenciada hasta {clock(snooze.until)}</span>
       )}
     </div>
   );
@@ -291,16 +283,6 @@ function HubControls({
       )}
     </div>
   );
-}
-
-/** Short date of an instant, e.g. «15 dic, 23:41». */
-function moment(value: string) {
-  return new Date(value).toLocaleString("es", {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 /** Actividad shows one host, so its name in every title is noise. */
@@ -397,8 +379,8 @@ function Episode({
         </summary>
         <div className={styles.more}>
           <p>
-            Desde {moment(alert.at)}
-            {alert.resolvedAt && ` hasta ${moment(alert.resolvedAt)}`}
+            Desde {dayClock(alert.at)}
+            {alert.resolvedAt && ` hasta ${dayClock(alert.resolvedAt)}`}
           </p>
           <InventoryDetail alert={alert} />
           <InhibitedEpisodes alert={alert} />
@@ -451,10 +433,9 @@ export function AlertsView({
   const rows = data.alerts.slice();
   if (incident && !rows.some((alert) => alert.id === incident.id))
     rows.unshift(incident);
-  const trueAbsence =
-    Boolean(requested) &&
-    incidentMissing &&
-    !rows.some((alert) => alert.id === requested);
+  const unlisted =
+    requested !== undefined && !rows.some((alert) => alert.id === requested);
+  const trueAbsence = unlisted && incidentMissing;
   const open = rows
     .filter((alert) => !alert.resolvedAt)
     .sort(
@@ -495,10 +476,13 @@ export function AlertsView({
           {open.map(episode)}
         </Panel>
       ) : (
-        <p className={`panel ${styles.calm}`} data-incidents="none">
-          <StatusDot tone={data.connected ? "gain" : "muted"} />
-          Sin incidencias abiertas
-        </p>
+        // A linked episode still unread or unreadable may be open.
+        (!unlisted || trueAbsence) && (
+          <p className={`panel ${styles.calm}`} data-incidents="none">
+            <StatusDot tone={data.connected ? "gain" : "muted"} />
+            Sin incidencias abiertas
+          </p>
+        )
       )}
       <Timeline
         data={data}

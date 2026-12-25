@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { DeploymentsRetained } from "@/lib/deployments";
 import { useHostScope } from "../host-context";
-import { useSensitiveAction } from "../sensitive-action/sensitive-action";
+import type { SensitiveActionRequest } from "../sensitive-action/sensitive-action";
 import styles from "./updates.module.css";
 
 /** Why a release has not been installed, for retained releases and blockers. */
@@ -18,10 +18,19 @@ export const releaseReasons: Record<string, string> = {
   "blocked-by-previous-release": "Bloqueada por la release anterior",
 };
 
-/** Asks for the settings a release needs; the values are written once and never read back. */
-export function ReleaseSettings({ release }: { release: DeploymentsRetained }) {
+/**
+ * Asks for the settings a release needs; the values are written once and never
+ * read back. The dialog belongs to the page: inside this form its own form
+ * would submit natively, and the release can leave the list while it is open.
+ */
+export function ReleaseSettings({
+  release,
+  request,
+}: {
+  release: DeploymentsRetained;
+  request: (action: SensitiveActionRequest) => void;
+}) {
   const { host, canMutate, withHost } = useHostScope();
-  const sensitive = useSensitiveAction();
   const [values, setValues] = useState<Record<string, string>>({});
   const [ack, setAck] = useState(false);
   const [result, setResult] = useState("");
@@ -31,7 +40,7 @@ export function ReleaseSettings({ release }: { release: DeploymentsRetained }) {
       data-release-settings={release.release}
       onSubmit={(e) => {
         e.preventDefault();
-        sensitive.request({
+        request({
           title: `Guardar ajustes de ${release.release}`,
           consequences: [
             {
@@ -54,7 +63,7 @@ export function ReleaseSettings({ release }: { release: DeploymentsRetained }) {
             ? "He leído los pasos manuales"
             : undefined,
           onSettled: (outcome) => {
-            setValues({});
+            if (outcome.status === "succeeded") setValues({});
             setResult(
               outcome.status === "pending"
                 ? "Pendiente de verificar"
@@ -105,7 +114,6 @@ export function ReleaseSettings({ release }: { release: DeploymentsRetained }) {
         Guardar ajustes
       </button>
       {result && <p role="status">{result}</p>}
-      {sensitive.dialog}
     </form>
   );
 }

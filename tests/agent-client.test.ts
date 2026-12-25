@@ -235,8 +235,8 @@ describe("agent client", () => {
     }
 
     it("picks the cap from the pathname and ignores the query", () => {
-      expect(responseLimitFor("/files?root=a&path=%2Flogs")).toBe(
-        AGENT_RESPONSE_LIMITS.files,
+      expect(responseLimitFor("/logs?id=a&since=%2Fmetrics")).toBe(
+        AGENT_RESPONSE_LIMITS.logs,
       );
       expect(responseLimitFor("/deployments?lines=100")).toBe(
         AGENT_RESPONSE_LIMITS.deployments,
@@ -244,16 +244,16 @@ describe("agent client", () => {
       expect(responseLimitFor("/anything-else")).toBe(
         AGENT_RESPONSE_LIMITS.other,
       );
-      expect(responseLimitFor("/files", { a: 1 })).toBe(post);
+      expect(responseLimitFor("/logs", { a: 1 })).toBe(post);
     });
 
     it("refuses a declared oversize without reading the stream", async () => {
-      const limit = AGENT_RESPONSE_LIMITS.trash;
+      const limit = AGENT_RESPONSE_LIMITS.metrics;
       const { probe, stream } = probeBody([new Uint8Array(8)]);
       stubBody(stream, {
         headers: { "Content-Length": String(limit + 1) },
       });
-      const error = await failure(nasForHost(nas, "/trash"));
+      const error = await failure(nasForHost(nas, "/metrics"));
       expect(error).toBeInstanceOf(NasInvalidResponse);
       if (!(error instanceof NasInvalidResponse))
         throw new Error("expected NasInvalidResponse");
@@ -263,14 +263,14 @@ describe("agent client", () => {
     });
 
     it("cuts an undeclared oversize while streaming and cancels the reader", async () => {
-      const limit = AGENT_RESPONSE_LIMITS.trash;
+      const limit = AGENT_RESPONSE_LIMITS.metrics;
       const size = 64 * 1024;
       const chunks = Array.from({ length: limit / size + 40 }, () =>
         new Uint8Array(size).fill(97),
       );
       const { probe, stream } = probeBody(chunks);
       stubBody(stream);
-      const error = await failure(nasForHost(nas, "/trash"));
+      const error = await failure(nasForHost(nas, "/metrics"));
       expect(error).toBeInstanceOf(NasInvalidResponse);
       if (!(error instanceof NasInvalidResponse))
         throw new Error("expected NasInvalidResponse");
@@ -332,12 +332,12 @@ describe("agent client", () => {
     });
 
     it("keeps the status of an oversized error answer as a rejection", async () => {
-      const limit = AGENT_RESPONSE_LIMITS.trash;
+      const limit = AGENT_RESPONSE_LIMITS.metrics;
       stubBody(probeBody([new Uint8Array(8)]).stream, {
         status: 502,
         headers: { "Content-Length": String(limit + 1) },
       });
-      const error = await failure(nasForHost(nas, "/trash"));
+      const error = await failure(nasForHost(nas, "/metrics"));
       expect(error).toBeInstanceOf(NasRejected);
       if (!(error instanceof NasRejected))
         throw new Error("expected NasRejected");
@@ -350,7 +350,7 @@ describe("agent client", () => {
         ).stream,
         { status: 500 },
       );
-      const streamed = await failure(nasForHost(nas, "/trash"));
+      const streamed = await failure(nasForHost(nas, "/metrics"));
       expect(streamed).toBeInstanceOf(NasRejected);
       if (!(streamed instanceof NasRejected))
         throw new Error("expected NasRejected");

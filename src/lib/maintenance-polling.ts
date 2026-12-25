@@ -1,4 +1,5 @@
 import type { MaintenanceResponse, MaintenanceSnapshot } from "./maintenance";
+import { SLOW_READ_TIMEOUT_MS } from "./visible-polling";
 
 export const SNAPSHOT_INTERVAL_MS = 60_000;
 
@@ -56,12 +57,14 @@ export function startSnapshotPolling({
   };
 
   async function load() {
-    controller = new AbortController();
+    const attempt = new AbortController();
+    controller = attempt;
+    const deadline = setTimeout(() => attempt.abort(), SLOW_READ_TIMEOUT_MS);
     let tooLarge = false;
     try {
       const response = await fetcher(url, {
         cache: "no-store",
-        signal: controller.signal,
+        signal: attempt.signal,
       });
       if (!response.ok) {
         // A refusal for size has a stable code; any other body is just a failure.
@@ -86,6 +89,8 @@ export function startSnapshotPolling({
           ? { phase: "ready", snapshot: current.snapshot, stale: true, tooLarge }
           : { phase: "error", snapshot: null, stale: false, tooLarge },
       );
+    } finally {
+      clearTimeout(deadline);
     }
     if (!stopped) timer = setTimeout(load, intervalMs);
   }

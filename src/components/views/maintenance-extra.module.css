@@ -148,6 +148,9 @@
   .containerTable {
     min-inline-size: 0;
   }
+  .watchTable :global(.name-cell) {
+    white-space: normal;
+  }
   .pill {
     display: none;
   }

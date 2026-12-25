@@ -42,8 +42,6 @@ import type { MeasureId } from "./routes";
 import { useHostRead } from "./use-host-read";
 import styles from "./resource-explorer.module.css";
 
-type Containers = { range: string; rows: ContainerRow[] };
-
 /**
  * Four measures: the chosen one is drawn large, next to the containers that
  * use it. One cursor moves the chart, the four figures and that list.
@@ -65,10 +63,13 @@ export function ResourceExplorer({
   onChoose: (measure: MeasureId) => void;
 }) {
   const { connected, settings } = data;
+  // The other pages read without history: meanwhile the last sample stands in.
+  const waiting = loading && !data.history.length;
   const points = useMemo(() => {
+    if (waiting) return withPresent([presentOnly(metrics)], metrics);
     const history = condense(data.history as Point[]);
     return connected ? withPresent(history, metrics) : history;
-  }, [data.history, metrics, connected]);
+  }, [data.history, metrics, connected, waiting]);
   /** View and pinned container, valid only for the measure they were set on. */
   const [picked, setPicked] = useState<{
     measure: MeasureId;
@@ -109,8 +110,9 @@ export function ResourceExplorer({
   }, [reading]);
 
   const shares = useMemo(
-    () => containerShares(chosen, rows, points, connected ? metrics : null),
-    [chosen, rows, points, metrics, connected],
+    () =>
+      containerShares(chosen, rows, points, metrics, connected || waiting),
+    [chosen, rows, points, metrics, connected, waiting],
   );
   const usual = useMemo(() => {
     if (range !== "24h" || !whole || !home?.day.length) return null;
@@ -288,16 +290,20 @@ export function ResourceExplorer({
 
 /** Rows of the chosen period; those of another period are never shown. */
 function useContainerRows(range: string) {
-  const { data } = useHostRead<{ history?: ContainerRow[] }>(
+  const { data, outdated } = useHostRead<{ history?: ContainerRow[] }>(
     `/api/containers-history?range=${range}`,
   );
-  const [held, setHeld] = useState<Containers>({ range, rows: [] });
-  const rows = data?.history;
-  if (rows && rows !== held.rows) setHeld({ range, rows });
-  return held.range === range ? held.rows : emptyRows;
+  return (!outdated && data?.history) || emptyRows;
 }
 const emptyRows: ContainerRow[] = [];
 const noPoints: Point[] = [];
+const presentOnly = ({ timestamp }: Metrics): Point => ({
+  at: new Date(timestamp * 1000).toISOString(),
+  cpu: null,
+  memory: null,
+  rx: null,
+  tx: null,
+});
 
 function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null);
@@ -490,6 +496,8 @@ function Plot({
         // After a tap the reading stays on screen.
         if (event.pointerType === "mouse") onCursor(null);
       }}
+      // The finger was scrolling the page, not reading the chart.
+      onPointerCancel={() => onCursor(null)}
       onBlur={() => onCursor(null)}
       onKeyDown={key}
     >

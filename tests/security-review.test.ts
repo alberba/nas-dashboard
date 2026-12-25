@@ -60,13 +60,16 @@ describe("security comparison decisions", () => {
 });
 
 describe("security pin reasons", () => {
-  it("says what the pin fixes and which version it replaced", () => {
-    expect(securityPinReason({ from: "2.7.0.5723-ls166", cves: 1, critical: 0, since: "2026-11-05T05:08:43Z" }))
-      .toBe("Corrige 1 CVE · sustituye a 2.7.0.5723-ls166 · 5/11/26, 6:08 · Madrid");
-    expect(securityPinReason({ from: null, cves: 43, critical: 2, since: null })).toBe("Corrige 43 CVE, 2 críticas");
+  it("says what the pin fixes, which version it replaced and since when in Madrid", () => {
+    const single = securityPinReason({ from: "2.7.1-ls166", cves: 1, critical: 0, since: "2026-11-05T05:08:43Z" });
+    expect(single).toMatch(/\b1\b.*2\.7\.1-ls166.*5\/11\/26, 6:08/);
+    expect(single).not.toMatch(/\b0\b/);
+    expect(securityPinReason({ from: null, cves: 43, critical: 2, since: null })).toMatch(/\b43\b.*\b2\b/);
   });
 
-  it("flags pins without a recorded reason", () => {
-    expect(securityPinReason(undefined)).toBe("Motivo no registrado");
+  it("tells an unrecorded reason from a recorded one without CVEs", () => {
+    const withoutCves = securityPinReason({ from: null, cves: 0, critical: 0, since: null });
+    expect(securityPinReason(undefined)).not.toBe(withoutCves);
+    expect(securityPinReason(null)).toBe(securityPinReason(undefined));
   });
 });

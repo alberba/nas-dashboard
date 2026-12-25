@@ -33,6 +33,13 @@ if (perf && !baseUrl)
 
 const SAMPLES = 500_000;
 const HOST = "nas-home";
+const REALISTIC_HOST = "realistic";
+/** About 450 ms today; decompressing each sample per column took 3 to 4 s. */
+const REALISTIC_BUDGET_MS = 1500;
+/** About 400 ms today; joining the series by container alone took 1.9 s. */
+const CONTAINERS_BUDGET_MS = 1000;
+/** About 10 s today; scanning the table for every batch took 180 s. */
+const PRUNE_BUDGET_MS = 60_000;
 const WARMUP = 5;
 const RUNS = 50;
 const BUDGET_MS = 150;
@@ -179,6 +186,72 @@ describe.skipIf(!perf)("presupuesto del overview con 500 000 muestras", () => {
     expect(result.n).toBeGreaterThanOrEqual(50);
   }, 300_000);
 
+  it("el overview de 24h con contenedores realistas no los relee por columna", async () => {
+    // Worst case: a visible tab for 24 h (one sample every 5 s) and 40
+    // containers, about 15 KB of JSON per sample.
+    await db.execute(sql`
+      INSERT INTO samples ("hostId", at, data)
+      SELECT ${REALISTIC_HOST}, (now() - make_interval(secs => g * 5 + 1))::timestamp,
+        jsonb_build_object(
+          'cpu', 20 + g % 13,
+          'memory', jsonb_build_object('used', 400 + g % 97, 'total', 1000,
+            'swap', jsonb_build_object('used', g % 11, 'total', 200)),
+          'network', jsonb_build_object('rx', 1000 + g % 53, 'tx', 500),
+          'io', jsonb_build_object('read', g % 41, 'write', g % 37,
+            'latency', jsonb_build_object('readMs', g % 7, 'writeMs', 2, 'utilization', 3)),
+          'load', jsonb_build_array(g % 5, 2, 3),
+          'disks', jsonb_build_array(jsonb_build_object('used', g % 9, 'total', 10)),
+          'containers', (
+            SELECT jsonb_agg(jsonb_build_object(
+              'id', md5(k::text) || md5((k + 1)::text), 'name', 'servicio-' || k,
+              'image', 'registry.invalid/servicio-' || k || ':latest',
+              'state', 'running', 'status', 'Up 3 days (healthy)',
+              'composeProject', 'media-stack', 'composeService', 'servicio-' || k,
+              'cpu', random() * 3, 'memory', 100000000 + ((g + k) % 33) * 4,
+              'network', jsonb_build_object('rx', random() * 61, 'tx', random() * 43)))
+            FROM generate_series(1, 40) k))
+      FROM generate_series(0, 17279) g`);
+    await db.execute(sql`ANALYZE samples`);
+    const durations: number[] = [];
+    try {
+      for (let index = 0; index < 7; index += 1) {
+        const started = performance.now();
+        const rows = await rollups.readHistory(db, REALISTIC_HOST, "24h");
+        durations.push(performance.now() - started);
+        expect(rows.filter((row) => row.cpu !== null).length).toBeGreaterThan(700);
+      }
+    } finally {
+      await db.execute(sql`DELETE FROM samples WHERE "hostId" = ${REALISTIC_HOST}`);
+    }
+    const median = percentile(durations, 0.5);
+    console.info(`Overview 24h, 40 contenedores: mediana ${median.toFixed(1)} ms`);
+    expect(median).toBeLessThan(REALISTIC_BUDGET_MS);
+  }, 300_000);
+
+  it("los contenedores de 30d no cruzan toda la serie", async () => {
+    await db.execute(sql`
+      INSERT INTO container_rollups ("hostId", container, bucket, n, cpu, memory, rx, tx)
+      SELECT ${REALISTIC_HOST}, 'servicio-' || k,
+        date_bin(interval '15 minutes', now()::timestamp, timestamp '2000-01-01') - make_interval(mins => 15 * g),
+        180, g % 13, 1000 + k, g % 61, g % 43
+      FROM generate_series(0, 2879) g, generate_series(1, 40) k`);
+    await db.execute(sql`ANALYZE container_rollups`);
+    const durations: number[] = [];
+    try {
+      for (let index = 0; index < 7; index += 1) {
+        const started = performance.now();
+        const rows = await rollups.readContainersHistory(db, REALISTIC_HOST, "30d");
+        durations.push(performance.now() - started);
+        expect(rows.filter((row) => row.cpu !== null).length).toBeGreaterThan(700 * 40);
+      }
+    } finally {
+      await db.execute(sql`DELETE FROM container_rollups WHERE "hostId" = ${REALISTIC_HOST}`);
+    }
+    const median = percentile(durations, 0.5);
+    console.info(`Contenedores 30d, 40 contenedores: mediana ${median.toFixed(1)} ms`);
+    expect(median).toBeLessThan(CONTAINERS_BUDGET_MS);
+  }, 300_000);
+
   it("la poda a 48 horas no cambia la serie de 24h", async () => {
     const count = async () =>
       Number(
@@ -196,9 +269,12 @@ describe.skipIf(!perf)("presupuesto del overview con 500 000 muestras", () => {
 
     const started = performance.now();
     const pruned = await rollups.pruneHistory(db, { budgetMs: 600_000 });
+    const elapsed = performance.now() - started;
     console.info(
-      `Poda: ${pruned.deleted} muestras en ${Math.round(performance.now() - started)} ms, agotada ${pruned.exhausted}`,
+      `Poda: ${pruned.deleted} muestras en ${Math.round(elapsed)} ms, agotada ${pruned.exhausted}`,
     );
+    expect(pruned.exhausted).toBe(true);
+    expect(elapsed).toBeLessThan(PRUNE_BUDGET_MS);
 
     const after = await rollups.readHistory(db, HOST, "24h");
     expect(await count()).toBeLessThan(rowsBefore);

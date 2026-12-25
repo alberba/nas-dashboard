@@ -30,6 +30,8 @@ export type HostScope = {
   canMutate: boolean;
   /** Only `instance` hosts can be rebooted from the hub. */
   canReboot: boolean;
+  /** The hub has the address and key of Jellyfin. */
+  jellyfin: boolean;
   withHost: (path: string) => string;
 };
 

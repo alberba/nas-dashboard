@@ -6,6 +6,7 @@ import type {
   DeploymentsRetained,
   DeploymentsSnapshot,
 } from "@/lib/deployments";
+import { clockSeconds, dayClock } from "@/lib/format";
 import { stepLabels } from "@/lib/maintenance-ui";
 import { statusCells, type FollowerCell } from "@/lib/maintenance-status";
 import type {
@@ -16,7 +17,10 @@ import type {
 import { updatesView } from "@/lib/updates-view";
 import { elapsed } from "../home/attention-items";
 import { useHostScope } from "../host-context";
-import { useSensitiveAction } from "../sensitive-action/sensitive-action";
+import {
+  useSensitiveAction,
+  type SensitiveActionRequest,
+} from "../sensitive-action/sensitive-action";
 import { Panel, StatusDot, type Tone } from "../ui";
 import { useNow } from "../use-now";
 import { commandConsequence } from "./maintenance-extras";
@@ -34,18 +38,39 @@ import { useRenovate } from "./use-renovate";
 import styles from "./updates.module.css";
 
 const refresh = () => window.dispatchEvent(new Event("maintenance-refresh"));
-const moment = (iso: string | null) =>
-  iso
-    ? new Date(iso).toLocaleString("es", {
-        day: "numeric",
-        month: "short",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : "—";
+const moment = (iso: string | null) => (iso ? dayClock(iso) : "—");
+type Request = (action: SensitiveActionRequest) => void;
+type MergeOutcome = "merged" | "pending";
+const mergeStates: Record<MergeOutcome, { state: string; tone: Tone }> = {
+  merged: { state: "Fusionada", tone: "accent" },
+  pending: { state: "Pendiente de verificar", tone: "peach" },
+};
+type DeployMark = { release: string | null; nextRun: string | null };
+/** What was sent from here to one host. It outlives the page, so leaving does not offer it again. */
+export type SentUpdates = {
+  /**
+   * By number and head SHA: the list is only read once a minute, and a new head
+   * means the earlier merge did not go through.
+   */
+  merges: Record<string, MergeOutcome>;
+  /**
+   * What the host reported when a deployment was left uncertain. It is offered
+   * again once the host shows a newer release or a later check.
+   */
+  deployPending: DeployMark | null;
+};
+export const nothingSent: SentUpdates = { merges: {}, deployPending: null };
+type OnSent = (change: (old: SentUpdates) => SentUpdates) => void;
+const mergeId = (pr: RenovatePullRequest) => `${pr.number}:${pr.headSha}`;
 
 /** What is installed, what waits for a decision, what moves alone and what happened. */
-export function Updates() {
+export function Updates({
+  sent,
+  onSent,
+}: {
+  sent: SentUpdates;
+  onSent: OnSent;
+}) {
   const maintenance = useMaintenanceSnapshot();
   const { data, error } = useHostRead<DeploymentsResponse>(
     "/api/deployments?lines=200",
@@ -53,6 +78,23 @@ export function Updates() {
   const { data: progress, error: progressError } =
     useHostRead<DeployProgressOverview>("/api/renovate/progress");
   const renovate = useRenovate();
+  // One dialog for every row: a refresh can move or drop the row that opened it.
+  const sensitive = useSensitiveAction();
+  const pullRequest = (pr: RenovatePullRequest, automatic = false) => (
+    <PullRequest
+      key={pr.number}
+      pr={pr}
+      automatic={automatic}
+      outcome={sent.merges[mergeId(pr)]}
+      onOutcome={(outcome) =>
+        onSent((old) => ({
+          ...old,
+          merges: { ...old.merges, [mergeId(pr)]: outcome },
+        }))
+      }
+      request={sensitive.request}
+    />
+  );
   const deployments = data?.deployments ?? null;
   const view = updatesView({
     deployments: { snapshot: deployments, failed: !!error },
@@ -62,7 +104,13 @@ export function Updates() {
   });
   return (
     <div className="page-stack" data-updates={view.decisions}>
-      <Installed deployments={deployments} />
+      <Installed
+        deployments={deployments}
+        pending={sent.deployPending}
+        onPending={(deployPending) =>
+          onSent((old) => ({ ...old, deployPending }))
+        }
+      />
       <SnapshotNote />
       {view.decisions === "none" ? (
         <p className={`panel ${styles.calm}`}>
@@ -102,11 +150,13 @@ export function Updates() {
           )}
           <SecurityNotes state={maintenance} />
           {view.retained.map((release) => (
-            <RetainedRelease key={release.release} release={release} />
+            <RetainedRelease
+              key={release.release}
+              release={release}
+              request={sensitive.request}
+            />
           ))}
-          {view.waiting.map((pr) => (
-            <PullRequest key={pr.number} pr={pr} />
-          ))}
+          {view.waiting.map((pr) => pullRequest(pr))}
           {view.reviews.map(({ name, review }) => (
             <SecurityDecision key={name} name={name} review={review} />
           ))}
@@ -124,13 +174,12 @@ export function Updates() {
           {view.running.map((update) => (
             <RunningUpdate key={update.number} update={update} />
           ))}
-          {view.automatic.map((pr) => (
-            <PullRequest key={pr.number} pr={pr} automatic />
-          ))}
+          {view.automatic.map((pr) => pullRequest(pr, true))}
         </Panel>
       )}
       <History deployments={deployments} failed={!!error} />
       <SecurityPins />
+      {sensitive.dialog}
     </div>
   );
 }
@@ -177,17 +226,29 @@ function followerLine(
 
 function Installed({
   deployments,
+  pending: sent,
+  onPending,
 }: {
   deployments: DeploymentsSnapshot | null;
+  pending: DeployMark | null;
+  onPending: (pending: DeployMark | null) => void;
 }) {
   const { phase, snapshot } = useMaintenanceSnapshot();
   const scope = useHostScope();
   const sensitive = useSensitiveAction();
   const now = useNow();
-  const [result, setResult] = useState("");
+  const [launched, setLaunched] = useState(false);
   const cells = snapshot ? statusCells(snapshot) : null;
   const installed = cells?.release;
   const follower = cells && followerLine(cells.follower, now);
+  const mark: DeployMark = {
+    release: installed?.release ?? null,
+    nextRun: cells?.follower.nextRun ?? null,
+  };
+  // A missing value proves nothing: the timer has no next run while it works.
+  const moved = (key: keyof DeployMark) =>
+    !!sent?.[key] && !!mark[key] && sent[key] !== mark[key];
+  const pending = !!sent && !moved("release") && !moved("nextRun");
   const blocker = deployments?.blocker;
   // A release that lacks settings already has its own row with the form.
   const blocked = blocker && blocker.code !== "missing-configuration";
@@ -216,14 +277,20 @@ function Installed({
               {follower.text}
             </span>
           )}
-          {result && <span role="status">{result}</span>}
+          {(launched || pending) && (
+            <span role="status">
+              {pending
+                ? "despliegue pendiente de verificar"
+                : "despliegue lanzado"}
+            </span>
+          )}
         </p>
       </div>
       <button
         type="button"
         className="secondary"
         data-host-command="deploy-now"
-        disabled={!scope.canMutate}
+        disabled={!scope.canMutate || pending}
         onClick={() =>
           sensitive.request({
             title: "Desplegar ahora",
@@ -232,13 +299,8 @@ function Installed({
             endpoint: scope.withHost("/api/host-command"),
             body: { command: "deploy-now" },
             onSettled: (outcome) => {
-              setResult(
-                outcome.status === "succeeded"
-                  ? "despliegue lanzado"
-                  : outcome.status === "pending"
-                    ? "despliegue pendiente de verificar"
-                    : "",
-              );
+              setLaunched(outcome.status === "succeeded");
+              onPending(outcome.status === "pending" ? mark : null);
               refresh();
             },
           })
@@ -270,7 +332,13 @@ function Installed({
   );
 }
 
-function RetainedRelease({ release }: { release: DeploymentsRetained }) {
+function RetainedRelease({
+  release,
+  request,
+}: {
+  release: DeploymentsRetained;
+  request: Request;
+}) {
   return (
     <UpdateRow
       name={release.release}
@@ -298,7 +366,7 @@ function RetainedRelease({ release }: { release: DeploymentsRetained }) {
           ))}
         </ol>
       )}
-      <ReleaseSettings release={release} />
+      <ReleaseSettings release={release} request={request} />
     </UpdateRow>
   );
 }
@@ -328,15 +396,20 @@ function pullRequestState(
 /** A proposed update. One that merges alone keeps its button inside the detail. */
 function PullRequest({
   pr,
-  automatic = false,
+  automatic,
+  outcome,
+  onOutcome,
+  request,
 }: {
   pr: RenovatePullRequest;
-  automatic?: boolean;
+  automatic: boolean;
+  outcome?: MergeOutcome;
+  onOutcome: (outcome: MergeOutcome) => void;
+  request: Request;
 }) {
   const scope = useHostScope();
-  const sensitive = useSensitiveAction();
   const [deployNow, setDeployNow] = useState(false);
-  const ready = pr.ci === "success" && !pr.draft;
+  const ready = pr.ci === "success" && !pr.draft && !outcome;
   const merge = ready && (
     <button
       type="button"
@@ -344,7 +417,7 @@ function PullRequest({
       data-merge-pr={pr.number}
       disabled={!scope.canMutate}
       onClick={() =>
-        sensitive.request({
+        request({
           title: `Fusionar PR #${pr.number}`,
           description: pr.title,
           consequences: [
@@ -376,7 +449,11 @@ function PullRequest({
           confirmLabel: "Fusionar",
           endpoint: scope.withHost("/api/renovate/merge"),
           body: { number: pr.number, headSha: pr.headSha, deployNow },
-          onSettled: refresh,
+          onSettled: ({ status }) => {
+            if (status !== "failed")
+              onOutcome(status === "pending" ? "pending" : "merged");
+            refresh();
+          },
         })
       }
     >
@@ -384,37 +461,35 @@ function PullRequest({
     </button>
   );
   return (
-    <>
-      <UpdateRow
-        name={services(pr)}
-        change={change(pr)}
-        {...pullRequestState(pr, automatic)}
-        action={!automatic && merge}
-        data-renovate-pr={pr.number}
-        data-type={pr.type}
-        data-ci={pr.ci}
-        data-automatic={automatic || undefined}
-        data-requires-worker={pr.requiresWorker || undefined}
-      >
-        {pr.requiresWorker && (
-          <p>El Worker de Tdarr tiene que quedar en la misma versión.</p>
-        )}
-        {ready && (
-          <label className={styles.check}>
-            <input
-              type="checkbox"
-              checked={deployNow}
-              onChange={(event) => setDeployNow(event.target.checked)}
-              disabled={!scope.canMutate}
-            />
-            Desplegar al fusionar
-          </label>
-        )}
-        {automatic && merge}
-        <PullRequestLink {...pr} />
-      </UpdateRow>
-      {sensitive.dialog}
-    </>
+    <UpdateRow
+      name={services(pr)}
+      change={change(pr)}
+      {...(outcome ? mergeStates[outcome] : pullRequestState(pr, automatic))}
+      action={!automatic && merge}
+      data-renovate-pr={pr.number}
+      data-type={pr.type}
+      data-ci={pr.ci}
+      data-merge={outcome}
+      data-automatic={automatic || undefined}
+      data-requires-worker={pr.requiresWorker || undefined}
+    >
+      {pr.requiresWorker && (
+        <p>El Worker de Tdarr tiene que quedar en la misma versión.</p>
+      )}
+      {ready && (
+        <label className={styles.check}>
+          <input
+            type="checkbox"
+            checked={deployNow}
+            onChange={(event) => setDeployNow(event.target.checked)}
+            disabled={!scope.canMutate}
+          />
+          Desplegar al fusionar
+        </label>
+      )}
+      {automatic && merge}
+      <PullRequestLink {...pr} />
+    </UpdateRow>
   );
 }
 
@@ -538,7 +613,7 @@ function History({
                       : undefined
                 }
               >
-                <time>{new Date(entry.at).toLocaleTimeString("es")}</time>{" "}
+                <time>{clockSeconds(entry.at)}</time>{" "}
                 {entry.unit} · {entry.message}
               </p>
             ))}

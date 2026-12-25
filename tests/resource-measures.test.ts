@@ -78,7 +78,8 @@ describe("containerShares", () => {
         row(points[2].at, "heavy", 6),
       ],
       points,
-      null,
+      { ...metricsSnapshot(), cpuCores: [1] },
+      false,
     );
     expect(shares).toEqual([
       { name: "heavy", values: [20, null, 6] },
@@ -100,6 +101,18 @@ describe("containerShares", () => {
       metrics,
     );
     expect(heavy).toEqual({ name: "heavy", values: [10, null, 25] });
+  });
+
+  it("keeps counting every thread without connection, and leaves the present empty", () => {
+    const base = metricsSnapshot();
+    const metrics = {
+      ...base,
+      cpuCores: [1, 2, 3, 4],
+      containers: [{ ...base.containers[0], name: "heavy", state: "running", cpu: 100 }],
+    };
+    expect(
+      containerShares("cpu", [row(points[0].at, "heavy", 40)], points, metrics, false),
+    ).toEqual([{ name: "heavy", values: [10, null, null] }]);
   });
 
   it("has nobody to name for the disks", () => {

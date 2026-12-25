@@ -1,4 +1,5 @@
 import { bytes } from "@/lib/format";
+import { HUB_TIME_ZONE } from "@/lib/madrid-day";
 import type { Metrics, Overview } from "@/lib/types";
 import { rateFigure, wholePercent } from "../home/resource-chart";
 import type { MeasureId } from "./routes";
@@ -192,14 +193,16 @@ export function containerShares(
   id: MeasureId,
   rows: ContainerRow[],
   points: Point[],
-  metrics: Metrics | null,
+  metrics: Metrics,
+  /** Whether the last bucket is the present; without connection it is not. */
+  live = true,
 ): Share[] {
   const containers = measures.find((measure) => measure.id === id)?.containers;
   if (!containers || !points.length) return [];
   const { of } = containers;
   const threads =
     id === "cpu"
-      ? metrics?.cpuCores?.length || metrics?.system?.threads || 1
+      ? metrics.cpuCores?.length || metrics.system?.threads || 1
       : 1;
   const read = (row: Omit<ContainerRow, "at" | "container">) => {
     const value = of(row);
@@ -230,7 +233,9 @@ export function containerShares(
     values[at] = ((values[at] ?? 0) * count + value) / (count + 1);
     counts.set(key, count + 1);
   }
-  for (const { name, state, cpu, memory, network } of metrics?.containers ?? []) {
+  for (const { name, state, cpu, memory, network } of live
+    ? (metrics.containers ?? [])
+    : []) {
     if (state !== "running") continue;
     const value = read({
       cpu,
@@ -277,7 +282,7 @@ export function ceiling(kind: Kind, peak: number) {
   return (step ?? 10) * power * base;
 }
 
-const timeZone = "Europe/Madrid";
+const timeZone = HUB_TIME_ZONE;
 const isDay = (range: string) => ["1h", "6h", "24h"].includes(range);
 
 /** The instant of a bucket; `long` is for reading it, short for the axis. */

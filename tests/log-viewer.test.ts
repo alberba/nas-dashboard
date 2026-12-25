@@ -6,7 +6,8 @@ import {
   logsRequestPath,
   logsText,
 } from "@/lib/log-viewer";
-import type { LogLine } from "@/lib/logs";
+import { isLogsRead, MAX_LOG_LINES, type LogLine } from "@/lib/log-response";
+import { logsResponseSchema } from "@/lib/logs";
 
 const line = (message: string, at: string | null = null): LogLine => ({
   stream: "stdout",
@@ -92,5 +93,29 @@ describe("logsText", () => {
       "tty output",
       "",
     ]);
+  });
+});
+
+describe("isLogsRead", () => {
+  const valid = { lines: [line("a"), line("b", "x")], cursor: null, truncated: false };
+  const cases: [string, unknown, boolean][] = [
+    ["a read", valid, true],
+    ["a cursor", { ...valid, cursor: "2026-11-13T10:00:00Z#1" }, true],
+    ["the line limit", { ...valid, lines: Array(MAX_LOG_LINES).fill(line("a")) }, true],
+    ["nothing", null, false],
+    ["a list", [], false],
+    ["no lines", { ...valid, lines: undefined }, false],
+    ["too many lines", { ...valid, lines: Array(MAX_LOG_LINES + 1).fill(line("a")) }, false],
+    ["an empty line entry", { ...valid, lines: [null] }, false],
+    ["an unknown stream", { ...valid, lines: [{ ...line("a"), stream: "stdin" }] }, false],
+    ["a line without time", { ...valid, lines: [{ stream: "stdout", message: "a" }] }, false],
+    ["a message that is not text", { ...valid, lines: [{ ...line("a"), message: 1 }] }, false],
+    ["no cursor", { ...valid, cursor: undefined }, false],
+    ["a truncated that is not boolean", { ...valid, truncated: "no" }, false],
+  ];
+
+  it.each(cases)("agrees with the server's schema on %s", (_name, body, expected) => {
+    expect(isLogsRead(body)).toBe(expected);
+    expect(logsResponseSchema.omit({ id: true }).safeParse(body).success).toBe(expected);
   });
 });

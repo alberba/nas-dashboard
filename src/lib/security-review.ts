@@ -1,3 +1,4 @@
+import { shortDateTime } from "./format";
 import type { MaintenancePinReason, MaintenanceReview } from "./maintenance";
 
 const reasons = {
@@ -55,6 +56,6 @@ export function securityPinReason(reason: MaintenancePinReason | null | undefine
 
 export function maintenanceDate(value: string | null) {
   return value
-    ? new Date(value).toLocaleString("es", { timeZone: "Europe/Madrid", dateStyle: "short", timeStyle: "short" }) + " · Madrid"
+    ? `${shortDateTime(value)} · Madrid`
     : "Fecha no disponible";
 }

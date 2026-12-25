@@ -11,6 +11,7 @@ import {
   Activity,
   Bell,
   Box,
+  Clapperboard,
   House,
   Play,
   Search,
@@ -26,7 +27,11 @@ import {
 import type { Container } from "@/lib/types";
 import type { HostCommand } from "@/lib/host-command-contract";
 import { useHostScope } from "./host-context";
-import { sendHostCommand } from "@/lib/host-command-client";
+import {
+  commandAvailable,
+  healthFailures,
+  sendHostCommand,
+} from "@/lib/host-command-client";
 import { requiresVerificationForCommand } from "@/lib/sensitive-actions";
 import { useSensitiveAction } from "./sensitive-action/sensitive-action";
 import { StatusDot } from "./ui";
@@ -52,6 +57,7 @@ const troubles: Partial<Record<ServiceStatus, string>> = {
 const pages: { view: View; label: string; icon: ReactNode }[] = [
   { view: "summary", label: "Inicio", icon: <House /> },
   { view: "resources", label: "Recursos", icon: <Activity /> },
+  { view: "jellyfin", label: "Jellyfin", icon: <Clapperboard /> },
   { view: "maintenance", label: "Mantenimiento", icon: <Wrench /> },
   { view: "alerts", label: "Actividad", icon: <Bell /> },
   { view: "settings", label: "Ajustes", icon: <Settings2 /> },
@@ -77,6 +83,14 @@ type Item = {
   data?: Record<`data-${string}`, string>;
 };
 
+/** Opens the section that holds a container's row and brings the row into view. */
+function revealContainer(id: string) {
+  const row = document.getElementById(`container-${id}`);
+  const section = row?.closest("details");
+  if (section) section.open = true;
+  row?.scrollIntoView({ block: "center" });
+}
+
 /** Ctrl K: the applications, and everything else of the hub by its name. */
 export function CommandSearch({
   appDomain,
@@ -92,7 +106,7 @@ export function CommandSearch({
   containers: Container[];
   onContainer: (id: string) => void;
   onView: (view: View) => void;
-  onNotice?: (text: string) => void;
+  onNotice?: (text: string, tone: "gain" | "peach" | "loss") => void;
 }) {
   const scope = useHostScope();
   const sensitive = useSensitiveAction();
@@ -113,7 +127,8 @@ export function CommandSearch({
   const runRef = useRef<(command: HostCommand) => void>(() => {});
   useEffect(() => {
     runRef.current = (command) => {
-      if (!scope.canMutate) return;
+      if (!scope.canMutate || !commandAvailable(command, scope.host?.role))
+        return;
       close();
       const endpoint = scope.withHost("/api/host-command");
       if (!requiresVerificationForCommand(command)) {
@@ -121,17 +136,22 @@ export function CommandSearch({
         void sendHostCommand(endpoint, command)
           .then(({ ok, data }) => {
             const error = (data as { error?: unknown } | null)?.error;
+            const failures = ok ? healthFailures(data) : [];
             onNotice?.(
-              ok
-                ? `${commandLabels[command]}: completada.`
-                : typeof error === "string"
-                  ? error
-                  : `${commandLabels[command]}: no se pudo completar.`,
+              failures.length
+                ? `${commandLabels[command]}: ${failures.join(" · ")}.`
+                : ok
+                  ? `${commandLabels[command]}: completada.`
+                  : typeof error === "string"
+                    ? error
+                    : `${commandLabels[command]}: no se pudo completar.`,
+              ok && !failures.length ? "gain" : "loss",
             );
           })
           .catch(() =>
             onNotice?.(
               `${commandLabels[command]}: pendiente de verificar. Comprueba el host antes de otra acción.`,
+              "peach",
             ),
           )
           .finally(() =>
@@ -141,6 +161,7 @@ export function CommandSearch({
       }
       sensitive.request({
         title: commandLabels[command],
+        description: scope.host?.name,
         consequences: [commandConsequence(command)],
         confirmLabel: "Confirmar",
         endpoint,
@@ -196,11 +217,7 @@ export function CommandSearch({
     };
   });
   const commands: Item[] = (Object.keys(commandLabels) as HostCommand[])
-    .filter(
-      (command) =>
-        scope.host?.role === "instance" ||
-        !["backup-now", "reconnect-apps"].includes(command),
-    )
+    .filter((command) => commandAvailable(command, scope.host?.role))
     .map((command) => ({
       id: command,
       label: commandLabels[command],
@@ -225,7 +242,9 @@ export function CommandSearch({
       ),
       href,
     })),
-    ...pages.map(({ view, label, icon }) => ({
+    ...pages
+      .filter(({ view }) => scope.jellyfin || view !== "jellyfin")
+      .map(({ view, label, icon }) => ({
       id: `view-${view}`,
       label,
       icon,
@@ -245,6 +264,8 @@ export function CommandSearch({
       run: () => {
         close();
         onContainer(id);
+        // The view with the row is on screen by the next frame.
+        requestAnimationFrame(() => revealContainer(id));
       },
       data: { "data-search-container": id } as const,
     })),

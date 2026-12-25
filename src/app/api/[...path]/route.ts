@@ -33,7 +33,7 @@ import {
   handleVerificationStatus,
 } from "@/lib/verification-api";
 import { publicOperation, removeContainer } from "@/lib/lifecycle";
-import { verificationStore } from "@/lib/verification";
+import { hasPasskey, verificationStore } from "@/lib/verification";
 import {
   nasForHost,
   NasInvalidResponse,
@@ -76,6 +76,14 @@ import {
   readHistory,
 } from "@/lib/history-rollups";
 import { readHome } from "@/lib/home-store";
+import { jellyfinUsage } from "@/lib/jellyfin/usage";
+import { handleJellyfinAdditions } from "@/lib/jellyfin/additions";
+import { handleJellyfinErrors } from "@/lib/jellyfin/errors";
+import { handleJellyfinImage } from "@/lib/jellyfin/image";
+import { handleIncoming } from "@/lib/jellyfin/incoming";
+import { handleIncomingImage } from "@/lib/jellyfin/incoming-image";
+import { handleJellyfinLibrary } from "@/lib/jellyfin/library";
+import { handleJellyfinSessions } from "@/lib/jellyfin/sessions";
 import { deployProgressForHost } from "@/lib/deploy-progress";
 import { mergeRenovatePullRequest } from "@/lib/renovate-merge";
 import type { Metrics, RenovateContainer, Settings } from "@/lib/types";
@@ -204,10 +212,11 @@ async function handle(
       return methodNotAllowed(verdict);
 
     if (route === "verification" && !mutation)
-      return handleVerificationStatus({
+      return await handleVerificationStatus({
         request,
         session: current,
         store: verificationStore,
+        hasPasskey,
       });
     if (route === "verification/password" && request.method === "POST")
       // `await` keeps a rethrown BodyTooLarge inside this try, so it reaches
@@ -217,6 +226,7 @@ async function handle(
         session: current,
         store: verificationStore,
         verifyPassword: (input) => auth.api.verifyPassword(input),
+        hasPasskey,
       });
     if (route === "containers/remove" && request.method === "POST") {
       const removed = await removeContainer({
@@ -400,6 +410,13 @@ async function handle(
         hosts: getHosts(),
       });
     }
+    if (route === "jellyfin/sessions") return await handleJellyfinSessions(request);
+    if (route === "jellyfin/additions") return await handleJellyfinAdditions(request);
+    if (route === "jellyfin/image") return await handleJellyfinImage(request);
+    if (route === "jellyfin/incoming") return await handleIncoming();
+    if (route === "jellyfin/incoming-image") return await handleIncomingImage(request);
+    if (route === "jellyfin/errors") return await handleJellyfinErrors();
+    if (route === "jellyfin/library") return await handleJellyfinLibrary();
     if (route === "renovate" && !mutation) {
       const config = githubConfig();
       if (!config)
@@ -490,8 +507,10 @@ async function handle(
       const range = z
         .enum(["1h", "6h", "24h", "7d", "30d"])
         .catch("1h")
+        .nullable()
         .parse(request.nextUrl.searchParams.get("range"));
-      const history = await readHistory(db, host.id, range);
+      // Only the view that draws the history asks for it.
+      const history = range ? await readHistory(db, host.id, range) : [];
       const statuses = await hostStatuses(hosts);
       const settings = await getSettings(host.id);
       // The digest belongs to the hub, not to the selected host: the same
@@ -530,6 +549,7 @@ async function handle(
       );
       return json(await readHome(db, host.id, await getSettings(host.id)));
     }
+    if (route === "jellyfin/usage" && !mutation) return await jellyfinUsage(db);
     if (route === "container-history" && !mutation) {
       const hosts = getHosts();
       const host = resolveHost(
@@ -669,32 +689,6 @@ async function handle(
             502,
           );
       }
-    }
-    if (route === "files" && !mutation) {
-      const host = resolveHost(
-        getHosts(),
-        request.nextUrl.searchParams.get("host"),
-      );
-      const root = z
-        .enum(["media", "torrents"])
-        .parse(request.nextUrl.searchParams.get("root") ?? "media");
-      const path = z
-        .string()
-        .max(2048)
-        .parse(request.nextUrl.searchParams.get("path") ?? "");
-      return json(
-        await nasForHost(
-          host,
-          `/files?root=${root}&path=${encodeURIComponent(path)}`,
-        ),
-      );
-    }
-    if (route === "trash" && !mutation) {
-      const host = resolveHost(
-        getHosts(),
-        request.nextUrl.searchParams.get("host"),
-      );
-      return json(await nasForHost(host, "/trash"));
     }
     if (route === "logs" && !mutation) {
       const host = resolveHost(

@@ -10,6 +10,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { resetGithubCaches } from "@/lib/github";
 import type { Container } from "@/lib/types";
 import {
   createTestDatabase,
@@ -40,6 +41,8 @@ type GithubCheckRun = {
   status: string;
   conclusion: string | null;
   name: string;
+  id?: number;
+  check_suite?: { id: number };
 };
 
 type GithubFixture = {
@@ -557,6 +560,7 @@ describe.skipIf(!baseUrl)("Renovate pull request API", () => {
   beforeEach(async () => {
     await db.delete(tables.samples);
     github.reset();
+    resetGithubCaches();
     await db.insert(tables.samples).values([
       {
         hostId: "nas-home",
@@ -743,6 +747,66 @@ describe.skipIf(!baseUrl)("Renovate pull request API", () => {
     expect((byNumber.get(89) as { type: string }).type).toBe("patch");
     expect((byNumber.get(88) as { draft: boolean }).draft).toBe(false);
     expect((byNumber.get(90) as { automerge: boolean }).automerge).toBe(true);
+  });
+
+  it.each([
+    ["a failed suite next to a green one", [10, "failure"], [20, "success"], "failure"],
+    ["a running suite next to a green one", [10, null], [20, "success"], "pending"],
+    ["a re-run inside the same suite", [10, "failure"], [10, "success"], "success"],
+  ] as const)("reads the CI of %s", async (_, first, second, expected) => {
+    github.fixture.checks["a".repeat(40)] = [first, second].map(
+      ([suite, conclusion], index) => ({
+        id: index + 1,
+        name: "validate",
+        status: conclusion ? "completed" : "in_progress",
+        conclusion,
+        check_suite: { id: suite },
+      }),
+    );
+
+    const payload = await (await api("/api/renovate")).json();
+
+    expect(
+      payload.prs.find((pr: { number: number }) => pr.number === 88).ci,
+    ).toBe(expected);
+  });
+
+  it("joins simultaneous reads and reuses them for the next one", async () => {
+    await Promise.all([api("/api/renovate"), api("/api/renovate")]);
+    await api("/api/renovate");
+
+    const paths = github.requests.map((entry) => entry.path);
+    expect(paths.length).toBeGreaterThan(0);
+    expect(new Set(paths).size).toBe(paths.length);
+  });
+
+  it("reads the list again after a minute but only the files of a new SHA", async () => {
+    const now = vi.spyOn(Date, "now");
+    try {
+      await api("/api/renovate");
+      github.requests = [];
+      (github.fixture.pulls[0] as { head: { sha: string } }).head.sha =
+        "6".repeat(40);
+      now.mockReturnValue(new Date().getTime() + 61_000);
+
+      const payload = await (await api("/api/renovate")).json();
+
+      expect(payload.prs[0].headSha).toBe("6".repeat(40));
+      expect(
+        github.requests
+          .map((entry) => entry.path)
+          .filter((path) => path.includes("/files")),
+      ).toEqual([expect.stringContaining("/pulls/88/files")]);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("does not keep a GitHub error", async () => {
+    github.fixture.failStatus = 500;
+    expect((await api("/api/renovate")).status).toBe(503);
+    github.fixture.failStatus = null;
+    expect((await api("/api/renovate")).status).toBe(200);
   });
 
   it("scopes container relation to the requested host", async () => {

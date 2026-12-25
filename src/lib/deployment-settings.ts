@@ -50,10 +50,6 @@ export const deploymentSettingsSchema = z.strictObject({
   acknowledgedManualSteps: z.boolean().optional(),
 });
 
-export type DeploymentSettingsInput = z.infer<
-  typeof deploymentSettingsSchema
->;
-
 export type DeploymentSettingsResult = {
   release: string;
   saved: string[];

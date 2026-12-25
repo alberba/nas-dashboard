@@ -1,9 +1,6 @@
 import { z } from "zod";
+import { DEFAULT_LOG_LINES, MAX_LOG_LINES } from "./log-response";
 import type { HostInfo } from "./types";
-
-/** Docker's tail limit for one read; the UI must not ask for more. */
-export const MAX_LOG_LINES = 5000;
-export const DEFAULT_LOG_LINES = 200;
 
 const timestamp =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -38,7 +35,6 @@ export const logsResponseSchema = z.object({
   truncated: z.boolean(),
 });
 
-export type LogLine = z.infer<typeof logLineSchema>;
 export type LogsResponse = z.infer<typeof logsResponseSchema>;
 export type ContainerLogs = LogsResponse & { host: HostInfo };
 
