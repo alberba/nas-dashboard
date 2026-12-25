@@ -1,0 +1,1 @@
+ALTER TABLE "sample_rollups" ADD COLUMN "memoryTotal" double precision;

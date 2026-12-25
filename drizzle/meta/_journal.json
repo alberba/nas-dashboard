@@ -99,6 +99,13 @@
       "when": 1798153114660,
       "tag": "0013_jellyfin_library",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798203250790,
+      "tag": "0014_memory_total_history",
+      "breakpoints": true
     }
   ]
 }

@@ -490,6 +490,8 @@ export type Overview = {
     writeAwait?: number | null;
     utilization?: number | null;
     storage?: number | null;
+    /** Null in what was stored before the hub kept it. */
+    memoryTotal?: number | null;
   }[];
   settings: Settings;
 };

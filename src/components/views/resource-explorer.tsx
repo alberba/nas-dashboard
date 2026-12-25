@@ -130,6 +130,8 @@ export function ResourceExplorer({
   const lit = whole ? shares.find((share) => share.name === focused) : undefined;
   const value = point ? lens.main(point) : null;
   const part = point ? (lens.part?.of(point) ?? null) : null;
+  /** What the host had at that moment, not what it has now. */
+  const memoryTotal = known(point?.memoryTotal);
   // Only the present temperature is known.
   const heat =
     connected && !reading
@@ -224,12 +226,16 @@ export function ResourceExplorer({
                   </>
                 )
               )}
-              {chosen === "memory" && whole && !lit && value !== null && (
-                <span>
-                  {bytes((metrics.memory.total * value) / 100)} de{" "}
-                  {bytes(metrics.memory.total)}
-                </span>
-              )}
+              {chosen === "memory" &&
+                whole &&
+                !lit &&
+                value !== null &&
+                memoryTotal !== null && (
+                  <span data-memory-total={memoryTotal}>
+                    {bytes((memoryTotal * value) / 100)} de{" "}
+                    {bytes(memoryTotal)}
+                  </span>
+                )}
             </p>
             {lenses.length > 1 && (
               <Segmented
@@ -254,9 +260,12 @@ export function ResourceExplorer({
             lit={
               lit &&
               (chosen === "memory"
-                ? lit.values.map((held) =>
-                    held === null ? null : (held / metrics.memory.total) * 100,
-                  )
+                ? lit.values.map((held, i) => {
+                    const total = known(points[i]?.memoryTotal);
+                    return held === null || total === null
+                      ? null
+                      : (held / total) * 100;
+                  })
                 : lit.values)
             }
             heaviest={whole ? shares : []}

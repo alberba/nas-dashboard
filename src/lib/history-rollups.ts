@@ -42,7 +42,7 @@ export type HistoryRow = Record<string, unknown>;
 const ORIGIN = sql`timestamp '2000-01-01'`;
 const interval = (seconds: number) => sql`make_interval(secs => ${seconds})`;
 
-/** The 14 overview columns, in the order of the response. */
+/** The 15 overview columns, in the order of the response. */
 const OVERVIEW_COLUMNS = [
   "cpu",
   "memory",
@@ -58,7 +58,10 @@ const OVERVIEW_COLUMNS = [
   "writeAwait",
   "utilization",
   "storage",
+  "memoryTotal",
 ] as const;
+/** A size, not a rate: the mean of two would be one the host never had. */
+const LARGEST_COLUMNS: readonly string[] = ["memoryTotal"];
 const CONTAINER_COLUMNS = ["cpu", "memory", "rx", "tx"] as const;
 
 /** Fixed identifiers only: nothing user-controlled reaches `sql.raw`. */
@@ -72,7 +75,7 @@ const upsertAll = (names: readonly string[]) =>
     sql`, `,
   );
 
-/** The averages over `samples.data`, one per overview column. */
+/** The aggregates over `samples.data`, one per overview column. */
 const sampleAverages = sql`
   avg((data->>'cpu')::float) AS cpu,
   avg((data->'memory'->>'used')::float / nullif((data->'memory'->>'total')::float, 0) * 100) AS memory,
@@ -88,7 +91,8 @@ const sampleAverages = sql`
   avg((SELECT sum((d->>'used')::float) / nullif(sum((d->>'total')::float), 0) * 100
     FROM jsonb_array_elements(
       CASE WHEN jsonb_typeof(data->'disks') = 'array'
-        THEN data->'disks' ELSE '[]'::jsonb END) d)) AS storage`;
+        THEN data->'disks' ELSE '[]'::jsonb END) d)) AS storage,
+  max(nullif((data->'memory'->>'total')::float, 0)) AS "memoryTotal"`;
 
 /**
  * The matching samples with only the fields `sampleAverages` reads. `data` is
@@ -111,7 +115,7 @@ const series = (seconds: number, bucket: number) => sql`
 const overviewSelect = sql`
   SELECT series.at, grouped.cpu, grouped.memory, grouped.swap, grouped.rx, grouped.tx,
     grouped."ioRead", grouped."ioWrite", grouped."load1", grouped."load5", grouped."load15",
-    grouped."readAwait", grouped."writeAwait", grouped."utilization", grouped.storage
+    grouped."readAwait", grouped."writeAwait", grouped."utilization", grouped.storage, grouped."memoryTotal"
   FROM series LEFT JOIN grouped USING(at) ORDER BY series.at`;
 
 const containerSelect = sql`
@@ -304,9 +308,10 @@ function rollupStatement(options: {
   const measures = stored
     ? columnList(columns)
     : sql.join(
-        columns.map(
-          (name) =>
-            sql`sum(${quoted(name)} * n) / nullif(sum(n) FILTER (WHERE ${quoted(name)} IS NOT NULL), 0) AS ${quoted(name)}`,
+        columns.map((name) =>
+          LARGEST_COLUMNS.includes(name)
+            ? sql`max(${quoted(name)}) AS ${quoted(name)}`
+            : sql`sum(${quoted(name)} * n) / nullif(sum(n) FILTER (WHERE ${quoted(name)} IS NOT NULL), 0) AS ${quoted(name)}`,
         ),
         sql`, `,
       );

@@ -110,6 +110,7 @@ export async function seedHistory(client: Client) {
       read.tx,
       read.ioRead,
       read.ioWrite,
+      16 * GB,
     ]);
     for (const { name, cpu, memory, rx, tx } of read.containers)
       containers.push([name, bucket, 30, cpu, memory, rx, tx]);
@@ -120,7 +121,7 @@ export async function seedHistory(client: Client) {
     {
       bucket: "timestamp",
       n: "int",
-      ...floats(["cpu", "memory", "rx", "tx", "ioRead", "ioWrite"]),
+      ...floats(["cpu", "memory", "rx", "tx", "ioRead", "ioWrite", "memoryTotal"]),
     },
     host,
   );

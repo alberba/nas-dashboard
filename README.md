@@ -141,7 +141,7 @@ docker compose exec -T db dropdb -U hub hub_anterior
 
 ### Reversa de migraciones
 
-Las reversas disponibles se ejecutan de la más reciente a la más antigua: `0013_jellyfin_library.sql`, `0012_jellyfin_plays.sql`, `0011_storage_history.sql`, `0010_history_rollups.sql` y `0009_ingest_events.sql`. Cada una deshace solo su migración y aborta si no es la última aplicada. No hay reversas de 0005 a 0008, así que para volver a una versión anterior a 0009 hay que [restaurar una copia](#restaurar-una-copia) completa de la base.
+Las reversas disponibles se ejecutan de la más reciente a la más antigua: `0014_memory_total_history.sql`, `0013_jellyfin_library.sql`, `0012_jellyfin_plays.sql`, `0011_storage_history.sql`, `0010_history_rollups.sql` y `0009_ingest_events.sql`. Cada una deshace solo su migración y aborta si no es la última aplicada. No hay reversas de 0005 a 0008, así que para volver a una versión anterior a 0009 hay que [restaurar una copia](#restaurar-una-copia) completa de la base.
 
 1. Detén la aplicación y el recolector, y guarda una copia:
 
@@ -155,7 +155,7 @@ Las reversas disponibles se ejecutan de la más reciente a la más antigua: `001
 2. Ejecuta las reversas que necesites, en orden:
 
    ```sh
-   docker compose exec -T db psql -U hub -d hub -v ON_ERROR_STOP=1 < scripts/rollback/0013_jellyfin_library.sql
+   docker compose exec -T db psql -U hub -d hub -v ON_ERROR_STOP=1 < scripts/rollback/0014_memory_total_history.sql
    ```
 
 3. Arranca la versión anterior a la última migración revertida. La versión actual volvería a aplicarla.

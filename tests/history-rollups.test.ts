@@ -39,6 +39,7 @@ const OVERVIEW_COLUMNS = [
   "writeAwait",
   "utilization",
   "storage",
+  "memoryTotal",
 ] as const;
 
 type Row = Record<string, unknown>;
@@ -57,7 +58,9 @@ async function seedSamples(executor: Executor, hostId: string, days: number) {
     INSERT INTO samples ("hostId", at, data)
     SELECT ${hostId}, at, jsonb_strip_nulls(jsonb_build_object(
       'cpu', 20 + 60 * abs(sin(g / 9.0)) + (g % 13),
-      'memory', jsonb_build_object('used', 400 + (g % 97) * 3, 'total', 1000,
+      'memory', jsonb_build_object('used', 400 + (g % 97) * 3,
+        -- The memory grew ten days ago, halfway through an hour.
+        'total', CASE WHEN at < date_trunc('hour', now()::timestamp) - interval '10 days 30 minutes' THEN 1000 ELSE 2000 END,
         'swap', CASE WHEN gap THEN NULL ELSE jsonb_build_object('used', (g % 11) * 5, 'total', 200) END),
       'network', jsonb_build_object('rx', 1000 + (g % 53) * 17, 'tx', 500 + (g % 29) * 9),
       'io', jsonb_build_object('read', (g % 41) * 4, 'write', (g % 37) * 6,
@@ -114,11 +117,12 @@ async function rawOverview(
           avg((SELECT sum((d->>'used')::float) / nullif(sum((d->>'total')::float), 0) * 100
             FROM jsonb_array_elements(
               CASE WHEN jsonb_typeof(data->'disks') = 'array'
-                THEN data->'disks' ELSE '[]'::jsonb END) d)) AS storage
+                THEN data->'disks' ELSE '[]'::jsonb END) d)) AS storage,
+          max(nullif((data->'memory'->>'total')::float, 0)) AS "memoryTotal"
           FROM samples WHERE "hostId" = ${hostId} AND at > now() - make_interval(secs => ${seconds}) GROUP BY 1)
         SELECT series.at, grouped.cpu, grouped.memory, grouped.swap, grouped.rx, grouped.tx,
           grouped."ioRead", grouped."ioWrite", grouped."load1", grouped."load5", grouped."load15",
-          grouped."readAwait", grouped."writeAwait", grouped."utilization", grouped.storage
+          grouped."readAwait", grouped."writeAwait", grouped."utilization", grouped.storage, grouped."memoryTotal"
         FROM series LEFT JOIN grouped USING(at) ORDER BY series.at`);
   return result.rows as Row[];
 }

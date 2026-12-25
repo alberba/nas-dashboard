@@ -134,7 +134,8 @@ const MAX_POINTS = 180;
 /**
  * Averages neighbouring buckets until the chart can show them apart. The last
  * bucket stays alone: it is the present. A group is unknown only when all of
- * its buckets are.
+ * its buckets are. The size of the memory is not averaged: the mean of before
+ * and after an upgrade is a size the host never had.
  */
 export function condense(history: Point[]): Point[] {
   const size = Math.ceil(history.length / MAX_POINTS);
@@ -147,9 +148,11 @@ export function condense(history: Point[]): Point[] {
     for (const name of Object.keys(point)) {
       if (name === "at") continue;
       const values = group.map((item) => known(item[name])).filter((v) => v !== null);
-      point[name] = values.length
-        ? values.reduce((total, value) => total + value, 0) / values.length
-        : null;
+      point[name] = !values.length
+        ? null
+        : name === "memoryTotal"
+          ? Math.max(...values)
+          : values.reduce((total, value) => total + value, 0) / values.length;
     }
     points.push(point);
   }
@@ -165,6 +168,7 @@ export function withPresent(history: Point[], metrics: Metrics): Point[] {
   const live = {
     cpu: metrics.cpu,
     memory: (memory.used / memory.total) * 100,
+    memoryTotal: memory.total,
     swap: swap && swap.total > 0 ? (swap.used / swap.total) * 100 : null,
     rx: network.rx,
     tx: network.tx,
