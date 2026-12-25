@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, isNull, like, lt, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, like, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { activeSnooze, SNOOZE_SUPPRESSION_REASON } from "./incident-snooze";
 import {
@@ -45,11 +45,17 @@ export type IncidentObservation = {
   /** Who opens the episode; defaults to `"live"` (the collector's own signals). */
   origin?: "live" | "ingest";
   /**
-   * Epoch milliseconds of the evidence behind a recovery (`failing: false`).
-   * An episode the ingest opened after that instant stays open: the evidence
-   * predates it.
+   * Epoch milliseconds of the evidence behind the observation. An episode the
+   * ingest opened after that instant stays open, and one the ingest closed
+   * after it is not reopened while the reading may still be a cached one.
    */
   evidenceAt?: number;
+  /**
+   * Whether the reading says something the open episode's text does not. Only
+   * then are title and detail replaced and the sent notice silently edited;
+   * callers must keep it false for volatile details. Omitted: text stays.
+   */
+  changed?: (open: { title: string; detail: string }) => boolean;
   /** Inventory captured only when a `connection` episode is actually created. */
   context?: IncidentInventoryContext | null;
   /** Removes the observation block after valid evidence for a container. */
@@ -336,8 +342,9 @@ async function closeEpisode(
  * started follows the new disposition (an escalation to immediate becomes
  * pending, a downgrade becomes suppressed), except while the condition is
  * silenced: then it stays suppressed with the finite `snoozed` reason (D-01).
- * A confirmed Telegram message gets an edit; a push or an uncertain delivery is
- * never re-sent.
+ * A confirmed Telegram message gets an edit; an accepted push or an uncertain
+ * delivery is never re-sent. A push that is not known to have arrived does not
+ * use up the first Telegram notice.
  */
 async function changeSeverity(
   tx: Transaction,
@@ -379,14 +386,38 @@ async function changeSeverity(
     return "none";
   }
 
+  const pushToTelegram =
+    first.channel === "push" && delivery?.channel === "telegram" && !snoozed;
   if (
+    (pushToTelegram &&
+      ["claimed", "suppressed", "failed"].includes(first.status)) ||
     (first.status === "pending" && !first.attemptStartedAt) ||
     ((first.status === "claimed" || first.status === "suppressed") &&
       !first.attemptStartedAt &&
       !first.messageId)
   ) {
+    // The dispatcher may mark the attempt after the read above: a started
+    // Telegram send is never queued again, and its confirmation adds the edit.
+    const notStarted = and(
+      eq(notificationOutbox.id, first.id),
+      isNull(notificationOutbox.attemptStartedAt),
+    );
+    // Checked by the UPDATE itself, so a push accepted or left uncertain since
+    // the read stays closed. An expired lease is an uncertain push whose
+    // recovery has not run yet.
+    const undeliveredPush = and(
+      eq(notificationOutbox.id, first.id),
+      eq(notificationOutbox.channel, "push"),
+      or(
+        inArray(notificationOutbox.status, ["suppressed", "failed"]),
+        and(
+          eq(notificationOutbox.status, "claimed"),
+          gt(notificationOutbox.leaseUntil, at),
+        ),
+      ),
+    );
     if (isImmediate(delivery) && !snoozed) {
-      await tx
+      const queued = await tx
         .update(notificationOutbox)
         .set({
           channel: delivery!.channel,
@@ -394,14 +425,15 @@ async function changeSeverity(
           revision: seq,
           result: null,
           updatedAt: at,
-          // Replace the pending opening before its send starts: any claim
-          // already handed out is no longer valid.
+          // Any claim already handed out is no longer valid: its dispatcher can
+          // neither start the send nor settle this row with a push result.
           claimToken: null,
           leaseUntil: null,
           attemptStartedAt: null,
         })
-        .where(eq(notificationOutbox.id, first.id));
-      return "queued";
+        .where(pushToTelegram ? or(notStarted, undeliveredPush) : notStarted)
+        .returning({ id: notificationOutbox.id });
+      return queued.length ? "queued" : "none";
     }
     await tx
       .update(notificationOutbox)
@@ -419,7 +451,7 @@ async function changeSeverity(
         claimToken: null,
         leaseUntil: null,
       })
-      .where(eq(notificationOutbox.id, first.id));
+      .where(notStarted);
     return "none";
   }
 
@@ -663,6 +695,12 @@ export async function transferContainerWatchIn(
 }
 
 /**
+ * How long a reading may predate an ingest closure: the agent caches its
+ * maintenance snapshot for 60 s. A failure still read later is a current one.
+ */
+const CACHED_READING_MS = 120_000;
+
+/**
  * Records one health observation for a (hostId, key) condition. The episode
  * transition, its timeline event and the outbox work are written in a single
  * transaction: if the outbox insert fails, neither the episode nor the event
@@ -708,6 +746,8 @@ export async function recordIncidentObservationIn(
         open.at.getTime() > input.evidenceAt
       )
         return { action: "ignored", delivery: "none" };
+      // A pass carries the time it started: the episode may have opened since.
+      const at = new Date(Math.max(now, open.at.getTime()));
       const seq = open.seq + 1;
       await tx
         .update(incidents)
@@ -788,6 +828,29 @@ export async function recordIncidentObservationIn(
             ...(inhibitedIncidentIds ? { inhibitedIncidentIds } : {}),
           };
         }
+        if (input.changed?.(open)) {
+          const seq = open.seq + 1;
+          await tx
+            .update(incidents)
+            .set({ title, detail, seq })
+            .where(eq(incidents.id, open.id));
+          await tx.insert(incidentEvents).values({
+            incidentId: open.id,
+            seq,
+            kind: "updated",
+            severity,
+            title,
+            detail,
+            at,
+          });
+          return {
+            action: "observed",
+            incidentId: open.id,
+            seq,
+            delivery: await queueEdit(tx, open.id, seq),
+            ...(inhibitedIncidentIds ? { inhibitedIncidentIds } : {}),
+          };
+        }
         return {
           action: "observed",
           incidentId: open.id,
@@ -849,6 +912,30 @@ export async function recordIncidentObservationIn(
         delivery,
         ...(inhibitedIncidentIds ? { inhibitedIncidentIds } : {}),
       };
+    }
+
+    if (input.evidenceAt !== undefined) {
+      const [last] = await tx
+        .select({
+          closedBy: incidents.closedBy,
+          resolvedAt: incidents.resolvedAt,
+        })
+        .from(incidents)
+        .where(
+          and(
+            eq(incidents.hostId, input.hostId),
+            eq(incidents.key, input.key),
+          ),
+        )
+        .orderBy(desc(incidents.id))
+        .limit(1);
+      if (
+        last?.closedBy === "ingest" &&
+        last.resolvedAt &&
+        last.resolvedAt.getTime() > input.evidenceAt &&
+        now - last.resolvedAt.getTime() < CACHED_READING_MS
+      )
+        return { action: "ignored", delivery: "none" };
     }
 
     const [created] = await tx

@@ -40,8 +40,11 @@ const CONFIG_KEYS = [
   "NOTIFY_INGEST_SECRET_PREVIOUS",
   "VAPID_PUBLIC_KEY",
   "VAPID_PRIVATE_KEY",
+  "VAPID_SUBJECT",
   "PUSH_WARNINGS",
   "DIGEST_TIME",
+  "JELLYFIN_URL",
+  "JELLYFIN_API_KEY",
   "__NEXT_PROCESSED_ENV",
 ] as const;
 
@@ -112,9 +115,10 @@ function without(
   return copy;
 }
 
-function vapidPair(): { publicKey: string; privateKey: string } {
+/** Fixed keys: a random one with a leading zero byte comes out too short. */
+function vapidPair(seed = 1): { publicKey: string; privateKey: string } {
   const ecdh = createECDH("prime256v1");
-  ecdh.generateKeys();
+  ecdh.setPrivateKey(Buffer.alloc(32, seed));
   return {
     publicKey: ecdh.getPublicKey().toString("base64url"),
     privateKey: ecdh.getPrivateKey().toString("base64url"),
@@ -309,7 +313,91 @@ describe("readRuntimeConfig", () => {
     },
   );
 
-  describe("notification ingest secrets", () => {
+  describe("Jellyfin", () => {
+  const url = "http://100.64.0.5:8096";
+  const apiKey = "0123456789abcdef0123456789abcdef";
+
+  it("accepts both variables or neither", () => {
+    expect(() => readRuntimeConfig(env())).not.toThrow();
+    expect(() =>
+      readRuntimeConfig(env({ JELLYFIN_URL: url, JELLYFIN_API_KEY: apiKey })),
+    ).not.toThrow();
+  });
+
+  it.each([
+    [{ JELLYFIN_URL: url }, "JELLYFIN_API_KEY", "missing"],
+    [{ JELLYFIN_API_KEY: apiKey }, "JELLYFIN_URL", "missing"],
+    [
+      { JELLYFIN_URL: "http://user:pass@nas:8096", JELLYFIN_API_KEY: apiKey },
+      "JELLYFIN_URL",
+      "invalid",
+    ],
+    [
+      { JELLYFIN_URL: "http://your-nas-tailscale-ip:8096", JELLYFIN_API_KEY: apiKey },
+      "JELLYFIN_URL",
+      "example",
+    ],
+    [
+      { JELLYFIN_URL: url, JELLYFIN_API_KEY: 'broken" key' },
+      "JELLYFIN_API_KEY",
+      "invalid",
+    ],
+    [
+      { JELLYFIN_URL: url, JELLYFIN_API_KEY: "replace-with-the-jellyfin-api-key" },
+      "JELLYFIN_API_KEY",
+      "example",
+    ],
+  ])("names the variable to fix and never its value: %o", (values, variable, reason) => {
+    const error = errorFor(values);
+    expect(error.issues).toEqual([{ variable, reason }]);
+    for (const value of Object.values(values))
+      expect(error.message).not.toContain(value);
+  });
+});
+
+describe("Seerr, Radarr and Sonarr", () => {
+  const apiKey = "0123456789abcdef0123456789abcdef";
+  const prefixes = ["SEERR", "RADARR", "RADARR_VO", "SONARR", "SONARR_VO"];
+
+  it.each(prefixes)("%s is configured on its own", (prefix) => {
+    expect(() =>
+      readRuntimeConfig(
+        env({
+          [`${prefix}_URL`]: "http://100.64.0.5:7878/base",
+          [`${prefix}_API_KEY`]: apiKey,
+        }),
+      ),
+    ).not.toThrow();
+  });
+
+  it.each(
+    prefixes.flatMap((prefix) => {
+      const url = `${prefix}_URL`;
+      const key = `${prefix}_API_KEY`;
+      const good = "http://100.64.0.5:7878";
+      return [
+        [{ [url]: good }, key, "missing"],
+        [{ [key]: apiKey }, url, "missing"],
+        [{ [url]: "http://user:pass@nas:7878", [key]: apiKey }, url, "invalid"],
+        [{ [url]: "file:///etc/passwd", [key]: apiKey }, url, "invalid"],
+        [{ [url]: good, [key]: "broken\nkey" }, key, "invalid"],
+        [
+          { [url]: "http://your-nas-tailscale-ip:7878", [key]: apiKey },
+          url,
+          "example",
+        ],
+        [{ [url]: good, [key]: "replace-with-the-api-key" }, key, "example"],
+      ] as const;
+    }),
+  )("names the variable to fix and never its value: %o", (values, variable, reason) => {
+    const error = errorFor(values);
+    expect(error.issues).toEqual([{ variable, reason }]);
+    for (const value of Object.values(values))
+      expect(error.message).not.toContain(value);
+  });
+});
+
+describe("notification ingest secrets", () => {
     const secret = "ingest-secret-with-at-least-32-characters-ok";
     const previous = "previous-secret-with-at-least-32-characters-ok";
 
@@ -639,6 +727,42 @@ describe("optional delivery channels", () => {
     expect(config.vapid).toEqual(pair);
   });
 
+  it.each([
+    undefined,
+    "",
+    "  ",
+    "mailto:admin@example.com",
+    "MAILTO:admin@miweb.es",
+    "https://hub.miweb.es",
+    " https://hub.miweb.es ",
+  ])("accepts the VAPID subject %j, which can send", (subject) => {
+    const pair = vapidPair();
+    const config = readRuntimeConfig(
+      env({
+        VAPID_PUBLIC_KEY: pair.publicKey,
+        VAPID_PRIVATE_KEY: pair.privateKey,
+        VAPID_SUBJECT: subject,
+      }),
+    );
+    expect(config.vapid).toEqual(pair);
+  });
+
+  it.each(["admin@miweb.es", "hub.miweb.es", "http://hub.miweb.es"])(
+    "rejects the VAPID subject %j, with which every push fails",
+    (subject) => {
+      const pair = vapidPair();
+      expect(
+        issuesOf({
+          VAPID_PUBLIC_KEY: pair.publicKey,
+          VAPID_PRIVATE_KEY: pair.privateKey,
+          VAPID_SUBJECT: subject,
+        }),
+      ).toContainEqual({ variable: "VAPID_SUBJECT", reason: "invalid" });
+      // Without keys there is no push, so the subject is irrelevant.
+      expect(readRuntimeConfig(env({ VAPID_SUBJECT: subject })).vapid).toBeNull();
+    },
+  );
+
   it("rejects a partial VAPID pair", () => {
     const pair = vapidPair();
     expect(
@@ -654,7 +778,7 @@ describe("optional delivery channels", () => {
 
   it("rejects a mismatched VAPID pair", () => {
     const first = vapidPair();
-    const second = vapidPair();
+    const second = vapidPair(2);
     expect(
       issuesOf({
         VAPID_PUBLIC_KEY: first.publicKey,

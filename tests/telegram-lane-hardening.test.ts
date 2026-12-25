@@ -191,14 +191,14 @@ describe.skipIf(!baseUrl)("telegram lane hardening", () => {
   function laneAt(
     fake: ReturnType<typeof createFakeBotApi>,
     client: Client,
-    now: number,
+    now: number | (() => number),
     log?: (line: string) => void,
   ) {
     return lane.createUpdatesLane({
       client,
       config,
       fetchImpl: fake.transport,
-      now: () => now,
+      now: typeof now === "number" ? () => now : now,
       log,
     });
   }
@@ -223,7 +223,8 @@ describe.skipIf(!baseUrl)("telegram lane hardening", () => {
       fake.enqueueUpdate(update);
 
       poison.failures = 3;
-      const updates = laneAt(fake, client, START + 60_000, (line) =>
+      let now = START + 60_000;
+      const updates = laneAt(fake, client, () => now, (line) =>
         lines.push(line),
       );
 
@@ -232,11 +233,13 @@ describe.skipIf(!baseUrl)("telegram lane hardening", () => {
       let [state] = await db.select().from(tables.telegramPollState);
       expect(state?.lastUpdateId ?? null).toBeNull();
 
+      now += lane.TELEGRAM_UPDATES_MAX_BACKOFF_MS;
       const second = await updates.run({ waitSeconds: 0 });
       expect(second).toMatchObject({ ok: false, handled: 0 });
       [state] = await db.select().from(tables.telegramPollState);
       expect(state?.lastUpdateId ?? null).toBeNull();
 
+      now += lane.TELEGRAM_UPDATES_MAX_BACKOFF_MS;
       const third = await updates.run({ waitSeconds: 0 });
       expect(third).toMatchObject({ ok: true, handled: 1 });
 
@@ -377,18 +380,22 @@ describe.skipIf(!baseUrl)("telegram lane hardening", () => {
       return fake.transport(url, init);
     };
     try {
+      let now = START + 60_000;
       const updates = lane.createUpdatesLane({
         client,
         config,
         fetchImpl: transport,
-        now: () => START + 60_000,
+        now: () => now,
       });
 
       const first = await updates.run({ waitSeconds: 0 });
       expect(first.ok).toBe(false);
       // The backoff of 1 s applies: a conflict never polls in a hot loop.
-      expect(updates.idleMs()).toBe(lane.TELEGRAM_UPDATES_BACKOFF_MS);
+      now += lane.TELEGRAM_UPDATES_BACKOFF_MS - 1;
+      expect((await updates.run({ waitSeconds: 0 })).ok).toBe(false);
+      expect(methods).toHaveLength(2);
 
+      now += 1;
       const second = await updates.run({ waitSeconds: 0 });
       expect(second.ok).toBe(true);
 
@@ -398,6 +405,42 @@ describe.skipIf(!baseUrl)("telegram lane hardening", () => {
         "deleteWebhook",
         "getUpdates",
       ]);
+    } finally {
+      await safeEnd(client);
+    }
+  });
+
+  it("waits out its own backoff without slowing the worker loop", async () => {
+    const client = await lockOwner();
+    let calls = 0;
+    let online = false;
+    const fake = createFakeBotApi({ chatId: Number(CHAT_ID) });
+    let now = START + 60_000;
+    const updates = lane.createUpdatesLane({
+      client,
+      config,
+      now: () => now,
+      fetchImpl: async (url, init) => {
+        calls += 1;
+        if (!online) throw new Error("network down");
+        return fake.transport(url, init);
+      },
+    });
+    try {
+      let backoff = lane.TELEGRAM_UPDATES_BACKOFF_MS;
+      for (let failure = 1; failure <= 7; failure += 1) {
+        expect((await updates.run({ waitSeconds: 0 })).ok).toBe(false);
+        expect(calls).toBe(failure);
+        expect(updates.idleMs()).toBeLessThanOrEqual(1_000);
+
+        now += backoff - 1;
+        expect((await updates.run({ waitSeconds: 0 })).ok).toBe(false);
+        expect(calls).toBe(failure);
+        now += 1;
+        backoff = Math.min(backoff * 2, lane.TELEGRAM_UPDATES_MAX_BACKOFF_MS);
+      }
+      online = true;
+      expect((await updates.run({ waitSeconds: 0 })).ok).toBe(true);
     } finally {
       await safeEnd(client);
     }

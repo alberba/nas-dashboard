@@ -1,5 +1,11 @@
 import { createECDH } from "node:crypto";
 import { HostConfigError, parseHosts, type HostConfig } from "./hosts";
+import { jellyfinConfig, JellyfinConfigError } from "./jellyfin/client";
+import {
+  incomingAppConfig,
+  incomingAppVariables,
+  IncomingConfigError,
+} from "./jellyfin/incoming-config";
 
 /** Finite reasons a startup configuration can be rejected. */
 export type RuntimeConfigIssueReason =
@@ -230,6 +236,31 @@ function origin(
   return parsed.origin;
 }
 
+function listEntries(raw: string | undefined): string[] {
+  return (raw ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+}
+
+/**
+ * The origins of a comma-separated list, as a browser writes them in `Origin`.
+ * It never throws, because `next build` loads the auth module without a real
+ * configuration: an unreadable entry is kept as it is for the preflight to
+ * reject.
+ */
+export function normalizeOrigins(raw: string | undefined): string[] {
+  const origins = listEntries(raw).map((value) => {
+    try {
+      const parsed = new URL(value).origin;
+      return parsed === "null" ? value : parsed;
+    } catch {
+      return value;
+    }
+  });
+  return [...new Set(origins)];
+}
+
 function trustedOrigins(
   env: Record<string, string | undefined>,
   canonical: string | undefined,
@@ -237,10 +268,7 @@ function trustedOrigins(
 ): string[] {
   const raw = env.TRUSTED_ORIGINS?.trim();
   if (!raw) return canonical ? [canonical] : [];
-  const values = raw
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean);
+  const values = listEntries(raw);
   if (values.length === 0) {
     issues.add("TRUSTED_ORIGINS", "invalid");
     return [];
@@ -441,6 +469,20 @@ function coherentVapidPair(publicKey: Buffer, privateKey: Buffer): boolean {
   }
 }
 
+/**
+ * What `web-push` accepts as subject; with any other value every send throws.
+ * Empty counts as absent: `push.ts` then uses its default.
+ */
+function validVapidSubject(raw: string | undefined): boolean {
+  const subject = raw?.trim();
+  if (!subject) return true;
+  try {
+    return ["https:", "mailto:"].includes(new URL(subject).protocol);
+  } catch {
+    return false;
+  }
+}
+
 function vapid(
   env: Record<string, string | undefined>,
   pushWarnings: boolean,
@@ -483,9 +525,63 @@ function vapid(
     issues.add("VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY", "incoherent_pair");
     return null;
   }
+  if (!validVapidSubject(env.VAPID_SUBJECT)) {
+    issues.add("VAPID_SUBJECT", "invalid");
+    return null;
+  }
   return { publicKey, privateKey };
 }
 
+function validJellyfin(url: string, apiKey: string): boolean {
+  try {
+    jellyfinConfig({ JELLYFIN_URL: url, JELLYFIN_API_KEY: apiKey });
+    return true;
+  } catch (error) {
+    if (error instanceof JellyfinConfigError) return false;
+    throw error;
+  }
+}
+
+/** Optional, but both or neither: the issue names the variable to fix. */
+function jellyfin(
+  env: Record<string, string | undefined>,
+  issues: IssueList,
+): void {
+  const url = env.JELLYFIN_URL?.trim();
+  const apiKey = env.JELLYFIN_API_KEY?.trim();
+  if (!url && !apiKey) return;
+  if (!url) issues.add("JELLYFIN_URL", "missing");
+  else if (isExampleValue(url)) issues.add("JELLYFIN_URL", "example");
+  else if (!validJellyfin(url, "key")) issues.add("JELLYFIN_URL", "invalid");
+  else if (isExampleHostname(new URL(url).hostname))
+    issues.add("JELLYFIN_URL", "example");
+  if (!apiKey) issues.add("JELLYFIN_API_KEY", "missing");
+  else if (isExampleValue(apiKey)) issues.add("JELLYFIN_API_KEY", "example");
+  else if (!validJellyfin("http://jellyfin", apiKey))
+    issues.add("JELLYFIN_API_KEY", "invalid");
+}
+
+/** Seerr, Radarr and Sonarr: each one optional, with its address and its key. */
+function incomingApps(
+  env: Record<string, string | undefined>,
+  issues: IssueList,
+): void {
+  for (const variables of incomingAppVariables) {
+    const examples = [variables.url, variables.key].filter((name) =>
+      isExampleValue(env[name] ?? ""),
+    );
+    for (const name of examples) issues.add(name, "example");
+    if (examples.length) continue;
+    try {
+      const config = incomingAppConfig(variables, env);
+      if (config && isExampleHostname(new URL(config.url).hostname))
+        issues.add(variables.url, "example");
+    } catch (error) {
+      if (!(error instanceof IncomingConfigError)) throw error;
+      issues.add(error.variable, error.reason);
+    }
+  }
+}
 
 export function readRuntimeConfig(
   env: Record<string, string | undefined> = process.env,
@@ -510,6 +606,8 @@ export function readRuntimeConfig(
   const telegramConfig = telegram(env, issues);
   telegramDirectActions(env, issues);
   ingestSecrets(env, issues);
+  jellyfin(env, issues);
+  incomingApps(env, issues);
   const vapidConfig = vapid(env, pushWarnings, issues);
   if (issues.length > 0) throw new RuntimeConfigError(issues.list());
 

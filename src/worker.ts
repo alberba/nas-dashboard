@@ -3,7 +3,7 @@ import { gt, lt } from "drizzle-orm";
 import { db, pool } from "./lib/db";
 import { operations, presence } from "./lib/schema";
 import { readRuntimeConfig, RuntimeConfigError } from "./lib/runtime-config";
-import { collectAll } from "./lib/collector";
+import { createCollector } from "./lib/collector";
 import { cleanupExpiredIncidents } from "./lib/incident-store";
 import {
   acquireCollectionLock,
@@ -16,6 +16,9 @@ import { runDigestOnce, publicDigestReason, type DigestTransition } from "./lib/
 import { createUpdatesLane } from "./lib/telegram-updates";
 import { cleanupTelegramState } from "./lib/telegram-cleanup";
 import { backfillRollups, pruneHistory, rollupRecent } from "./lib/history-rollups";
+import { jellyfinConfig } from "./lib/jellyfin/client";
+import { pruneJellyfinHistory, startJellyfinRecorder } from "./lib/jellyfin/history";
+import { startJellyfinLibrary } from "./lib/jellyfin/library";
 import { sampleInterval } from "./lib/validation";
 import { WorkerHealth } from "./lib/worker-health";
 import {
@@ -42,6 +45,12 @@ function logDigestTransition(event: DigestTransition) {
   );
 }
 
+/** Longest wait for the work in flight on exit, inside Docker's 10 s grace. */
+const SETTLE_MS = 5_000;
+const CLOSE_MS = 1_000;
+/** Last resort if the loop itself is stuck; longer than a provider timeout. */
+const LOCK_LOST_EXIT_MS = 15_000;
+
 let lastCollection = 0;
 let lastCleanup = 0;
 let lastRollup = 0;
@@ -55,6 +64,26 @@ function stop() {
   // The shutdown and a lost lock must never leave a healthy mark behind.
   health?.closeSync();
   shutdown.abort();
+}
+
+/** Nothing may keep working without the advisory lock. */
+function loseLock() {
+  lockLost = true;
+  stop();
+  setTimeout(() => process.exit(1), LOCK_LOST_EXIT_MS).unref();
+}
+
+/** True when the work ended in time; false when it is stuck. */
+async function within(ms: number, work: Promise<unknown>): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const ended = await Promise.race([
+    work.then(() => true),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), ms);
+    }),
+  ]);
+  clearTimeout(timer);
+  return ended;
 }
 
 process.on("SIGTERM", stop);
@@ -104,12 +133,26 @@ async function drain(
   });
 }
 
+async function close(lock: PoolClient) {
+  if (!lockLost) await releaseCollectionLock(lock).catch(() => {});
+  try {
+    lock.release();
+  } catch {
+    // The dedicated session may already be closed after lock loss.
+  }
+  await pool.end().catch(() => {});
+}
+
 async function main() {
   // Validate the whole environment before the pool is used: a worker with an
   // unusable configuration must never take the collection lock or query the
   // database.
   const config = readRuntimeConfig();
   const hosts = config.hosts;
+  const collector = createCollector(hosts);
+  const jellyfin = jellyfinConfig();
+  let recorder: ReturnType<typeof startJellyfinRecorder> | null = null;
+  let library: ReturnType<typeof startJellyfinLibrary> | null = null;
   const lock = await pool.connect();
   // Only a private chat will ever match the operator allowlist (D-11); the lane
   // itself refuses a group id with one finite line.
@@ -123,20 +166,15 @@ async function main() {
     : null;
   health = new WorkerHealth({
     holdsLock: () => holdsCollectionLock(lock),
+    stalled: collector.stalled,
     log: (line) => console.error(line),
   });
   // A mark left by a previous process in the same tmpfs never means health.
   health.invalidateSync();
   // Any error or normal end of the dedicated session means the advisory lock
   // is gone: stop claiming, abort in-flight work and let a new owner recover.
-  lock.on("error", () => {
-    lockLost = true;
-    stop();
-  });
-  lock.on("end", () => {
-    lockLost = true;
-    stop();
-  });
+  lock.on("error", loseLock);
+  lock.on("end", loseLock);
 
   try {
     if (!(await acquireCollectionLock(lock)))
@@ -144,6 +182,16 @@ async function main() {
     console.log(
       `Recolector iniciado para ${hosts.map((host) => host.name).join(", ")}`,
     );
+    if (jellyfin) {
+      const lane = {
+        config: jellyfin,
+        db,
+        signal: shutdown.signal,
+        log: (line: string) => console.error(line),
+      };
+      recorder = startJellyfinRecorder(lane);
+      library = startJellyfinLibrary(lane);
+    }
     // D-20: fill the history rollups from the existing samples before anything
     // may shorten the raw retention. It is idempotent and a failure must not
     // stop the collector from starting; the periodic pass keeps the recent
@@ -178,7 +226,7 @@ async function main() {
             return Boolean(active);
           },
           sampleInterval,
-          collect: () => collectAll(hosts),
+          collect: () => collector.collect(),
           drain: () => drain(config, lock, health!),
           cleanup: async () => {
             const cutoff = new Date(Date.now() - 30 * 86400000);
@@ -192,6 +240,7 @@ async function main() {
             await db.delete(presence).where(lt(presence.expiresAt, new Date()));
             // Bound the bot state: expired tokens and stale silences only.
             await cleanupTelegramState(db, new Date());
+            await pruneJellyfinHistory(db);
           },
           rollups: () => rollupRecent(db),
           updates: updatesLane
@@ -213,17 +262,17 @@ async function main() {
     if (lockLost) throw new CollectionLockLost();
   } finally {
     health?.closeSync();
-    if (!lockLost) await releaseCollectionLock(lock).catch(() => {});
-    try {
-      lock.release();
-    } catch {
-      // The dedicated session may already be closed after lock loss.
-    }
-    await pool.end().catch(() => {});
+    const settled = await within(
+      SETTLE_MS,
+      Promise.all([collector.settled(), recorder?.stop(), library?.stop()]),
+    );
+    // Stuck work keeps the lock until the process exits and its session closes.
+    if (settled) await within(CLOSE_MS, close(lock));
   }
 }
 
-main().catch(async (error) => {
+// An explicit exit: stuck work must not keep the process alive.
+main().then(() => process.exit(0), (error) => {
   if (error instanceof RuntimeConfigError) {
     // The message names variables and finite reasons, never their values.
     console.error(error.message);
@@ -232,6 +281,5 @@ main().catch(async (error) => {
   } else {
     console.error("No se pudo iniciar el recolector");
   }
-  process.exitCode = 1;
-  await pool.end().catch(() => {});
+  process.exit(1);
 });

@@ -18,6 +18,7 @@ import {
   beginTelegramCooldown,
   CollectionLockLost,
   holdsCollectionLock,
+  unsentBackoffMs,
 } from "./notification-dispatch";
 import { sendTelegramMessage, type TelegramTransport } from "./telegram";
 import type { PublicDigestReason, PublicDigestStatus } from "./types";
@@ -740,6 +741,46 @@ async function recordDigestRetry(
   return { action: "retry", date: run.date, reason: "rate_limited" };
 }
 
+/**
+ * The request never left this machine: the same frozen text is tried again
+ * without spending the attempt budget. Past `dueAt` the next tick expires the
+ * date like any other run that never started.
+ */
+async function recordDigestUnsent(
+  options: DigestOptions,
+  run: DigestRun,
+  token: string,
+  attempts: number,
+  reason: string,
+): Promise<DigestTickResult> {
+  const now = (options.now ?? Date.now)();
+  const at = new Date(now);
+  const waited = now - (run.preparedAt ?? run.targetAt).getTime();
+  await options.client.query(
+    `UPDATE digest_runs
+        SET status = 'prepared',
+            attempts = $3,
+            "nextAttemptAt" = $4,
+            result = jsonb_build_object('state', 'failed', 'reason', $5::text, 'at', $7::text),
+            reason = $5,
+            "attemptStartedAt" = NULL,
+            "claimToken" = NULL,
+            "leaseUntil" = NULL,
+            "updatedAt" = $6
+      WHERE id = $1 AND "claimToken" = $2 AND status = 'claimed'`,
+    [
+      run.id,
+      token,
+      attempts - 1,
+      new Date(now + unsentBackoffMs(waited)),
+      reason,
+      at,
+      at.toISOString(),
+    ],
+  );
+  return { action: "retry", date: run.date, reason };
+}
+
 /** Terminal expiry that only the live owner of the claim may record. */
 async function expireDigestRun(
   options: DigestOptions,
@@ -860,6 +901,8 @@ async function dispatchDigestRun(
         });
       return { action: "failed", date: run.date, reason: result.reason };
     }
+    case "unsent":
+      return recordDigestUnsent(options, run, token, attempts, result.reason);
     case "uncertain": {
       const recorded = await recordDigestUncertain(
         client,

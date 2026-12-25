@@ -255,6 +255,18 @@ describe.skipIf(!baseUrl)("history rollups", () => {
     ).toBe(true);
   });
 
+  it("el overview sin range no lleva historial y con uno desconocido usa 1h", async () => {
+    const none = await api("/api/overview?host=nas-home");
+    expect(none.status).toBe(200);
+    const body = await none.json();
+    expect(body.host.id).toBe("nas-home");
+    expect(body.history).toEqual([]);
+    const unknown = await (await api("/api/overview?host=nas-home&range=x")).json();
+    const hour = await (await api("/api/overview?host=nas-home&range=1h")).json();
+    expect(hour.history.length).toBeGreaterThan(0);
+    expect(unknown.history).toHaveLength(hour.history.length);
+  });
+
   it.each([
     ["1h", 3600, 30],
     ["6h", 21600, 60],
@@ -277,6 +289,50 @@ describe.skipIf(!baseUrl)("history rollups", () => {
       expect(second - first).toBe(bucket * 1000);
     },
   );
+
+  it("equivale: campos ausentes, nulos o de otro tipo dan la misma serie cruda", async () => {
+    // Large enough to be stored compressed, like a real sample.
+    await db.execute(sql`
+      INSERT INTO samples ("hostId", at, data)
+      SELECT 'odd-host', (now() - make_interval(secs => g * 20 + 1))::timestamp,
+        (CASE g % 6
+          WHEN 0 THEN '{}'::jsonb
+          WHEN 1 THEN jsonb_build_object('cpu', NULL, 'memory', NULL, 'io', NULL, 'load', NULL, 'disks', NULL)
+          WHEN 2 THEN jsonb_build_object('cpu', g / 7.0, 'disks', 'none', 'load', '[]'::jsonb,
+            'memory', jsonb_build_object('used', g, 'total', 900, 'swap', jsonb_build_object('used', 0, 'total', 0)))
+          WHEN 3 THEN jsonb_build_object('cpu', g / 3.0, 'disks', jsonb_build_object('used', 1), 'load', 3,
+            'io', jsonb_build_object('read', g, 'write', g / 9.0))
+          WHEN 4 THEN jsonb_build_object('disks', jsonb_build_array(
+            jsonb_build_object('used', g % 9, 'total', 10), jsonb_build_object('used', 5)))
+          ELSE jsonb_build_object('cpu', g / 11.0, 'network', jsonb_build_object('rx', g / 13.0, 'tx', g / 23.0),
+            'load', jsonb_build_array(g / 17.0, 2, g / 29.0),
+            'memory', jsonb_build_object('used', g, 'total', 0, 'swap', jsonb_build_object('used', g % 5, 'total', 7)),
+            'io', jsonb_build_object('latency', jsonb_build_object('readMs', g / 19.0, 'utilization', 3)))
+        END) || jsonb_build_object('containers', (
+          SELECT jsonb_agg(jsonb_build_object('name', 'c' || k, 'id', md5(k::text || g::text)))
+          FROM generate_series(1, 60) k))
+      FROM generate_series(0, 4000) g`);
+    try {
+      for (const [range, seconds, bucket] of [
+        ["1h", 3600, 30],
+        ["24h", 86400, 120],
+      ] as const)
+        // One transaction: both reads share now().
+        await db.transaction(async (tx) => {
+          const actual = await rollups.readHistory(tx, "odd-host", range);
+          const oracle = await rawOverview(tx, "odd-host", seconds, bucket);
+          for (const column of OVERVIEW_COLUMNS)
+            expect(
+              oracle.some((row) => row[column] !== null),
+              column,
+            ).toBe(column !== "writeAwait");
+          // The first bucket is compared too: both read the raw samples.
+          expectEquivalent([actual[0], ...actual], [oracle[0], ...oracle], OVERVIEW_COLUMNS);
+        });
+    } finally {
+      await db.execute(sql`DELETE FROM samples WHERE "hostId" = 'odd-host'`);
+    }
+  });
 
   it("el rollup guarda el cubo sin zona horaria como samples.at", async () => {
     const result = await db.execute(sql`
@@ -476,6 +532,71 @@ describe.skipIf(!baseUrl)("history rollups", () => {
     expect(stopped).toBe(0);
   });
 
+  it("backfill: empieza en el primer cubo ausente o incompleto de cualquier host", async () => {
+    const aged = (hours: number) =>
+      sql`date_bin(interval '15 minutes', (now() - make_interval(hours => ${hours}))::timestamp, timestamp '2000-01-01')`;
+    const bucketRow = async (hostId: string, hours: number) =>
+      (
+        await db.execute(sql`
+          SELECT n, cpu FROM sample_rollups WHERE "hostId" = ${hostId} AND bucket = ${aged(hours)}`)
+      ).rows[0] as { n: number; cpu: number } | undefined;
+    try {
+      await db.execute(sql`
+        INSERT INTO samples ("hostId", at, data)
+        SELECT 'gap-host', ${aged(120)} + make_interval(mins => m), jsonb_build_object('cpu', 10,
+          'containers', jsonb_build_array(jsonb_build_object('name', 'c', 'cpu', 10)))
+        FROM generate_series(0, 7200, 5) m WHERE ${aged(120)} + make_interval(mins => m) < now()`);
+      await rollups.backfillRollups(db);
+      // Everything is aggregated: there is nothing left to walk.
+      expect(await rollups.backfillRollups(db)).toBe(0);
+
+      // A marker on finished rows shows which buckets a pass recomputes.
+      const spoil = (hours: number) =>
+        db.execute(sql`
+          UPDATE sample_rollups SET n = 0, cpu = -1
+          WHERE "hostId" = 'gap-host' AND bucket = ${aged(hours)}`);
+
+      // Missing in the middle of the period, on one host only.
+      await db.execute(sql`
+        DELETE FROM sample_rollups WHERE "hostId" = 'gap-host' AND bucket = ${aged(72)}`);
+      await db.execute(sql`
+        DELETE FROM container_rollups WHERE "hostId" = 'gap-host' AND bucket = ${aged(72)}`);
+      await spoil(24);
+      expect(await rollups.backfillRollups(db)).toBeLessThanOrEqual(4);
+      for (const hours of [72, 24])
+        expect(await bucketRow("gap-host", hours)).toEqual({ n: 3, cpu: 10 });
+      const container = await db.execute(sql`
+        SELECT n FROM container_rollups WHERE "hostId" = 'gap-host' AND bucket = ${aged(72)}`);
+      expect(container.rows).toEqual([{ n: 3 }]);
+
+      // Present but short of samples.
+      await spoil(48);
+      expect(await rollups.backfillRollups(db)).toBeLessThanOrEqual(3);
+      expect(await bucketRow("gap-host", 48)).toEqual({ n: 3, cpu: 10 });
+      expect(await rollups.backfillRollups(db)).toBe(0);
+    } finally {
+      for (const table of ["samples", "sample_rollups", "container_rollups"])
+        await db.execute(
+          sql`DELETE FROM ${sql.raw(table)} WHERE "hostId" = 'gap-host'`,
+        );
+    }
+  });
+
+  it("repetir rollupRecent sin muestras nuevas no reescribe ninguna fila", async () => {
+    // `ctid` changes with every new version of a row.
+    const versions = async () =>
+      (
+        await db.execute(sql`
+          SELECT 's' || ctid::text AS v FROM sample_rollups
+          UNION ALL SELECT 'c' || ctid::text FROM container_rollups ORDER BY 1`)
+      ).rows;
+    await rollups.rollupRecent(db);
+    const before = await versions();
+    expect(before.length).toBeGreaterThan(0);
+    await rollups.rollupRecent(db);
+    expect(await versions()).toEqual(before);
+  });
+
   it("backfill: una muestra tardía en las 2 últimas horas se corrige con rollupRecent", async () => {
     const bucket = sql`date_bin(interval '15 minutes', (now() - interval '40 minutes')::timestamp, timestamp '2000-01-01')`;
     const read = async () =>
@@ -596,6 +717,75 @@ describe.skipIf(!baseUrl)("history rollups", () => {
       });
     });
 
+    it("conserva las muestras de un cubo agregado a medias hasta completarlo", async () => {
+      await isolated(async (tx) => {
+        await seed(tx, "ret-a", 72, 0, 5);
+        await aggregate(tx);
+        const partial = sql`date_bin(interval '15 minutes', (now() - make_interval(hours => 60))::timestamp, timestamp '2000-01-01')`;
+        const inBucket = sql`date_bin(interval '15 minutes', at, timestamp '2000-01-01') = ${partial}`;
+        const kept = await count(tx, inBucket);
+        await tx.execute(sql`UPDATE sample_rollups SET n = n - 1 WHERE bucket = ${partial}`);
+
+        await rollups.pruneSamples(tx, { budgetMs: 60_000 });
+        expect(await count(tx, inBucket)).toBe(kept);
+        expect(await count(tx, sql`${cutoff} AND NOT (${inBucket})`)).toBe(0);
+
+        await rollups.backfillRollups(tx);
+        await rollups.pruneSamples(tx, { budgetMs: 60_000 });
+        expect(await count(tx, cutoff)).toBe(0);
+      });
+    });
+
+    /**
+     * A zone with the Madrid offsets whose clocks went back yesterday, so the
+     * repeated hour falls inside every range whatever the day the test runs.
+     */
+    function changedYesterday() {
+      const date = new Date(Date.now() - 86_400_000);
+      const day =
+        (Date.UTC(2025, date.getUTCMonth(), date.getUTCDate()) - Date.UTC(2025, 0, 0)) /
+        86_400_000;
+      return `CET-1CEST,J${((day + 264) % 365) + 1}/2,J${day}/3`;
+    }
+
+    it.each([
+      ["Europe/Madrid", () => "Europe/Madrid"],
+      ["hora de Madrid con cambio reciente", changedYesterday],
+    ])("con la sesión en %s poda y devuelve lo mismo", async (_, zone) => {
+      await isolated(async (tx) => {
+        await tx.execute(sql`SELECT set_config('TimeZone', ${zone()}, true)`);
+        await seedSamples(tx, "nas-home", 8);
+        await aggregate(tx);
+
+        const [seconds, bucket] = HISTORY_RANGES["7d"];
+        for (const [range, span, width] of [
+          ["24h", 86400, 120],
+          ["7d", seconds, bucket],
+        ] as const) {
+          const rows = await rollups.readContainersHistory(tx, "nas-home", range);
+          for (const name of ["alpha", "beta"])
+            expectEquivalent(
+              rows.filter((row) => row.container === name),
+              await rawContainer(tx, "nas-home", name, span, width),
+              CONTAINER_COLUMNS,
+            );
+        }
+
+        // What the statement before this shape selected.
+        const ids = async (where: ReturnType<typeof sql>) =>
+          (await tx.execute(sql`SELECT id FROM samples s WHERE ${where} ORDER BY id`)).rows;
+        const survivors = await ids(sql`NOT (
+          s.at < now() - make_interval(hours => 48)
+          AND EXISTS (SELECT 1 FROM sample_rollups r WHERE r."hostId" = s."hostId"
+            AND r.bucket = date_bin(interval '15 minutes', s.at, timestamp '2000-01-01'))
+          AND EXISTS (SELECT 1 FROM samples newer WHERE newer."hostId" = s."hostId"
+            AND (newer.at, newer.id) > (s.at, s.id)))`);
+        const { deleted } = await rollups.pruneSamples(tx, { budgetMs: 60_000 });
+        expect(deleted).toBeGreaterThan(0);
+        expect(await ids(sql`true`)).toEqual(survivors);
+      });
+    });
+
     it("conserva la última muestra de cada host aunque sea antigua y esté agregada", async () => {
       await isolated(async (tx) => {
         await seed(tx, "ret-a", 100, 60);
@@ -661,6 +851,37 @@ describe.skipIf(!baseUrl)("history rollups", () => {
       });
     });
 
+    it("recalcular un cubo a medio podar conserva sus medias completas", async () => {
+      await isolated(async (tx) => {
+        const bucket = sql`date_bin(interval '15 minutes', (now() - interval '50 hours')::timestamp, timestamp '2000-01-01')`;
+        await tx.execute(sql`
+          INSERT INTO samples ("hostId", at, data)
+          SELECT 'ret-a', ${bucket} + make_interval(mins => m), jsonb_build_object('cpu', m,
+            'containers', jsonb_build_array(jsonb_build_object('name', 'c', 'cpu', m)))
+          FROM generate_series(0, 14) m`);
+        await seed(tx, "ret-a", 1, 0);
+        await aggregate(tx);
+        const read = async () =>
+          (
+            await tx.execute(sql`
+              SELECT n, cpu FROM sample_rollups WHERE "hostId" = 'ret-a' AND bucket = ${bucket}
+              UNION ALL
+              SELECT n, cpu FROM container_rollups WHERE "hostId" = 'ret-a' AND bucket = ${bucket}`)
+          ).rows;
+        const whole = [
+          { n: 15, cpu: 7 },
+          { n: 15, cpu: 7 },
+        ];
+        expect(await read()).toEqual(whole);
+
+        const pruned = await rollups.pruneSamples(tx, { batchSize: 6, budgetMs: 0 });
+        expect(pruned).toEqual({ deleted: 6, exhausted: false });
+        await rollups.backfillRollups(tx);
+
+        expect(await read()).toEqual(whole);
+      });
+    });
+
     it("pruneHistory poda rollups e ingest a 30 días y repetirla no borra nada", async () => {
       await isolated(async (tx) => {
         await seed(tx, "ret-a", 100, 0);
@@ -702,6 +923,37 @@ describe.skipIf(!baseUrl)("history rollups", () => {
           containerRollups: 0,
           ingestEvents: 0,
         });
+      });
+    });
+
+    it("una poda sin tiempo termina con las muestras de más de 30 días en pasadas posteriores", async () => {
+      await isolated(async (tx) => {
+        await seed(tx, "ret-a", 35 * 24, 0, 30);
+        await aggregate(tx);
+        const old = sql`at < now() - interval '30 days'`;
+        const pass = () => rollups.pruneHistory(tx, { batchSize: 100, budgetMs: 0 });
+
+        await pass();
+        expect(await count(tx, old)).toBeGreaterThan(0);
+
+        for (let left = 50; left > 0 && !(await pass()).exhausted; left -= 1);
+        expect(await count(tx, cutoff)).toBe(0);
+        const rollupsLeft = await tx.execute(sql`
+          SELECT 1 FROM sample_rollups WHERE bucket < now() - interval '30 days'`);
+        expect(rollupsLeft.rows).toHaveLength(0);
+      });
+    });
+
+    it("un host retirado hace más de 30 días no deja cubos pendientes al arrancar", async () => {
+      await isolated(async (tx) => {
+        await seed(tx, "ret-live", 48, 0);
+        await seed(tx, "ret-gone", 60 * 24, 60 * 24 - 2);
+        await rollups.backfillRollups(tx);
+
+        await rollups.pruneHistory(tx, { budgetMs: 60_000 });
+
+        expect(await count(tx, sql`"hostId" = 'ret-gone'`)).toBe(1);
+        expect(await rollups.backfillRollups(tx)).toBe(0);
       });
     });
   });

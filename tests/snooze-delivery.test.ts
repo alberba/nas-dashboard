@@ -277,6 +277,49 @@ describe.skipIf(!baseUrl)("snooze delivery", () => {
     }
   });
 
+  it("never retries an unsent opening silenced while it waited", async () => {
+    const fake = fakeProvider(() => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("refused"), {
+          code: "ECONNREFUSED",
+          syscall: "connect",
+        }),
+      });
+    });
+    const client = await lockOwner();
+    const tick = (at: number) =>
+      dispatch.runDispatchOnce({
+        client,
+        config,
+        now: () => at,
+        fetchImpl: fake.transport,
+      });
+    try {
+      const opened = await store.recordIncidentObservation({
+        hostId: "nas-home",
+        key: "connection",
+        failing: true,
+        severity: "critical",
+        title: "NAS sin respuesta",
+        detail: "Sin métricas del agente",
+        now: START,
+        delivery: { channel: "telegram", reason: "policy_immediate" },
+      });
+      expect((await tick(START + 1_000)).action).toBe("retry");
+      await setSnooze(START + HOUR_MS);
+
+      expect((await tick(START + 120_000)).action).toBe("suppressed");
+      // Nothing is re-sent when the silence ends either.
+      expect((await tick(START + 2 * HOUR_MS)).action).toBe("idle");
+      expect(fake.calls).toHaveLength(1);
+      const [row] = await outboxOf(opened.incidentId!);
+      expect(row).toMatchObject({ status: "suppressed" });
+      expect(row.result?.reason).toBe("snoozed");
+    } finally {
+      await safeEnd(client);
+    }
+  });
+
   it("withholds the escalation of a silenced first notice", async () => {
     const opened = await store.recordIncidentObservation({
       hostId: "nas-home",

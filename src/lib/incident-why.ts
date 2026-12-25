@@ -2,8 +2,8 @@
  * "Why did this reach me?": the notice state and its queued reply.
  *
  * One reply is sent per state of the notice (D-09). A state is the last event
- * that changed what the notice says: its opening, a severity change or its
- * closure. Acknowledging and silencing are "I saw it" and "not now", so they do
+ * that changed what the notice says: its opening, a severity or text change or
+ * its closure. Acknowledging and silencing are "I saw it" and "not now", so they do
  * not open a new state and never allow a second reply (BOT-06).
  *
  * The reply is outbox work like any other Telegram send: the unique `key` is
@@ -19,7 +19,12 @@ import { incidentEvents, incidents, notificationOutbox } from "./schema";
 import type { Metrics } from "./types";
 
 /** Events that change what the notice explains; every other kind is ignored. */
-export const WHY_STATE_EVENT_KINDS = ["opened", "severity", "closed"] as const;
+export const WHY_STATE_EVENT_KINDS = [
+  "opened",
+  "severity",
+  "updated",
+  "closed",
+] as const;
 
 /** Minimal Drizzle base a pool, a transaction and `workerDb` all satisfy. */
 export type WhyExecutor = Pick<Transaction, "select" | "insert">;
@@ -106,19 +111,48 @@ export async function enqueueWhyReply(
   return queued ? "queued" : "duplicate";
 }
 
+/** Incident key prefix of one volume; a bare `disk` predates it. */
+export const DISK_PREFIX = "disk:";
+
+/**
+ * Every volume the agent reports, by incident key. A file root is also in
+ * `filesystems` under the same name and keeps its root ID as its key, so it
+ * counts once. Older agents only send the roots.
+ */
+export function diskVolumes(
+  metrics: Metrics,
+): Map<string, { name: string; share: number }> {
+  const disks = metrics.disks ?? [];
+  const roots = new Map(disks.map((disk) => [disk.name, disk.root]));
+  const reported = metrics.filesystems?.length ? metrics.filesystems : disks;
+  const volumes = new Map<string, { name: string; share: number }>();
+  for (const { name, used, total } of reported) {
+    if (total <= 0) continue;
+    const key = DISK_PREFIX + (roots.get(name) ?? name);
+    const share = (used / total) * 100;
+    // Two configured volumes may share a name: the fullest one decides.
+    if (share >= (volumes.get(key)?.share ?? 0)) volumes.set(key, { name, share });
+  }
+  return volumes;
+}
+
 export type WhyReading = { value: number; unit: string };
 
 /**
  * The value the rule read for one key, from the latest sample of the host.
  * Temperature is the highest sensor, CPU the busy percentage, memory the used
- * share and disk the fullest volume; any other key has no measurement to show
- * and explains rule and channel only.
+ * share and disk the volume of the key, or the fullest file root for a bare
+ * `disk`; any other key has no measurement and explains rule and channel only.
  */
 export function readingFor(
   key: string,
   metrics: Metrics | null | undefined,
 ): WhyReading | null {
   if (!metrics) return null;
+  if (key.startsWith(DISK_PREFIX)) {
+    const volume = diskVolumes(metrics).get(key);
+    return volume ? { value: Math.round(volume.share), unit: "%" } : null;
+  }
   switch (key) {
     case "temperature": {
       const values = (metrics.temperatures ?? [])

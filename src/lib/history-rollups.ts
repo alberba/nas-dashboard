@@ -90,6 +90,19 @@ const sampleAverages = sql`
       CASE WHEN jsonb_typeof(data->'disks') = 'array'
         THEN data->'disks' ELSE '[]'::jsonb END) d)) AS storage`;
 
+/**
+ * The matching samples with only the fields `sampleAverages` reads. `data` is
+ * a large compressed value (every container is in it) and each `data->…` on the
+ * table would decompress it again; `OFFSET 0` keeps the planner from inlining
+ * the subquery and undoing that.
+ */
+const sampleFields = (where: SQL) => sql`(
+  SELECT "hostId", at, jsonb_build_object('cpu', f.cpu, 'memory', f.memory,
+    'network', f.network, 'io', f.io, 'load', f.load, 'disks', f.disks) AS data
+  FROM samples CROSS JOIN LATERAL jsonb_to_record(samples.data)
+    f(cpu jsonb, memory jsonb, network jsonb, io jsonb, load jsonb, disks jsonb)
+  WHERE ${where} OFFSET 0) fields`;
+
 const series = (seconds: number, bucket: number) => sql`
   SELECT generate_series(
     date_bin(${interval(bucket)}, now() - ${interval(seconds)}, ${ORIGIN}),
@@ -113,6 +126,15 @@ const containerElements = sql`
   ) c`;
 
 /**
+ * Pruning can leave a bucket with part of its samples; recomputing it then must
+ * not replace the complete row, so a bucket never goes down in sample count.
+ * Samples are never modified, so an equal count means the same samples and the
+ * row is left alone instead of being rewritten every minute.
+ */
+const keepsFullerBucket = (table: "sample_rollups" | "container_rollups") =>
+  sql`WHERE ${sql.raw(table)}.n < EXCLUDED.n`;
+
+/**
  * One definition of the sample aggregation, shared by the periodic pass and the
  * backfill. `from` and `to` are SQL expressions comparable to `samples.at`; the
  * caller aligns `from` to a bucket so a bucket is always recomputed whole.
@@ -124,9 +146,10 @@ function sampleRollupStatement(from: SQL, to: SQL) {
     SELECT "hostId",
       date_bin(${interval(ROLLUP_BUCKET_SECONDS)}, at, ${ORIGIN}) AS bucket,
       count(*)::int AS n, ${sampleAverages}
-    FROM samples WHERE at >= ${from} AND at < ${to}
+    FROM ${sampleFields(sql`at >= ${from} AND at < ${to}`)}
     GROUP BY 1, 2
-    ON CONFLICT ("hostId", bucket) DO UPDATE SET ${upsertAll(names)}`;
+    ON CONFLICT ("hostId", bucket) DO UPDATE SET ${upsertAll(names)}
+    ${keepsFullerBucket("sample_rollups")}`;
 }
 
 /** The same aggregation per container, from `data->'containers'`. */
@@ -144,7 +167,8 @@ function containerRollupStatement(from: SQL, to: SQL) {
     FROM samples s ${containerElements}
     WHERE s.at >= ${from} AND s.at < ${to} AND c->>'name' IS NOT NULL
     GROUP BY 1, 2, 3
-    ON CONFLICT ("hostId", container, bucket) DO UPDATE SET ${upsertAll(names)}`;
+    ON CONFLICT ("hostId", container, bucket) DO UPDATE SET ${upsertAll(names)}
+    ${keepsFullerBucket("container_rollups")}`;
 }
 
 /** Aggregates `[from, to)` into both rollup tables, in the caller's transaction. */
@@ -171,11 +195,31 @@ export async function rollupRecent(executor: HistoryExecutor, now?: Date) {
 }
 
 /**
+ * The first bucket, on any host, whose samples are not all in its rollup, or
+ * null. It counts index entries only. Both rollup tables are written in one
+ * transaction, so `sample_rollups` answers for the containers too.
+ */
+async function firstPendingBucket(
+  executor: Pick<HistoryExecutor, "execute">,
+): Promise<string | null> {
+  const result = await executor.execute(sql`
+    SELECT min(s.bucket)::text AS bucket
+    FROM (
+      SELECT "hostId", date_bin(${interval(ROLLUP_BUCKET_SECONDS)}, at, ${ORIGIN}) AS bucket,
+        count(*) AS n
+      FROM samples GROUP BY 1, 2) s
+    LEFT JOIN sample_rollups r ON r."hostId" = s."hostId" AND r.bucket = s.bucket
+    WHERE r.n IS NULL OR r.n < s.n`);
+  return (result.rows[0] as { bucket: string | null }).bucket;
+}
+
+/**
  * Populates both tables from the existing history, one day and one transaction
  * at a time so memory and lock time stay bounded (D-20: the rollups are filled
  * before the raw retention is shortened). It runs the same statements as the
- * periodic pass over each whole day, so it is idempotent and a late sample is
- * folded in by the next run. Days are walked as `timestamp` without zone,
+ * periodic pass from the first pending bucket on, so a restart does not repeat
+ * the finished history, it is idempotent and a late sample is folded in by the
+ * next run. Days are walked as `timestamp` without zone,
  * like `samples.at`. Returns the number of days processed. Nothing is deleted.
  */
 export async function backfillRollups(
@@ -186,9 +230,11 @@ export async function backfillRollups(
     stopping?: () => boolean;
   } = {},
 ): Promise<number> {
+  const first = await firstPendingBucket(executor);
+  if (first === null) return 0;
   const days = await executor.execute(sql`
     SELECT d::date::text AS day FROM generate_series(
-      date_trunc('day', (SELECT min(at) FROM samples)),
+      date_trunc('day', ${first}::timestamp),
       date_trunc('day', now()::timestamp), interval '1 day') d`);
   let done = 0;
   for (const { day } of days.rows as { day: string }[]) {
@@ -196,7 +242,7 @@ export async function backfillRollups(
     await executor.transaction(async (tx) => {
       await rollupRange(
         tx,
-        sql`${day}::timestamp`,
+        sql`greatest(${day}::timestamp, ${first}::timestamp)`,
         sql`${day}::timestamp + interval '1 day'`,
       );
     });
@@ -210,7 +256,7 @@ function rawHistoryStatement(hostId: string, seconds: number, bucket: number) {
   return sql`
     WITH series AS (${series(seconds, bucket)}),
     grouped AS (SELECT date_bin(${interval(bucket)}, at, ${ORIGIN}) AS at, ${sampleAverages}
-      FROM samples WHERE "hostId" = ${hostId} AND at > now() - ${interval(seconds)} GROUP BY 1)
+      FROM ${sampleFields(sql`"hostId" = ${hostId} AND at > now() - ${interval(seconds)}`)} GROUP BY 1)
     ${overviewSelect}`;
 }
 
@@ -326,6 +372,12 @@ export async function readContainerHistory(
   return result.rows as HistoryRow[];
 }
 
+/**
+ * `grouped.at` is cast in both joins below because `timestamp = timestamptz`
+ * cannot be hashed and the plan degrades to a join by container alone. This is
+ * the conversion that operator already does; casting `series.at` instead would
+ * repeat a bucket in the hour that a daylight saving change plays twice.
+ */
 async function rawAllContainersHistory(
   executor: HistoryExecutor,
   hostId: string,
@@ -351,7 +403,7 @@ async function rawAllContainersHistory(
       GROUP BY 1, 2)
     SELECT series.at, containers.container, grouped.cpu, grouped.memory, grouped.rx, grouped.tx
     FROM series CROSS JOIN containers
-    LEFT JOIN grouped ON grouped.at = series.at AND grouped.container = containers.container
+    LEFT JOIN grouped ON grouped.at::timestamptz = series.at AND grouped.container = containers.container
     ORDER BY series.at, containers.container`);
   return result.rows as HistoryRow[];
 }
@@ -392,7 +444,7 @@ export async function readContainersHistory(
       ${stored ? sql`` : sql`GROUP BY 1, 2`})
     SELECT series.at, containers.container, grouped.cpu, grouped.memory, grouped.rx, grouped.tx
     FROM series CROSS JOIN containers
-    LEFT JOIN grouped ON grouped.at = series.at AND grouped.container = containers.container
+    LEFT JOIN grouped ON grouped.at::timestamptz = series.at AND grouped.container = containers.container
     ORDER BY series.at, containers.container`);
   return result.rows as HistoryRow[];
 }
@@ -402,12 +454,19 @@ export type PruneOptions = { batchSize?: number; budgetMs?: number };
 /**
  * Deletes raw samples older than `RAW_RETENTION_HOURS` in batches, each one a
  * statement of its own (short locks, WAL spread out). A sample goes only when
- * its 15-minute bucket is already in `sample_rollups` (the same `date_bin` as
- * the aggregation) and a newer sample of the same host exists, so unaggregated
+ * its 15-minute bucket in `sample_rollups` counts at least the samples still
+ * there (a missing or incomplete bucket keeps all of them until the backfill of
+ * the next start) and a newer sample of the same host exists, so unaggregated
  * history and the latest sample of every host always survive. No new batch
  * starts once `budgetMs` has elapsed, but every pass runs at least one, so
  * `budgetMs: 0` runs exactly one. `exhausted` is true when the last batch
  * deleted fewer rows than `batchSize`. Time comes from the database (`now()`).
+ *
+ * The shape of the statement matters with a large backlog: each batch walks the
+ * buckets from the oldest and reads their samples by index (`OFFSET 0` keeps
+ * that nested loop), and `= ANY(ARRAY(…))` deletes by primary key where `IN`
+ * scanned the whole table. The hour of margin on `r.bucket` only skips recent
+ * buckets: a time inside a skipped daylight saving hour may sort that far off.
  */
 export async function pruneSamples(
   executor: Pick<HistoryExecutor, "execute">,
@@ -420,17 +479,21 @@ export async function pruneSamples(
   let last: number;
   do {
     const result = await executor.execute(sql`
-      DELETE FROM samples WHERE id IN (
-        SELECT s.id FROM samples s
-        WHERE s.at < now() - make_interval(hours => ${RAW_RETENTION_HOURS})
-          AND EXISTS (
-            SELECT 1 FROM sample_rollups r
-            WHERE r."hostId" = s."hostId"
-              AND r.bucket = date_bin(${interval(ROLLUP_BUCKET_SECONDS)}, s.at, ${ORIGIN}))
-          AND EXISTS (
-            SELECT 1 FROM samples newer
-            WHERE newer."hostId" = s."hostId" AND (newer.at, newer.id) > (s.at, s.id))
-        LIMIT ${batchSize})`);
+      DELETE FROM samples WHERE id = ANY(ARRAY(
+        SELECT s.id FROM sample_rollups r
+        CROSS JOIN LATERAL (
+          SELECT id, at, count(*) OVER () AS n FROM samples
+          WHERE "hostId" = r."hostId" AND at >= r.bucket
+            AND at < r.bucket + ${interval(ROLLUP_BUCKET_SECONDS)}
+          OFFSET 0) s
+        WHERE r.bucket < now() - make_interval(hours => ${RAW_RETENTION_HOURS - 1})
+          AND s.at < now() - make_interval(hours => ${RAW_RETENTION_HOURS})
+          AND s.n <= r.n
+          AND (SELECT true FROM samples newer
+            WHERE newer."hostId" = r."hostId" AND (newer.at, newer.id) > (s.at, s.id)
+            ORDER BY newer.at LIMIT 1)
+        ORDER BY r.bucket
+        LIMIT ${batchSize}))`);
     last = result.rowCount ?? 0;
     deleted += last;
   } while (last >= batchSize && performance.now() - startedAt < budgetMs);
@@ -442,6 +505,11 @@ export async function pruneSamples(
  * rollups and the ingest events older than `ROLLUP_RETENTION_DAYS`. The
  * signature window of an ingest event is 300 s, so 30 days is ample for its
  * idempotency while the table stays bounded.
+ *
+ * A bucket keeps its row in `sample_rollups` while it has samples: without it
+ * `pruneSamples` would never delete them and every start would backfill from
+ * there. The `LIMIT 1` subquery is one index probe per old bucket; `NOT EXISTS`
+ * lets the planner join the whole of `samples` by host instead.
  */
 export async function pruneHistory(
   executor: Pick<HistoryExecutor, "execute">,
@@ -450,7 +518,10 @@ export async function pruneHistory(
   const samplesResult = await pruneSamples(executor, options);
   const cutoff = sql`now() - make_interval(days => ${ROLLUP_RETENTION_DAYS})`;
   const sampleRollups = await executor.execute(
-    sql`DELETE FROM sample_rollups WHERE bucket < ${cutoff}`,
+    sql`DELETE FROM sample_rollups r WHERE bucket < ${cutoff}
+      AND (SELECT true FROM samples s WHERE s."hostId" = r."hostId"
+        AND s.at >= r.bucket AND s.at < r.bucket + ${interval(ROLLUP_BUCKET_SECONDS)}
+        LIMIT 1) IS NULL`,
   );
   const containerRollups = await executor.execute(
     sql`DELETE FROM container_rollups WHERE bucket < ${cutoff}`,

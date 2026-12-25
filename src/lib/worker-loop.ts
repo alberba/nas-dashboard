@@ -14,6 +14,8 @@ import type { WorkerHealth } from "./worker-health";
 
 export const WORKER_DRAIN_TURNS = 20;
 export const WORKER_CLEANUP_MS = 3_600_000;
+/** Wait after a failed cleanup, so one bad statement never costs every turn. */
+export const WORKER_CLEANUP_RETRY_MS = 300_000;
 export const WORKER_IDLE_MS = 1_000;
 /**
  * Longest Telegram poll of one turn. A long poll past this would delay the
@@ -99,6 +101,10 @@ export async function workerTurn(deps: WorkerTurnDeps): Promise<void> {
   await deps.health.renew();
 
   if (deps.now() - deps.state.lastCleanup > WORKER_CLEANUP_MS) {
+    // Marked before the run: a failing cleanup must not cut every turn short of
+    // the rollups and the Telegram poll.
+    deps.state.lastCleanup =
+      deps.now() - WORKER_CLEANUP_MS + WORKER_CLEANUP_RETRY_MS;
     await deps.cleanup();
     deps.state.lastCleanup = deps.now();
     await deps.health.renew();

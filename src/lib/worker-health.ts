@@ -16,8 +16,8 @@ import { join } from "node:path";
 export const WORKER_HEALTH_FILE = "/tmp/nas-dashboard-worker-health.json";
 /**
  * A mark older than this means the loop stopped making progress. Docker probes
- * every 30 s with 3 retries, so three missed probes (90 s) cover both the
- * ordinary 25 s agent collection and a 10 s provider request.
+ * every 30 s with 3 retries, so three missed probes (90 s) cover a 10 s
+ * provider request and the bounded wait for the agents.
  */
 export const WORKER_STALE_MS = 90_000;
 /** A mark dated further ahead than this is not trustworthy. */
@@ -55,6 +55,8 @@ export type WorkerHealthOptions = {
   now?: () => number;
   /** Re-checked before every renewal so a lost lock never extends health. */
   holdsLock: () => Promise<boolean>;
+  /** True while work started by the loop is stuck, even if the loop goes on. */
+  stalled?: () => boolean;
   /** Injectable boot identity; by default read from `/proc/<pid>/stat`. */
   startIdentity?: () => Promise<string | null>;
   /** Finite operational messages; never includes secrets or file contents. */
@@ -192,6 +194,7 @@ export class WorkerHealth {
   private readonly pid: number;
   private readonly now: () => number;
   private readonly holdsLock: () => Promise<boolean>;
+  private readonly stalled: () => boolean;
   private readonly identity: () => Promise<string | null>;
   private readonly log?: (line: string) => void;
   private lastReported: boolean | null = null;
@@ -203,6 +206,7 @@ export class WorkerHealth {
     this.pid = options.pid ?? process.pid;
     this.now = options.now ?? Date.now;
     this.holdsLock = options.holdsLock;
+    this.stalled = options.stalled ?? (() => false);
     this.identity =
       options.startIdentity ??
       (() => readProcessStartIdentity(this.pid, procRoot));
@@ -224,6 +228,10 @@ export class WorkerHealth {
     if (this.closed) return false;
     if (!(await this.holdsLock())) {
       this.report(false, "lock_lost");
+      return false;
+    }
+    if (this.stalled()) {
+      this.report(false, "collection_stalled");
       return false;
     }
     const startedAt = await this.identity();
