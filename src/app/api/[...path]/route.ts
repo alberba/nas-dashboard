@@ -46,7 +46,6 @@ import {
   resolveHost,
   HostConfigError,
   HostNotFound,
-  type HostConfig,
 } from "@/lib/hosts";
 import { deploymentsForHost } from "@/lib/deployments";
 import { eventsForHost } from "@/lib/events";
@@ -67,6 +66,7 @@ import {
   githubConfig,
   GithubConfigError,
   GithubUnavailable,
+  belongsElsewhere,
   relatePullRequests,
 } from "@/lib/github";
 import { projectDigestOverview, type DigestOverview } from "@/lib/digest-runs";
@@ -84,9 +84,9 @@ import { handleIncoming } from "@/lib/jellyfin/incoming";
 import { handleIncomingImage } from "@/lib/jellyfin/incoming-image";
 import { handleJellyfinLibrary } from "@/lib/jellyfin/library";
 import { handleJellyfinSessions } from "@/lib/jellyfin/sessions";
-import { deployProgressForHost } from "@/lib/deploy-progress";
+import { deployProgressForHost, renovateContainers } from "@/lib/deploy-progress";
 import { mergeRenovatePullRequest } from "@/lib/renovate-merge";
-import type { Metrics, RenovateContainer, Settings } from "@/lib/types";
+import type { Settings } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 const json = (value: unknown, status = 200) =>
@@ -118,34 +118,6 @@ function requestHost(value: unknown): string | null {
     if (typeof host === "string" && host) return host;
   }
   return null;
-}
-
-/** Containers that Docker Compose created, with the labels used to join a PR. */
-async function renovateContainers(hosts: HostConfig[]) {
-  const result: RenovateContainer[] = [];
-  for (const host of hosts) {
-    const [latest] = await db
-      .select({ data: samples.data })
-      .from(samples)
-      .where(eq(samples.hostId, host.id))
-      .orderBy(desc(samples.at))
-      .limit(1);
-    const containers = (latest?.data as Metrics | undefined)?.containers ?? [];
-    for (const container of containers) {
-      const project = container.composeProject ?? container.compose?.project;
-      const service = container.composeService ?? container.compose?.service;
-      if (!project || !service) continue;
-      result.push({
-        hostId: host.id,
-        id: container.id,
-        name: container.name,
-        image: container.image,
-        project,
-        service,
-      });
-    }
-  }
-  return result;
 }
 
 async function handle(
@@ -423,9 +395,14 @@ async function handle(
         return json({ enabled: false, repository: null, prs: [] });
       const hosts = getHosts();
       const selected = request.nextUrl.searchParams.get("host");
-      const scope = selected ? [resolveHost(hosts, selected)] : hosts;
-      const containers = await renovateContainers(scope);
-      const prs = await fetchRenovatePullRequests(config);
+      const host = selected ? resolveHost(hosts, selected) : null;
+      const everywhere = await renovateContainers(hosts);
+      const containers = host
+        ? everywhere.filter((entry) => entry.hostId === host.id)
+        : everywhere;
+      const prs = (await fetchRenovatePullRequests(config)).filter(
+        (pr) => !host || !belongsElsewhere(pr, host.id, everywhere),
+      );
       return json({
         enabled: true,
         repository: config.repository,
@@ -440,8 +417,9 @@ async function handle(
       });
     }
     if (route === "renovate/progress" && !mutation) {
+      const hosts = getHosts();
       const host = resolveHost(
-        getHosts(),
+        hosts,
         request.nextUrl.searchParams.get("host"),
       );
       const config = githubConfig();
@@ -453,7 +431,7 @@ async function handle(
           snapshotAvailable: false,
           updates: [],
         });
-      return json(await deployProgressForHost({ config, host }));
+      return json(await deployProgressForHost({ config, host, hosts }));
     }
     if (route === "overview" && !mutation) {
       const hosts = getHosts();

@@ -383,6 +383,8 @@ export type RenovatePullRequest = {
   ci: RenovateCi;
   type: RenovateUpdateType;
   updates: RenovateUpdate[];
+  /** Some changed file gave no update, so `updates` may not be all it touches. */
+  partial?: boolean;
   containers: RenovateContainer[];
 };
 export type RenovateOverview = {

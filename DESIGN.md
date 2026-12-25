@@ -226,7 +226,7 @@ No hay página de archivos: para eso está Filebrowser, en el buscador. Las apli
 
 **Actividad** guarda las entregas, el inventario y los episodios inhibidos dentro de cada incidencia. La que llega por un enlace se abre sola y recibe el foco.
 
-**Actualizaciones** separa lo que espera a una persona de lo que avanza solo. En «Por decidir» están las releases retenidas, las PR que no se fusionan solas o que fallan y los candidatos de seguridad. «Nada por decidir» solo aparece cuando se han leído bien todas las fuentes; si falta alguna, se dice cuál. Cada contenedor aparece una vez, con su comparación de seguridad más reciente. No se ofrecen aprobaciones, forzados ni retiradas de pins que el servidor no soporte.
+**Actualizaciones** separa lo que espera a una persona de lo que avanza solo. En «Por decidir» están las releases retenidas, las PR que no se fusionan solas o que fallan y los candidatos de seguridad. Una PR que solo toca contenedores del otro host no sale en este; si no se sabe a cuál toca, sale en los dos. «Nada por decidir» solo aparece cuando se han leído bien todas las fuentes; si falta alguna, se dice cuál. Cada contenedor aparece una vez, con su comparación de seguridad más reciente. No se ofrecen aprobaciones, forzados ni retiradas de pins que el servidor no soporte.
 
 ## Móvil
 

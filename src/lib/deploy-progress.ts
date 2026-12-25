@@ -2,6 +2,7 @@ import { desc, eq } from "drizzle-orm";
 import { containerHealth } from "./containers";
 import { db } from "./db";
 import {
+  belongsElsewhere,
   fetchCachedChecks,
   fetchDeployReleases,
   fetchMergedRenovatePullRequests,
@@ -27,6 +28,7 @@ import type {
   Metrics,
   RenovateCi,
   RenovateContainer,
+  RenovatePullRequest,
 } from "./types";
 
 const MERGED_WINDOW_MS = 48 * 60 * 60_000;
@@ -100,8 +102,16 @@ export function deployProgressFor({
   const superseded = Boolean(
     release && installed && compareReleaseTags(installed, release.tag) > 0,
   );
+  // The same release, installed after it failed, was a retry that worked.
+  const retried = Boolean(
+    release &&
+      installed === release.tag &&
+      installedAt &&
+      failedAt &&
+      Date.parse(installedAt) >= Date.parse(failedAt),
+  );
   const deploymentFailed = Boolean(
-    release && failedRelease === release.tag && !superseded,
+    release && failedRelease === release.tag && !superseded && !retried,
   );
   const deploymentPending = Boolean(release && pending === release.tag);
   const restored = Boolean(
@@ -110,6 +120,9 @@ export function deployProgressFor({
   const health = containers.map(containerHealth);
   const unhealthy = health.includes("unhealthy");
   const starting = health.includes("starting");
+  const unchecked = containers.some(
+    (entry, index) => entry.state === "running" && health[index] === "none",
+  );
   // A service that ends by SIGKILL or SIGTERM was stopped, it did not fail.
   const down = containers.some(
     ({ state, exitCode, oneShot }) =>
@@ -201,7 +214,14 @@ export function deployProgressFor({
     healthStep = step("health", "current", "Arrancando", installedAt);
   else if (notRunning)
     healthStep = step("health", "current", "Contenedor parado", installedAt);
-  else healthStep = step("health", "done", "Sano", installedAt);
+  // Without a healthcheck Docker only knows that it runs.
+  else
+    healthStep = step(
+      "health",
+      "done",
+      unchecked ? "Activo" : "Sano",
+      installedAt,
+    );
 
   const steps = [
     prStep,
@@ -273,6 +293,16 @@ async function latestContainers(hostId: string): Promise<Container[]> {
   return (latest?.data as Metrics | undefined)?.containers ?? [];
 }
 
+/** Containers that Docker Compose created, with the labels used to join a PR. */
+export async function renovateContainers(
+  hosts: HostConfig[],
+): Promise<RenovateContainer[]> {
+  const result: RenovateContainer[] = [];
+  for (const host of hosts)
+    result.push(...composeContainers(host.id, await latestContainers(host.id)));
+  return result;
+}
+
 async function safeSnapshot(
   host: HostConfig,
 ): Promise<MaintenanceSnapshot | null> {
@@ -320,15 +350,19 @@ async function releaseForMerge(
 /**
  * Loads the recent updates and combines GitHub with each host's agent snapshot.
  * Open pull requests always appear; merged ones appear for two days so a late
- * deployment (including a restored failure) is still visible.
+ * deployment (including a restored failure) is still visible, unless they are
+ * known to touch only another host.
  */
 export async function deployProgressForHost({
   config,
   host,
+  hosts,
   now = new Date(),
 }: {
   config: GithubConfig;
   host: HostConfig;
+  /** Every host, to know which updates belong only to another one. */
+  hosts: HostConfig[];
   now?: Date;
 }): Promise<DeployProgressOverview> {
   const open = await fetchRenovatePullRequests(config);
@@ -338,6 +372,10 @@ export async function deployProgressForHost({
   );
   const containers = await latestContainers(host.id);
   const allRenovate = composeContainers(host.id, containers);
+  const everywhere = [
+    ...allRenovate,
+    ...(await renovateContainers(hosts.filter(({ id }) => id !== host.id))),
+  ];
   const byId = new Map(containers.map((entry) => [entry.id, entry]));
 
   const related = (pr: {
@@ -393,11 +431,24 @@ export async function deployProgressForHost({
     }),
   );
 
+  // Without a sample here nothing proves that an update belongs elsewhere.
+  const elsewhere = (update: DeployProgressUpdate, pr: RenovatePullRequest) => {
+    if (!allRenovate.length || update.containers.length) return false;
+    const roles = update.release?.roles ?? [];
+    return (
+      (roles.length > 0 && !roles.includes(host.role)) ||
+      belongsElsewhere(pr, host.id, everywhere)
+    );
+  };
+
   return {
     enabled: true,
     repository: config.repository,
     host: { id: host.id, name: host.name, role: host.role },
     snapshotAvailable: snapshot !== null,
-    updates: [...openUpdates, ...mergedUpdates],
+    updates: [
+      ...openUpdates,
+      ...mergedUpdates.filter((update, index) => !elsewhere(update, merged[index])),
+    ],
   };
 }

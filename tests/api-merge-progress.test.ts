@@ -627,6 +627,13 @@ describe.skipIf(!baseUrl)("merge and deploy progress API", () => {
         url: agent.url,
         token: agent.token,
       },
+      {
+        id: "apps",
+        name: "Apps",
+        role: "apps-server",
+        url: agent.url,
+        token: agent.token,
+      },
     ]);
     process.env.GITHUB_TOKEN = token;
     process.env.GITHUB_REPOSITORY = repository;
@@ -1255,6 +1262,61 @@ describe.skipIf(!baseUrl)("merge and deploy progress API", () => {
           ),
         ),
       ).toBe(true);
+    });
+
+    describe("merged updates of another host", () => {
+      const seerr = container("seerr", "ghcr.io/seerr-team/seerr:v3.5.2", "seerr");
+      const radarr = container("radarr", "lscr.io/linuxserver/radarr:6", "radarr");
+
+      async function visible({
+        here,
+        there = [],
+        roles = ["instance", "apps-server"],
+      }: {
+        here: Container[] | null;
+        there?: Container[];
+        roles?: string[] | null;
+      }) {
+        await db.delete(tables.samples);
+        for (const [hostId, containers] of [
+          ["nas-home", here],
+          ["apps", there],
+        ] as const)
+          if (containers)
+            await db.insert(tables.samples).values({
+              hostId,
+              at: new Date(),
+              data: metrics([...containers]) as never,
+            });
+        if (roles)
+          Object.assign(github.fixture.manifests["v2.5.0"] as object, { roles });
+        else github.fixture.manifests = {};
+        const body = await (
+          await api("/api/renovate/progress?host=nas-home")
+        ).json();
+        expect(body.enabled).toBe(true);
+        return body.updates.some(
+          (update: { number: number }) => update.number === 90,
+        );
+      }
+
+      it("hides a release that is only for the other role", async () => {
+        expect(await visible({ here: [radarr], roles: ["apps-server"] })).toBe(false);
+      });
+
+      it("hides an update that only the other host runs", async () => {
+        expect(await visible({ here: [radarr], there: [seerr] })).toBe(false);
+      });
+
+      it.each([
+        ["it runs here too", { here: [seerr], there: [seerr] }],
+        ["nobody runs it", { here: [radarr] }],
+        ["its release has no known role", { here: [radarr], roles: [] }],
+        ["it has no manifest", { here: [radarr], roles: null }],
+        ["this host has no sample", { here: null, there: [seerr], roles: ["apps-server"] }],
+      ])("keeps it when %s", async (_, scope) => {
+        expect(await visible(scope)).toBe(true);
+      });
     });
 
     it("recognizes a merged list entry that only carries merged_at", async () => {
