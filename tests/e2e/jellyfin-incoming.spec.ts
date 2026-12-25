@@ -297,3 +297,35 @@ for (const width of [1440, 1000, 390])
       ),
     ).toBeLessThanOrEqual(0);
   });
+
+for (const width of [390, 360, 320])
+  test(`the choices with three-figure counts fit the panel at ${width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const many = <T extends { id: string }>(item: T) =>
+      Array.from({ length: 888 }, (_, i) => ({ ...item, id: `${i}` }));
+    await serve(page, {
+      ...incoming,
+      downloads: many(film),
+      requests: many(incoming.requests[0]),
+      releases: many(incoming.releases[0]),
+    });
+    await page.goto("/?view=jellyfin");
+    const group = block(page).getByRole("group");
+    await expect(group.getByRole("button")).toHaveCount(3);
+    const panel = (await block(page).boundingBox())!;
+    for (const control of [group, ...(await group.getByRole("button").all())]) {
+      const box = (await control.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(panel.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(panel.x + panel.width);
+      expect(
+        await control.evaluate((node) => node.scrollWidth - node.clientWidth),
+      ).toBeLessThanOrEqual(0);
+    }
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+  });

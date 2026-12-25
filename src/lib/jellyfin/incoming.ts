@@ -11,6 +11,8 @@ const APP_TIMEOUT_MS = 5_000;
 const QUEUE_PAGE = 200;
 const QUEUE_MAX_PAGES = 10;
 const REQUESTS_PAGE = 100;
+/** No more requests than titles fit in the cache. */
+const REQUESTS_MAX_PAGES = 5;
 const RELEASE_DAYS = 14;
 const DAY_MS = 86_400_000;
 const MAX_MESSAGE = 500;
@@ -52,6 +54,7 @@ const queueRowSchema = z.object({
   errorMessage: remoteText,
   statusMessages: z
     .unknown()
+    .optional()
     .transform((value) =>
       validEntries(
         z.object({ messages: optional(z.array(remoteText)) }),
@@ -370,20 +373,32 @@ async function readRequests(
   signal: AbortSignal,
   now: number,
 ): Promise<Request[]> {
-  const answer = z
-    .object({ results: z.array(z.unknown()) })
-    .safeParse(
-      await incomingJson(config, "/api/v1/request", signal, {
-        take: REQUESTS_PAGE,
-        skip: 0,
-        filter: "pending",
-        sort: "added",
-      }),
-    );
-  if (!answer.success) throw new IncomingUnavailable(200);
-  const pending = validEntries(requestSchema, answer.data.results).filter(
-    ({ createdAt }) => !Number.isNaN(Date.parse(createdAt)),
-  );
+  const rows: unknown[] = [];
+  for (let page = 0; page < REQUESTS_MAX_PAGES; page += 1) {
+    const answer = z
+      .object({
+        pageInfo: optional(z.object({ results: z.number() })),
+        results: z.array(z.unknown()),
+      })
+      .safeParse(
+        await incomingJson(config, "/api/v1/request", signal, {
+          take: REQUESTS_PAGE,
+          skip: page * REQUESTS_PAGE,
+          filter: "pending",
+          sort: "added",
+        }),
+      );
+    if (!answer.success) throw new IncomingUnavailable(200);
+    const { pageInfo, results } = answer.data;
+    rows.push(...results);
+    if (!results.length || rows.length >= (pageInfo?.results ?? 0)) break;
+  }
+  // A request made between two pages moves the last one to the next.
+  const pending = [
+    ...new Map(
+      validEntries(requestSchema, rows).map((entry) => [entry.id, entry]),
+    ).values(),
+  ].filter(({ createdAt }) => !Number.isNaN(Date.parse(createdAt)));
   const requests: Request[] = [];
   let next = 0;
   await Promise.all(

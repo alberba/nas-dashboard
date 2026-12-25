@@ -390,3 +390,158 @@ test("an HTTP 200 replay with pending state remains uncertain and is never sent 
   await expect(dialog(page)).toHaveAttribute("data-phase", "pending");
   expect(sent).toHaveLength(1);
 });
+
+/** Holds the answer to every request that matches until it is released. */
+async function hold(page: Page, url: string, json: unknown) {
+  const sent: Request[] = [];
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(url, async (route) => {
+    sent.push(route.request());
+    await released;
+    await route.fulfill({ json });
+  });
+  return { sent, release };
+}
+
+/** Escape again and again, and a close that never passes through the keyboard. */
+async function insistOnClosing(page: Page) {
+  for (let press = 0; press < 5; press += 1) await page.keyboard.press("Escape");
+  await expect(dialog(page)).toBeVisible();
+  await dialog(page).evaluate(async (node: HTMLDialogElement) => {
+    const closed = new Promise((resolve) =>
+      node.addEventListener("close", resolve, { once: true }),
+    );
+    node.close();
+    await closed;
+  });
+  await expect(dialog(page)).toBeVisible();
+  expect(await dialog(page).evaluate((node) => node.matches(":modal"))).toBe(
+    true,
+  );
+}
+
+test("the dialog cannot be closed while the action is being sent", async ({
+  page,
+}) => {
+  await signIn(page);
+  await recentVerification(page, "passkey");
+  const action = await hold(page, endpoint, { status: "success" });
+  await page.goto(harness);
+  await trigger(page).click();
+  await confirm(page).click();
+  await expect(dialog(page)).toHaveAttribute("data-phase", "executing");
+  await expect.poll(() => action.sent.length).toBe(1);
+
+  await insistOnClosing(page);
+  await expect(dialog(page)).toHaveAttribute("data-phase", "executing");
+  await expect(trigger(page)).toBeDisabled();
+  await expect(confirm(page)).toBeDisabled();
+
+  action.release();
+  await expect(page.locator("[data-harness-outcome]")).toHaveAttribute(
+    "data-harness-outcome",
+    "succeeded",
+  );
+  await expect(dialog(page)).toBeHidden();
+  await expect(trigger(page)).toBeFocused();
+  expect(action.sent).toHaveLength(1);
+});
+
+/** The server asks for the password, and its check does not answer yet. */
+async function holdVerification(page: Page) {
+  await page.route("**/api/verification", (route) =>
+    route.fulfill({
+      json: { method: "password", recent: false, reason: "missing" },
+    }),
+  );
+  return hold(page, "**/api/verification/password", {
+    method: "password",
+    recent: true,
+    reason: null,
+  });
+}
+
+async function startVerification(page: Page) {
+  await trigger(page).click();
+  await dialog(page).getByLabel("Contraseña", { exact: true }).fill(password);
+  await confirm(page).click();
+  await expect(dialog(page)).toHaveAttribute("data-phase", "verifying");
+}
+
+test("the dialog cannot be closed during the verification, and the action goes out once", async ({
+  page,
+}) => {
+  await signIn(page);
+  const check = await holdVerification(page);
+  const sent = await answerAction(page, [
+    { status: 200, json: { status: "success" } },
+  ]);
+  await page.goto(harness);
+  await startVerification(page);
+  await insistOnClosing(page);
+  await expect(dialog(page)).toHaveAttribute("data-phase", "verifying");
+  expect(sent).toHaveLength(0);
+
+  check.release();
+  await expect(dialog(page)).toBeHidden();
+  await expect(trigger(page)).toBeFocused();
+  expect(check.sent).toHaveLength(1);
+  expect(sent).toHaveLength(1);
+});
+
+/** Another part of the page asks for its own action, over the one in flight. */
+async function replaceAction(page: Page) {
+  const before = await dialog(page).getByRole("heading").textContent();
+  await page
+    .locator("[data-harness-other]")
+    .evaluate((node: HTMLButtonElement) => node.click());
+  await expect(dialog(page).getByRole("heading")).not.toHaveText(before!);
+  await expect(dialog(page)).toHaveAttribute("data-phase", "ready");
+}
+
+test("the answer to one action neither closes nor completes the dialog of another", async ({
+  page,
+}) => {
+  await signIn(page);
+  await recentVerification(page, "passkey");
+  const action = await hold(page, endpoint, { status: "success" });
+  await page.goto(harness);
+  await trigger(page).click();
+  await confirm(page).click();
+  await expect.poll(() => action.sent.length).toBe(1);
+  await replaceAction(page);
+
+  action.release();
+  // Its own consumer still learns the result.
+  await expect(page.locator("[data-harness-outcome]")).toHaveAttribute(
+    "data-harness-outcome",
+    "succeeded",
+  );
+  await expect(dialog(page)).toBeVisible();
+  await expect(dialog(page)).toHaveAttribute("data-phase", "ready");
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toBeHidden();
+  await expect(trigger(page)).toBeFocused();
+});
+
+test("an action replaced during its verification is never sent", async ({
+  page,
+}) => {
+  await signIn(page);
+  const check = await holdVerification(page);
+  const sent = await answerAction(page, [
+    { status: 200, json: { status: "success" } },
+  ]);
+  await page.goto(harness);
+  await startVerification(page);
+  await replaceAction(page);
+
+  const answered = page.waitForResponse("**/api/verification/password");
+  check.release();
+  await (await answered).finished();
+  // A round trip of the page: an action sent after the check would be out.
+  await page.evaluate(() => fetch("/api/setup"));
+  await expect(dialog(page)).toHaveAttribute("data-phase", "ready");
+  expect(sent).toHaveLength(0);
+});
