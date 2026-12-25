@@ -17,6 +17,7 @@ import {
   editTelegramMessage,
   sendTelegramMessage,
   sendTelegramReply,
+  TELEGRAM_REQUEST_TIMEOUT_MS,
   type TelegramActionButton,
   type TelegramTransport,
 } from "./telegram";
@@ -44,7 +45,7 @@ import { deliverPush, type PushTransport } from "./push";
 export const COLLECTION_LOCK_KEY = 734921;
 /** The HTTP request must finish well before its claim lease expires. */
 export const CLAIM_LEASE_MS = 30_000;
-export const CLAIM_REQUEST_TIMEOUT_MS = 10_000;
+export const CLAIM_REQUEST_TIMEOUT_MS = TELEGRAM_REQUEST_TIMEOUT_MS;
 export const MAX_CONFIRMED_ATTEMPTS = 5;
 
 export type DispatchAction =
@@ -200,19 +201,21 @@ function telegramDelayMs(attempts: number, retryAfterMs: number | null): number 
 }
 
 /**
- * Starts the shared pause at the reception instant of a confirmed 429. It is
- * written before the job's own reschedule, so a crash in between pauses every
- * Telegram delivery instead of letting a new row slip through.
+ * Starts the shared pause at the reception instant of a confirmed 429 and
+ * returns its end. It is written before the job's own reschedule, so a crash in
+ * between pauses every Telegram delivery instead of letting a new row slip
+ * through.
  */
 async function pauseTelegram(
-  client: Client,
-  now: number,
+  context: DispatcherContext,
   attempts: number,
   retryAfterMs: number | null,
 ): Promise<number> {
-  const delay = telegramDelayMs(attempts, retryAfterMs);
-  await beginTelegramCooldown(client, now + delay, "rate_limited", now);
-  return delay;
+  // Read now: `context.now` precedes a request that may have taken seconds.
+  const now = (context.options.now ?? Date.now)();
+  const until = now + telegramDelayMs(attempts, retryAfterMs);
+  await beginTelegramCooldown(context.client, until, "rate_limited", now);
+  return until;
 }
 
 /**
@@ -487,13 +490,9 @@ async function recordTelegramRetry(
   retryAfterMs: number | null,
 ): Promise<DispatchResult> {
   const db = workerDb(context.client);
-  const delay = await pauseTelegram(
-    context.client,
-    context.now,
-    attempts,
-    retryAfterMs,
+  const nextAttemptAt = new Date(
+    await pauseTelegram(context, attempts, retryAfterMs),
   );
-  const nextAttemptAt = new Date(context.now + delay);
   await db.transaction(async (tx) => {
     const [updated] = await tx
       .update(notificationOutbox)
@@ -560,7 +559,12 @@ async function recordTelegramUnsent(
       nextAttemptAt: new Date(
         now + unsentBackoffMs(now - job.createdAt.getTime()),
       ),
-      result: outcome("failed", reason, now),
+      // An edit keeps its own result, like every other outcome of an edit.
+      [job.kind === "incident-edit" ? "editResult" : "result"]: outcome(
+        "failed",
+        reason,
+        now,
+      ),
       claimToken: null,
       leaseUntil: null,
       attemptStartedAt: null,
@@ -789,12 +793,7 @@ async function dispatchTelegramOpening(
       if (attempts >= (context.options.maxAttempts ?? MAX_CONFIRMED_ATTEMPTS)) {
         // The confirmed 429 still owns the bot's shared pause, even though this
         // opening has exhausted its own budget.
-        await pauseTelegram(
-          context.client,
-          context.now,
-          attempts,
-          result.retryAfterMs,
-        );
+        await pauseTelegram(context, attempts, result.retryAfterMs);
         return recordPermanentFailure(
           context,
           job,
@@ -926,12 +925,7 @@ async function dispatchWhy(
       return recordReplySent(context, job);
     case "retry":
       if (attempts >= (context.options.maxAttempts ?? MAX_CONFIRMED_ATTEMPTS)) {
-        await pauseTelegram(
-          context.client,
-          context.now,
-          attempts,
-          result.retryAfterMs,
-        );
+        await pauseTelegram(context, attempts, result.retryAfterMs);
         return recordPermanentFailure(
           context,
           job,
@@ -1028,15 +1022,10 @@ async function recordEditRetry(
 ): Promise<DispatchResult> {
   // Only a confirmed 429 pauses the whole bot; an ambiguous edit keeps its
   // bounded backoff and never borrows a deadline it did not receive.
-  const delay =
+  const nextAttemptAt =
     reason === "rate_limited"
-      ? await pauseTelegram(
-          context.client,
-          context.now,
-          attempts,
-          retryAfterMs,
-        )
-      : boundedBackoffMs(attempts);
+      ? await pauseTelegram(context, attempts, retryAfterMs)
+      : context.now + boundedBackoffMs(attempts);
   if (attempts >= (context.options.maxAttempts ?? MAX_CONFIRMED_ATTEMPTS))
     return recordEditFailure(context, job, "edit_retry_exhausted");
   const db = workerDb(context.client);
@@ -1044,7 +1033,7 @@ async function recordEditRetry(
     .update(notificationOutbox)
     .set({
       status: "pending",
-      nextAttemptAt: new Date(context.now + delay),
+      nextAttemptAt: new Date(nextAttemptAt),
       editResult: outcome("uncertain", reason, context.now),
       claimToken: null,
       leaseUntil: null,
@@ -1311,6 +1300,7 @@ async function dispatchEdit(
     case "rejected":
       return recordEditFailure(context, job, result.reason);
     case "unsent":
+      return recordTelegramUnsent(context, job, attempts, result.reason);
     case "uncertain":
       return recordEditRetry(context, job, attempts, result.reason, null);
   }

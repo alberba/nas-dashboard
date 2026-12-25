@@ -33,7 +33,7 @@ export type WorkerDrainDeps = {
 
 /**
  * Drains a bounded batch so delivery never starves collection. Every completed
- * lane renews the mark: with a 10 s provider timeout, one renewal per batch
+ * lane renews the mark: with a 12 s provider timeout, one renewal per batch
  * would be too old. Once both lanes answer idle the turn ends.
  */
 export async function drainWorker(deps: WorkerDrainDeps): Promise<void> {

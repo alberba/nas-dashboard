@@ -1,4 +1,4 @@
-import { createServer, type AddressInfo } from "node:net";
+import { createServer, type AddressInfo, type Socket } from "node:net";
 import { describe, expect, it } from "vitest";
 import { incidentHref, readRoute, routeHref } from "@/components/views/routes";
 import {
@@ -434,8 +434,8 @@ describe("telegram client", () => {
   });
 
   describe("a request that never left this machine", () => {
-    const failure = (code: string, syscall: string) =>
-      Object.assign(new Error(code), { code, syscall });
+    const failure = (code: string, syscall?: string) =>
+      Object.assign(new Error(code), syscall ? { code, syscall } : { code });
     const sendFailingWith = (cause: unknown) =>
       sendTelegramMessage(
         { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
@@ -453,6 +453,11 @@ describe("telegram client", () => {
       ["ECONNREFUSED", "connect"],
       ["ENETUNREACH", "connect"],
       ["EHOSTUNREACH", "connect"],
+      ["ETIMEDOUT", "connect"],
+      // Raised by `fetch` or by the TLS handshake: no system call.
+      ["UND_ERR_CONNECT_TIMEOUT", undefined],
+      ["CERT_HAS_EXPIRED", undefined],
+      ["ERR_TLS_CERT_ALTNAME_INVALID", undefined],
     ])("reports %s as unsent", async (code, syscall) => {
       expect(await sendFailingWith(failure(code, syscall))).toMatchObject({
         state: "unsent",
@@ -462,8 +467,10 @@ describe("telegram client", () => {
     it.each([
       ["ECONNRESET", "read"],
       ["EPIPE", "write"],
-      ["ETIMEDOUT", "connect"],
-      ["UND_ERR_CONNECT_TIMEOUT", ""],
+      ["ETIMEDOUT", "read"],
+      ["UND_ERR_SOCKET", undefined],
+      ["ECONNRESET", undefined],
+      ["ERR_SSL_SSLV3_ALERT_BAD_RECORD_MAC", undefined],
       // An established socket: the provider may already have the request.
       ["EHOSTUNREACH", "read"],
     ])("keeps %s on %s uncertain", async (code, syscall) => {
@@ -476,13 +483,14 @@ describe("telegram client", () => {
       const refused = failure("ECONNREFUSED", "connect");
       const unreachable = failure("ENETUNREACH", "connect");
       const timedOut = failure("ETIMEDOUT", "connect");
+      const reset = failure("ECONNRESET", "read");
       // Node copies the first code onto the aggregate: it must not decide.
       const aggregate = (errors: Error[]) =>
         Object.assign(new AggregateError(errors), { code: "ECONNREFUSED", syscall: "connect" });
-      expect(await sendFailingWith(aggregate([refused, unreachable]))).toMatchObject({
+      expect(await sendFailingWith(aggregate([refused, unreachable, timedOut]))).toMatchObject({
         state: "unsent",
       });
-      expect(await sendFailingWith(aggregate([refused, timedOut]))).toMatchObject({
+      expect(await sendFailingWith(aggregate([refused, reset]))).toMatchObject({
         state: "uncertain",
       });
       expect(await sendFailingWith(aggregate([]))).toMatchObject({
@@ -507,6 +515,64 @@ describe("telegram client", () => {
         expect(result).toMatchObject({ state: "unsent" });
       },
     );
+
+    /** One real `fetch` to a local server that treats each socket its own way. */
+    async function sendTo(protocol: "http" | "https", onSocket: (socket: Socket) => void) {
+      const sockets: Socket[] = [];
+      const server = createServer((socket) => {
+        sockets.push(socket);
+        socket.on("error", () => {});
+        onSocket(socket);
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as AddressInfo;
+      try {
+        return await sendTelegramMessage(
+          { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+          {
+            botToken: BOT_TOKEN,
+            fetchImpl: (_url, init) => fetch(`${protocol}://127.0.0.1:${port}/`, init),
+          },
+        );
+      } finally {
+        for (const socket of sockets) socket.destroy();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    }
+
+    it("keeps uncertain a request the server read before closing", async () => {
+      let received = "";
+      const result = await sendTo("http", (socket) =>
+        socket.on("data", (chunk) => {
+          received += chunk;
+          if (received.includes("aviso")) socket.end();
+        }),
+      );
+      expect(received).toContain("aviso");
+      expect(result).toMatchObject({ state: "uncertain" });
+    });
+
+    it("reports as unsent a connection closed during the TLS handshake", async () => {
+      const result = await sendTo("https", (socket) =>
+        socket.once("data", () => socket.end()),
+      );
+      expect(result).toMatchObject({ state: "unsent" });
+    });
+
+    // Real 10 s wait: the connect timeout of `fetch` must win over ours.
+    it("reports as unsent a connection that never completes", { timeout: 20_000 }, async () => {
+      expect(await sendTo("https", () => {})).toMatchObject({ state: "unsent" });
+    });
+
+    it("reports as unsent a request cancelled before it starts", async () => {
+      const provider = fakeFetch(() => json({ ok: true, result: { message_id: 1 } }));
+      const result = await sendTelegramMessage(
+        { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+        { botToken: BOT_TOKEN, fetchImpl: provider.transport, signal: AbortSignal.abort() },
+      );
+      expect(result).toMatchObject({ state: "unsent", reason: "aborted" });
+      expect(provider.calls).toHaveLength(0);
+    });
   });
 
   it("edits the original message and accepts already-applied content", async () => {

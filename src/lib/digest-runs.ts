@@ -20,7 +20,11 @@ import {
   holdsCollectionLock,
   unsentBackoffMs,
 } from "./notification-dispatch";
-import { sendTelegramMessage, type TelegramTransport } from "./telegram";
+import {
+  sendTelegramMessage,
+  TELEGRAM_REQUEST_TIMEOUT_MS,
+  type TelegramTransport,
+} from "./telegram";
 import type { PublicDigestReason, PublicDigestStatus } from "./types";
 
 /**
@@ -37,9 +41,11 @@ import type { PublicDigestReason, PublicDigestStatus } from "./types";
 export const DIGEST_WINDOW_MS = 2 * 60 * 60_000;
 /** The HTTP request must finish well before its claim lease expires. */
 export const DIGEST_LEASE_MS = 30_000;
-export const DIGEST_REQUEST_TIMEOUT_MS = 10_000;
+export const DIGEST_REQUEST_TIMEOUT_MS = TELEGRAM_REQUEST_TIMEOUT_MS;
 /** Confirmed rejections (429) allowed for one date. */
 export const DIGEST_MAX_ATTEMPTS = 5;
+/** Longest period one digest may cover after days without a delivery. */
+export const DIGEST_MAX_PERIOD_DAYS = 7;
 /** Sanity bound for a configured civil time. */
 const TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
@@ -359,13 +365,24 @@ export async function prepareDigestRuns(
     await options.client.query("BEGIN");
     try {
       for (const candidate of live) {
-        // A stored previous target keeps the cuts contiguous even when the
-        // operator changed the schedule after that day was prepared.
-        const previous = await options.client.query<{ targetAt: Date }>(
-          `SELECT "targetAt" FROM digest_runs
-            WHERE "date" < $1 ORDER BY "date" DESC LIMIT 1`,
+        // The period starts where the last delivered (or empty) digest ended,
+        // so a day that was lost leaves its alerts to the next one. A stored
+        // target also keeps the cuts contiguous across a schedule change. An
+        // `uncertain` digest does not count: repeating it is harmless, losing
+        // its alerts is not.
+        const previous = await options.client.query<{ start: Date | null }>(
+          `SELECT COALESCE(
+                    max("targetAt") FILTER (WHERE status IN ('sent', 'empty')),
+                    min("periodStartAt")
+                  ) AS start
+             FROM digest_runs WHERE "date" < $1`,
           [candidate.date],
         );
+        const earliest = digestSchedule(
+          shiftCivilDate(candidate.date, -DIGEST_MAX_PERIOD_DAYS),
+          time,
+        ).target;
+        const start = previous.rows[0]?.start ?? candidate.periodStart;
         const { rowCount } = await options.client.query(
           `INSERT INTO digest_runs
              ("date", "targetAt", "periodStartAt", "dueAt", "nextAttemptAt",
@@ -375,7 +392,7 @@ export async function prepareDigestRuns(
           [
             candidate.date,
             candidate.target,
-            previous.rows[0]?.targetAt ?? candidate.periodStart,
+            start > earliest ? start : earliest,
             candidate.dueAt,
             at,
           ],
@@ -680,9 +697,9 @@ async function recordDigestRetry(
   token: string,
   attempts: number,
   retryAfterMs: number | null,
-  now: number,
 ): Promise<DigestTickResult> {
   const client = options.client;
+  const now = (options.now ?? Date.now)();
   const delay =
     retryAfterMs && retryAfterMs > 0 ? retryAfterMs : digestBackoffMs(attempts);
   const deadline = now + delay;
@@ -883,7 +900,6 @@ async function dispatchDigestRun(
         token,
         attempts,
         result.retryAfterMs,
-        beforeRequest,
       );
     case "rejected": {
       const recorded = await recordDigestFailure(
