@@ -25,6 +25,7 @@ export type NotificationPolicy = {
 const CRITICAL_IMMEDIATE_KEYS = new Set([
   "connection",
   "temperature",
+  "raid",
   "backup-failed",
   "stack-unit-failed",
   "deploy-failed",

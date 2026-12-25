@@ -1891,6 +1891,58 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
     ).toMatchObject([{ resolvedAt: null, seq: 1 }]);
   });
 
+  it("opens a critical episode while an array misses a disk and closes it once rebuilt", async () => {
+    const start = Date.UTC(2026, 11, 4, 10);
+    const host = getHosts().find((entry) => entry.id === "nas-home")!;
+    const raid = (degraded: number, syncAction = "idle") =>
+      metricsSnapshot({
+        raid: [
+          {
+            name: "md1",
+            level: "raid1",
+            state: "clean",
+            disks: 2,
+            capacity: 4e12,
+            degraded,
+            syncAction,
+            syncCompleted: null,
+            syncSpeed: null,
+          },
+        ],
+      });
+    const episodes = async () =>
+      (await state()).incidents.filter((row) => row.key === "raid");
+
+    nas.metrics = raid(0);
+    await collectHost(host, start);
+    await collectHost(host, start + 31_000);
+    expect(await episodes()).toEqual([]);
+
+    nas.metrics = raid(1);
+    await collectHost(host, start + 62_000);
+    expect(await episodes()).toEqual([]);
+    await collectHost(host, start + 93_000);
+    expect(await episodes()).toMatchObject([
+      { severity: "critical", resolvedAt: null },
+    ]);
+    expect((await state()).outbox).toMatchObject([{ channel: "telegram" }]);
+
+    // The copy is not complete until the rebuild ends.
+    nas.metrics = raid(1, "recover");
+    await collectHost(host, start + 124_000);
+    expect(await episodes()).toMatchObject([{ resolvedAt: null }]);
+
+    // A sample without the array proves nothing.
+    nas.metrics = metricsSnapshot();
+    await collectHost(host, start + 155_000);
+    expect(await episodes()).toMatchObject([{ resolvedAt: null }]);
+
+    nas.metrics = raid(0);
+    await collectHost(host, start + 186_000);
+    expect(await episodes()).toHaveLength(1);
+    expect((await episodes())[0].resolvedAt).not.toBeNull();
+  });
+
   it("restarts sustained windows after a malformed snapshot", async () => {
     const start = Date.UTC(2026, 11, 3, 10);
     const host = getHosts().find((entry) => entry.id === "nas-home")!;
