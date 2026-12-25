@@ -443,6 +443,29 @@ test("the summary fits a phone without scrolling sideways", async ({ page }) => 
   ).toBe(true);
 });
 
+test("on a phone the navigation stays at the bottom and hides no content", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await expect(page.locator('[data-block="availability"]')).toBeVisible();
+  const nav = page.locator("nav:has([data-nav])");
+  const bottom = () =>
+    nav.evaluate((bar) => Math.round(bar.getBoundingClientRect().bottom));
+  expect(await bottom()).toBe(844);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  expect(await bottom()).toBe(844);
+  // At the end of the page, the last block is above the bar.
+  const content = await page.locator('[data-view="summary"]').boundingBox();
+  const bar = await nav.boundingBox();
+  expect(content && bar && content.y + content.height <= bar.y).toBe(true);
+  // A short page keeps it there too.
+  await page.locator('[data-nav="maintenance"]').click();
+  await expect(page.locator('[data-view="maintenance"]')).toBeVisible();
+  expect(await bottom()).toBe(844);
+});
+
 test("resources draws the chosen measure, its views and who uses it", async ({
   page,
 }) => {
