@@ -24,7 +24,7 @@ que solo existe en la Instancia.
 | `MEDIA_STACK_ENV_FILE` | Fichero que el agente lee y reemplaza; por defecto, el `.env` del rol | `/media-stack-env/.env` |
 | `HOST_ROLE` | `instance` o `apps-server`; decide las unidades por defecto | `instance` |
 | `MAINTENANCE_UNITS` | Lista de unidades base separadas por comas; opcional | ver abajo |
-| `MAINTENANCE_CACHE_SECONDS` | Vida de la caché en segundos; por defecto `60` | `60` |
+| `MAINTENANCE_CACHE_SECONDS` | Vida de la caché en segundos desde el final de la lectura; por defecto `60` | `60` |
 | `MAINTENANCE_STACK_PREFIX` | Prefijo para separar unidades del stack de las ajenas | `media-stack` |
 | `DEPLOYMENTS_CACHE_SECONDS` | Vida de la caché de Despliegues en segundos; por defecto `30` | `30` |
 
@@ -175,6 +175,7 @@ el valor vacío documentado y `degraded` puede indicar el fallo de lectura.
       "containers": { "count": 17, "size": 1200000 },
       "volumes": { "count": 3, "size": 9000000 },
       "buildCache": { "count": 0, "size": 0 },
+      "measuredAt": "2026-11-13T13:20:01Z",
       "total": 42012000000,
       "reclaimable": 30000000000
     },
@@ -203,6 +204,14 @@ el valor vacío documentado y `degraded` puede indicar el fallo de lectura.
 Los tamaños de Docker son bytes y salen de `GET /system/df`; `reclaimable` es una
 estimación (imágenes sin contenedor y caché no usada), no un borrado implícito.
 
+`docker.measuredAt` es el instante de esa lectura. Si `GET /system/df` falla, el agente no
+reintenta: conserva la última lectura buena hasta 24 horas, con su `measuredAt` original y
+sin marcar `docker` en `degraded`, y escribe en el log el tipo de error y el estado HTTP,
+nunca el mensaje. Pasadas 24 horas, o si no hay una lectura anterior, `available` es
+`false`. La última lectura se guarda en memoria y se pierde al reiniciar el agente.
+Mantenimiento muestra la antigüedad cuando la lectura es más de un minuto anterior a la
+instantánea. Los agentes anteriores no envían el campo y un hub anterior lo ignora.
+
 ### Contenedores, versiones y actualizaciones
 
 Cada elemento de `containers.items` sale de `GET /containers/json?all=1` y de la
@@ -216,9 +225,12 @@ reglas de Traefik del contenedor. El hub añade después los enlaces de su catá
 aplicaciones; el agente no inventa subdominios.
 
 `canUpdate` exige un contenedor en ejecución, no protegido, de un solo uso falso, con
-etiquetas de Compose y una imagen con `RepoDigests`. `updateAvailable` compara el digest
-local con el manifiesto del registro (`GET /distribution/{name}/json`); `true` significa
-que hay otro digest, `false` que coinciden y `null` que no se pudo comprobar. Las
+etiquetas de Compose y una imagen con `RepoDigests`. También es `false` si otro contenedor,
+aunque esté parado, usa su red (`NetworkMode` `container:<id o nombre>`, como los que salen
+por la VPN): recrearlo los dejaría sin conexión. `updateAvailable` compara los digests
+locales de ese repositorio con el manifiesto del registro
+(`GET /distribution/{name}/json`); `true` significa que el del registro no está entre
+ellos, `false` que sí y `null` que no se pudo comprobar. Las
 consultas al registro se cachean tres horas por referencia y digest local (cinco minutos
 si fallan) y se descartan tras una actualización. Una imagen local nueva se comprueba de
 nuevo en la siguiente lectura. `checkedAt` es la hora Unix de la última comprobación.
@@ -266,7 +278,8 @@ temporizadores monotónicos. Ambos pueden ser `null`.
 
 `failedUnits.stack` contiene las unidades fallidas cuyo nombre empieza por
 `MAINTENANCE_STACK_PREFIX`; `failedUnits.other` contiene el resto. Nunca se mezclan en la
-misma lista.
+misma lista. Los nombres llegan como los escribe systemd, con sus escapes
+(`mnt-usb\x2dbackup.mount`).
 
 ### Discos (SMART)
 
@@ -328,6 +341,10 @@ Los pendientes se comparan con su máximo, no con la lectura anterior: un disco 
 entre 2 y 3 no avisa cada vez. La subida se mantiene 24 horas desde el último aumento. El
 máximo vuelve a cero cuando el disco queda sin pendientes, y una lectura fallida no lo borra.
 Una subida que coincide con un reinicio del agente no se detecta.
+
+El escaneo y las lecturas comparten 15 segundos, porque el hub espera 25 por toda la
+instantánea. Los discos se leen en paralelo; el que no responde a tiempo queda como
+`unknown` con `read_failed`, que no abre ni resuelve incidencias.
 
 `disks.available` es `false` solo si falla el escaneo completo; entonces la sección queda
 vacía y `disks` aparece en `degraded`. Un fallo de un disco concreto no oculta los demás.
@@ -709,6 +726,10 @@ tanto `.service` como `.timer`. Se leen con una orden fija en el auxiliar privil
 ```
 journalctl --no-pager --output=json --utc --lines <N> --unit=<permitida>...
 ```
+
+`unit` sale de `_SYSTEMD_UNIT`. Si quien escribe es el propio systemd (`_PID` 1), sale de
+`UNIT`: así aparecen sus avisos de fallo o de tiempo agotado. La lista de unidades
+permitidas se aplica igual en los dos casos.
 
 No hay parámetro para elegir unidad ni argumentos libres. Cada entrada publica solo
 `at`, `unit`, `priority`, `level` (`error`, `warning`, `info`, `debug`) y `message`.

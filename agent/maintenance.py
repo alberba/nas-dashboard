@@ -568,6 +568,12 @@ class DiskExecutor:
     def run(self, argv, timeout=15):
         if not isinstance(argv, list) or not argv:
             raise ValueError("Comando de disco no válido")
+        # One deadline for every call: a hung disk must not use it up several times.
+        deadline = time.monotonic() + timeout
+
+        def left():
+            return max(0.1, deadline - time.monotonic())
+
         created = self.docker.call(
             "POST",
             "/containers/create",
@@ -583,28 +589,28 @@ class DiskExecutor:
                     "AutoRemove": False,
                 },
             },
-            timeout=timeout,
+            timeout=left(),
         )
         ident = created["Id"]
         self.registry.enrol(ident, "disk")
         try:
             self.docker.call(
-                "POST", "/containers/" + ident + "/start", timeout=timeout
+                "POST", "/containers/" + ident + "/start", timeout=left()
             )
             self.docker.call(
-                "POST", "/containers/" + ident + "/wait", timeout=timeout
+                "POST", "/containers/" + ident + "/wait", timeout=left()
             )
             logs = self.docker.call(
                 "GET",
                 "/containers/" + ident + "/logs?stdout=true&stderr=false",
-                timeout=timeout,
+                timeout=left(),
                 raw=True,
             )
             return demultiplex_logs(logs)
         finally:
             self.registry.release(ident)
             helper_cleanup_module.delete_helper(
-                self.docker, self.registry, ident, timeout
+                self.docker, self.registry, ident, min(timeout, 5)
             )
 
 
@@ -713,7 +719,8 @@ class HostReader:
             if len(parts) < 4 or parts[0] in seen:
                 continue
             if not re.fullmatch(
-                r"[A-Za-z0-9@_.:-]+\.(service|timer|socket|mount|path|target)",
+                r"[A-Za-z0-9@_.:\\-]+\.(service|timer|socket|mount|automount|swap|path"
+                r"|target|slice|scope)",
                 parts[0],
             ):
                 continue
@@ -748,10 +755,32 @@ class HostReader:
 
 
 class DockerUsage:
-    def __init__(self, socket_client=None):
+    # How long the last good reading stands in for a failed one.
+    KEEP_SECONDS = 24 * 60 * 60
+
+    def __init__(self, socket_client=None, clock=time.time):
         self.socket = socket_client or DockerSocket()
+        self.clock = clock
+        self._last = None
 
     def usage(self):
+        try:
+            value = self._read()
+        except Exception as error:
+            # The type and status only: a message could carry host details.
+            print(
+                "No se pudo leer el uso de Docker (%s, HTTP %s)"
+                % (type(error).__name__, getattr(error, "status", None) or "-"),
+                flush=True,
+            )
+            if self._last and self.clock() - self._last[0] <= self.KEEP_SECONDS:
+                return self._last[1]
+            raise
+        measured = self.clock()
+        self._last = (measured, {**value, "measuredAt": _iso(measured)})
+        return self._last[1]
+
+    def _read(self):
         data = self.socket.call("GET", "/system/df", timeout=15)
         if not isinstance(data, dict):
             raise OSError("Docker devolvió un uso no válido")
@@ -864,7 +893,8 @@ class Maintenance:
             else:
                 value = self._build(now)
                 self._cached = value
-                self._expires = now + self.cache_seconds
+                # From the end: a slow read must not eat its own cache time.
+                self._expires = self.clock() + self.cache_seconds
         # The cleanup projection lives outside the snapshot cache: a deletion
         # failure known a second ago must be visible on the next read, while
         # reading the snapshot never counts as a cleanup attempt.

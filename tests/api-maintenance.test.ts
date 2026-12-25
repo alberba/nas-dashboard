@@ -261,6 +261,27 @@ describe("maintenance snapshot API", () => {
     expect(JSON.stringify(body)).not.toContain("127.0.0.1");
   });
 
+  it("accepts a dated Docker reading and escaped unit names", async () => {
+    const value = snapshot();
+    const measuredAt = "2026-11-13T01:00:00Z";
+    const name = String.raw`dev-disk-by\x2duuid-1234.swap`;
+    nas.maintenance = {
+      ...value,
+      docker: { ...value.docker, measuredAt },
+      failedUnits: { stack: [], other: [{ name, description: null }] },
+    };
+
+    const response = await api("/api/maintenance?host=nas-home");
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.snapshot.docker.measuredAt).toBe(measuredAt);
+    expect(body.snapshot.failedUnits.other[0].name).toBe(name);
+
+    nas.maintenance = { ...value, docker: { ...value.docker, measuredAt: 5 } };
+    expect((await api("/api/maintenance?host=nas-home")).status).not.toBe(200);
+  });
+
   it("uses the primary host when no host is requested", async () => {
     const response = await api("/api/maintenance");
 

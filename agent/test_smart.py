@@ -1,21 +1,30 @@
 import json
+import time
 import unittest
+from unittest import mock
 
 import smart
 
 
 class QueueExecutor:
-    """Returns the queued smartctl outputs in order and records every command."""
+    """Answers each scan with the next queued output and its disks with the following ones.
+
+    Disks are read in parallel, so their outputs are assigned by device.
+    """
 
     def __init__(self, *outputs):
         self.outputs = list(outputs)
+        self.disks = {}
         self.calls = []
 
     def run(self, argv, timeout=8):
         self.calls.append((list(argv), timeout))
-        if not self.outputs:
-            raise AssertionError("smartctl called more times than expected")
-        output = self.outputs.pop(0)
+        if "--scan-open" in argv:
+            output = self.outputs.pop(0)
+            for device in smart.parse_scan(output):
+                self.disks[device["name"]] = self.outputs.pop(0)
+        else:
+            output = self.disks.pop(argv[-1])
         if isinstance(output, Exception):
             raise output
         if callable(output):
@@ -230,16 +239,13 @@ class SmartMonitorTest(unittest.TestCase):
             [device["status"] for device in section["devices"]],
             ["ok", "ok", "ok", "ok", "ok"],
         )
-        self.assertEqual(executor.calls[0], (["smartctl", "--scan-open", "--json"], 15))
-        self.assertEqual(
-            executor.calls[1],
-            (["smartctl", "--json", "--all", "-d", "ata", "/dev/sda"], 15),
+        commands = [argv for argv, _timeout in executor.calls]
+        self.assertEqual(commands[0], ["smartctl", "--scan-open", "--json"])
+        self.assertIn(["smartctl", "--json", "--all", "-d", "ata", "/dev/sda"], commands)
+        self.assertIn(
+            ["smartctl", "--json", "--all", "-d", "nvme", "/dev/nvme0n1"], commands
         )
-        self.assertEqual(
-            executor.calls[4],
-            (["smartctl", "--json", "--all", "-d", "nvme", "/dev/nvme0n1"], 15),
-        )
-        self.assertEqual(len(executor.outputs), 0)
+        self.assertEqual(len(commands), 6)
 
     def test_accepts_the_broadcast_nvme_names_returned_by_the_real_scan(self):
         executor = QueueExecutor(
@@ -256,9 +262,9 @@ class SmartMonitorTest(unittest.TestCase):
         self.assertEqual(
             [device["kind"] for device in section["devices"]], ["nvme", "nvme"]
         )
-        self.assertEqual(
-            executor.calls[1],
-            (["smartctl", "--json", "--all", "-d", "nvme", "/dev/nvme0"], 15),
+        self.assertIn(
+            ["smartctl", "--json", "--all", "-d", "nvme", "/dev/nvme0"],
+            [argv for argv, _timeout in executor.calls],
         )
 
     def test_smartctl_is_only_invoked_with_fixed_read_only_commands(self):
@@ -474,6 +480,45 @@ class SmartMonitorTest(unittest.TestCase):
         self.assertIn("read_failed", broken["issues"])
         self.assertEqual(healthy["status"], "ok")
         self.assertEqual(healthy["temperature"], 35)
+
+    def test_hung_disks_share_one_budget_and_leave_time_for_the_others(self):
+        class HungExecutor:
+            """Two disks never answer: each uses up all the time it is given."""
+
+            def run(self, argv, timeout):
+                if "--scan-open" in argv:
+                    return scan(*((f"/dev/sd{x}", "ata") for x in "abc"))
+                if argv[-1] != "/dev/sdc":
+                    time.sleep(timeout)
+                    raise TimeoutError("timed out")
+                return sata("/dev/sdc")
+
+        with mock.patch.object(smart, "READ_BUDGET", 0.3):
+            started = time.monotonic()
+            devices = smart.SmartMonitor(executor=HungExecutor()).read()["devices"]
+            elapsed = time.monotonic() - started
+
+        self.assertLess(elapsed, 0.55)
+        self.assertEqual(
+            [(device["device"], device["status"]) for device in devices],
+            [("sda", "unknown"), ("sdb", "unknown"), ("sdc", "ok")],
+        )
+        self.assertEqual(devices[0]["issues"], ["read_failed"])
+
+    def test_a_scan_that_uses_up_the_budget_reads_no_disk(self):
+        now = [0.0]
+        commands = []
+
+        class SlowScan:
+            def run(self, argv, timeout):
+                commands.append(argv)
+                now[0] += smart.READ_BUDGET
+                return scan(("/dev/sda", "ata"))
+
+        monitor = smart.SmartMonitor(executor=SlowScan(), clock=lambda: now[0])
+
+        self.assertEqual(monitor.read()["devices"][0]["issues"], ["read_failed"])
+        self.assertEqual(len(commands), 1)
 
 
 if __name__ == "__main__":

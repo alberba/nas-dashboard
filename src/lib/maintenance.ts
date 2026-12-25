@@ -125,6 +125,8 @@ export type MaintenanceDockerUsage = {
   containers: { count: number; size: number };
   volumes: { count: number; size: number };
   buildCache: { count: number; size: number };
+  /** ISO date of the reading, older than the snapshot when Docker did not answer since. */
+  measuredAt?: string | null;
   total: number;
   reclaimable: number;
 };

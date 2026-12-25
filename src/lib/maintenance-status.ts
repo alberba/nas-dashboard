@@ -47,7 +47,12 @@ export type DockerCell = {
   tone: StatusTone;
   size: number;
   reclaimable: number;
+  /** ISO date of the reading, only when it is not recent. */
+  staleSince: string | null;
 };
+
+/** Below this age a kept Docker reading counts as current. */
+const DOCKER_RECENT_MS = 60_000;
 
 export type StatusCells = {
   release: ReleaseCell;
@@ -155,14 +160,19 @@ export function statusCells(snapshot: MaintenanceSnapshot): StatusCells {
         : { state: "none", tone: "gain" };
 
   const { docker: usage } = snapshot;
+  const measured = usage.measuredAt ? Date.parse(usage.measuredAt) : NaN;
   const docker: DockerCell =
     !usage.available || degraded(snapshot, "docker")
-      ? { state: "unavailable", tone: "muted", size: 0, reclaimable: 0 }
+      ? { state: "unavailable", tone: "muted", size: 0, reclaimable: 0, staleSince: null }
       : {
           state: "ok",
           tone: "gain",
           size: usage.images.size,
           reclaimable: usage.reclaimable,
+          staleSince:
+            snapshot.timestamp * 1000 - measured > DOCKER_RECENT_MS
+              ? (usage.measuredAt ?? null)
+              : null,
         };
 
   return { release, follower: followerCell, security, backup, reboot, docker };

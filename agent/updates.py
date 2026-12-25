@@ -195,8 +195,27 @@ def compose_argv(item, *, role="instance", stack_path=None):
     return argv, service
 
 
-def can_update(item, *, role="instance", stack_path=None, protected=()):
+def network_owners(items):
+    """IDs or names of the containers whose network another container joins."""
+    owners = set()
+    for item in items:
+        config = item.get("HostConfig")
+        mode = config.get("NetworkMode") if isinstance(config, dict) else None
+        if isinstance(mode, str) and mode.startswith("container:"):
+            owners.add(mode[len("container:") :])
+    return owners
+
+
+def shares_network(item, owners):
+    return item.get("Id") in owners or lifecycle.name_of(item) in owners
+
+
+def can_update(
+    item, *, role="instance", stack_path=None, protected=(), owners=frozenset()
+):
     if lifecycle.name_of(item) in protected:
+        return False
+    if shares_network(item, owners):
         return False
     if lifecycle.state_of(item) != "running":
         return False
@@ -244,6 +263,14 @@ def run_update(
     argv, service, name = update_plan(
         item, role=role, stack_path=stack_path, protected=protected
     )
+    items = docker.call("GET", "/containers/json?all=1")
+    if not isinstance(items, list):
+        raise ValueError("Docker devolvió una lista de contenedores no válida")
+    # Recreating the owner changes its ID and leaves the others without network.
+    if shares_network(item, network_owners(items)):
+        raise ValueError(
+            "Otros contenedores usan la red de este y se quedarían sin conexión"
+        )
     status, _ = executor.run_status(
         argv + ["pull", service], timeout=pull_timeout
     )
@@ -270,7 +297,7 @@ def run_update(
 class RegistryChecker:
     """Compares the local image digest with the registry manifest.
 
-    Answers are cached per reference and local digest: a new local image asks
+    Answers are cached per reference and local digests: a new local image asks
     again, because it can also be newer than the cached registry digest.
     """
 
@@ -295,20 +322,17 @@ class RegistryChecker:
                 for key in [key for key in self._cache if key[0] == reference]:
                     del self._cache[key]
 
-    def _local_digest(self, reference, digests):
-        _, _, pinned = split_reference(reference)
-        if pinned:
-            return pinned
+    def _local_digests(self, reference, digests):
+        """Every local digest of the repository: one image ID can keep several."""
         repository, _, _ = split_reference(reference)
-        if not repository:
-            return None
+        local = set()
         for value in digests if isinstance(digests, list) else []:
             if not isinstance(value, str):
                 continue
             name, _, digest = value.partition("@")
             if name == repository and DIGEST.fullmatch(digest):
-                return digest
-        return None
+                local.add(digest)
+        return frozenset(local)
 
     def check(self, reference, digests):
         """``{"available": bool|None, "checkedAt": float|None}``; never raises."""
@@ -318,7 +342,7 @@ class RegistryChecker:
         if pinned:
             return {"available": False, "checkedAt": self.clock()}
         now = self.clock()
-        local = self._local_digest(reference, digests)
+        local = self._local_digests(reference, digests)
         key = (reference, local)
         with self._lock:
             cached = self._cache.get(key)
@@ -331,7 +355,7 @@ class RegistryChecker:
                 self._cache[key] = cached
         remote = cached["remote"]
         return {
-            "available": remote != local if local and remote else None,
+            "available": remote not in local if local and remote else None,
             "checkedAt": cached["at"],
         }
 
@@ -407,7 +431,7 @@ class ContainerUpdates:
             self._images[key] = info
         return info
 
-    def _entry(self, item):
+    def _entry(self, item, owners):
         ident = item.get("Id")
         if not isinstance(ident, str) or not ident:
             return None
@@ -421,6 +445,7 @@ class ContainerUpdates:
             role=self.role,
             stack_path=self.stack_path,
             protected=self.protected,
+            owners=owners,
         ) and bool(info.get("digests"))
         check = (
             self.registry.check(reference, info.get("digests") or [])
@@ -453,8 +478,9 @@ class ContainerUpdates:
                     item.get("ImageID") if lifecycle.state_of(item) == "running" else None
                 )
                 compose_containers[lifecycle.name_of(item)] = (service, image_id)
+        owners = network_owners(items)
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-            entries = list(pool.map(self._entry, items))
+            entries = list(pool.map(lambda item: self._entry(item, owners), items))
         return {
             "available": True,
             "composeContainers": compose_containers,
