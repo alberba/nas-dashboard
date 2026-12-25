@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 import {
   Check,
   CircleAlert,
@@ -118,6 +119,14 @@ export function useSensitiveAction() {
   const [acknowledged, setAcknowledged] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  /** The action on screen: an answer only touches the dialog of its own. */
+  const shown = useRef<Open | null>(null);
+  useEffect(
+    () => () => {
+      shown.current = null;
+    },
+    [],
+  );
 
   const request = useCallback((
     action: SensitiveActionRequest | CustomActionRequest,
@@ -134,11 +143,15 @@ export function useSensitiveAction() {
     setPasswordRejected(false);
     setTyped("");
     setAcknowledged(false);
-    setOpen({
+    shown.current = {
       ...action,
       idempotencyKey: action.idempotencyKey ?? crypto.randomUUID(),
-      returnFocus: active instanceof HTMLElement ? active : null,
-    });
+      // An action that replaces another one inherits where the focus returns.
+      returnFocus:
+        shown.current?.returnFocus ??
+        (active instanceof HTMLElement ? active : null),
+    };
+    setOpen(shown.current);
   }, []);
 
   useEffect(() => {
@@ -179,7 +192,9 @@ export function useSensitiveAction() {
 
   function closed() {
     const target = open?.returnFocus;
-    setOpen(null);
+    shown.current = null;
+    // Rendered now: the trigger may be disabled while the action is in flight.
+    flushSync(() => setOpen(null));
     if (target?.isConnected) target.focus();
   }
 
@@ -199,24 +214,30 @@ export function useSensitiveAction() {
       });
       const data = await readJson(response);
       if (!response.ok) {
-        if (data.code === "invalid_password") setPasswordRejected(true);
+        if (data.code === "invalid_password" && shown.current === open)
+          setPasswordRejected(true);
         throw new Error(
           typeof data.error === "string"
             ? data.error
             : "No se pudo verificar la contraseña",
         );
       }
-      setPassword("");
-      setPasswordRejected(false);
     }
-    setVerification({ method, recent: true, reason: null });
   }
 
   const gatesMet =
     (!open?.typedConfirmation || typed === open.typedConfirmation.value) &&
     (!open?.acknowledgement || acknowledged);
 
-  function settle(outcome: SensitiveActionOutcome) {
+  function settle(
+    next: "pending" | "failed",
+    outcome: SensitiveActionOutcome,
+    message = "",
+  ) {
+    if (shown.current === open) {
+      setError(message);
+      setPhase(next);
+    }
     open?.onSettled?.(outcome);
   }
 
@@ -226,14 +247,20 @@ export function useSensitiveAction() {
     const idempotencyKey = open.idempotencyKey;
     setError("");
     if (!verification?.recent) {
+      const method = verification?.method ?? "passkey";
       setPhase("verifying");
       try {
-        await verify(verification?.method ?? "passkey");
+        await verify(method);
       } catch (err) {
+        if (shown.current !== open) return;
         setError(errorMessage(err, "No se pudo verificar"));
         setPhase("ready");
         return;
       }
+      if (shown.current !== open) return;
+      setPassword("");
+      setPasswordRejected(false);
+      setVerification({ method, recent: true, reason: null });
     }
 
     setPhase("executing");
@@ -251,20 +278,17 @@ export function useSensitiveAction() {
           });
     } catch {
       // The request may have reached the hub: never send it again.
-      setPhase("pending");
-      settle({ status: "pending", idempotencyKey, data: null });
+      settle("pending", { status: "pending", idempotencyKey, data: null });
       return;
     }
     const data = await readJson(response);
 
     if (response.ok && data.status === "pending") {
-      setPhase("pending");
-      settle({ status: "pending", idempotencyKey, data });
+      settle("pending", { status: "pending", idempotencyKey, data });
       return;
     }
     if (response.ok && data.status === "failed") {
-      setPhase("failed");
-      settle({
+      settle("failed", {
         status: "failed",
         idempotencyKey,
         data,
@@ -273,11 +297,12 @@ export function useSensitiveAction() {
       return;
     }
     if (response.ok) {
-      settle({ status: "succeeded", idempotencyKey, data });
-      dialogRef.current?.close();
+      open.onSettled?.({ status: "succeeded", idempotencyKey, data });
+      if (shown.current === open) closed();
       return;
     }
     if (response.status === 403 && isVerificationRequired(data)) {
+      if (shown.current !== open) return;
       // Same key, no automatic resend: the Operator confirms again.
       setVerification({
         method: data.method,
@@ -291,14 +316,15 @@ export function useSensitiveAction() {
       typeof data.error === "string"
         ? data.error
         : "No se pudo completar la acción";
-    setError(message);
     if (isUncertain(response.status)) {
-      setPhase("pending");
-      settle({ status: "pending", idempotencyKey, data });
+      settle("pending", { status: "pending", idempotencyKey, data }, message);
       return;
     }
-    setPhase("failed");
-    settle({ status: "failed", idempotencyKey, data, error: message });
+    settle(
+      "failed",
+      { status: "failed", idempotencyKey, data, error: message },
+      message,
+    );
   }
 
   const busy = phase === "verifying" || phase === "executing";
@@ -307,6 +333,17 @@ export function useSensitiveAction() {
     verification?.method === "password" && !verification.recent;
   const needsPasskey =
     verification?.method === "passkey" && !verification.recent;
+
+  // Chromium closes a dialog on repeated Escape even if `cancel` is prevented.
+  // On the window: disabling the pressed button takes the focus to the body.
+  useEffect(() => {
+    if (!open || !busy) return;
+    const hold = (event: KeyboardEvent) => {
+      if (event.key === "Escape") event.preventDefault();
+    };
+    window.addEventListener("keydown", hold, true);
+    return () => window.removeEventListener("keydown", hold, true);
+  }, [open, busy]);
 
   // showModal() alone would focus the close button; move focus to the field
   // the Operator has to fill, or to Cancel, the least destructive choice.
@@ -338,7 +375,11 @@ export function useSensitiveAction() {
       onCancel={(event) => {
         if (busy) event.preventDefault();
       }}
-      onClose={closed}
+      onClose={(event) => {
+        // Closed some other way, like the back gesture: the work goes on.
+        if (busy) event.currentTarget.showModal();
+        else closed();
+      }}
     >
       <form className={styles.body} onSubmit={(event) => void confirm(event)}>
         <header className={styles.head}>

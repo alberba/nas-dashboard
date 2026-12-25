@@ -11,6 +11,8 @@ export function Harness() {
         type="button"
         className="secondary"
         data-harness-trigger
+        // Like the dashboard, which holds its actions while one is sent.
+        disabled={sensitive.phase === "executing"}
         onClick={() => {
           const params = new URLSearchParams(window.location.search);
           const typed = params.get("typed");
@@ -36,6 +38,22 @@ export function Harness() {
         }}
       >
         Eliminar homarr-preview
+      </button>
+      <button
+        type="button"
+        className="secondary"
+        data-harness-other
+        onClick={() =>
+          sensitive.request({
+            title: "Reiniciar homarr",
+            confirmLabel: "Reiniciar",
+            endpoint: "/api/containers/restart?host=nas",
+            body: { id: "homarr" },
+            consequences: [],
+          })
+        }
+      >
+        Reiniciar homarr
       </button>
       <output data-harness-outcome={outcome}>{outcome}</output>
       {sensitive.dialog}

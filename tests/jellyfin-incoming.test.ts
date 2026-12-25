@@ -139,6 +139,13 @@ describe("downloads", () => {
     ]);
   });
 
+  it("shows a download that comes without status messages", async () => {
+    const downloads = await queue("radarr", [
+      row({ movie: film, statusMessages: undefined }),
+    ]);
+    expect(downloads.map(({ id }) => id)).toEqual(["radarr:HASH"]);
+  });
+
   it("joins a whole season in one row without adding up its size", async () => {
     const downloads = await queue("sonarr", [
       ...[1, 2, 3, 4].map((number) => episodeRow(2, number)),
@@ -336,6 +343,36 @@ describe("requests", () => {
     expect(seen[0].url.searchParams.get("filter")).toBe("pending");
     await readIncoming([config], { now });
     expect(seen.filter(({ url }) => url.pathname.includes("/movie/"))).toHaveLength(1);
+  });
+
+  it("reads every page once, up to a limit", async () => {
+    let total = 230;
+    const skips: number[] = [];
+    const config = await fake("seerr", {
+      "/api/v1/request": ({ url }) => {
+        const take = Number(url.searchParams.get("take"));
+        const skip = Number(url.searchParams.get("skip"));
+        skips.push(skip);
+        // The last of each page comes again, as when a new one is added.
+        const first = Math.max(0, skip - 1);
+        return {
+          pageInfo: { results: total },
+          results: Array.from(
+            { length: Math.min(take, total - first) },
+            (_, index) => request(first + index, "movie", 19),
+          ),
+        };
+      },
+      "/api/v1/movie/19": () => ({ title: "Metrópolis" }),
+    });
+    const { requests } = await readIncoming([config], { now });
+    expect(new Set(requests.map(({ id }) => id)).size).toBe(230);
+    expect(requests).toHaveLength(230);
+
+    total = 100_000;
+    skips.length = 0;
+    await readIncoming([config], { now });
+    expect(skips).toEqual([0, 100, 200, 300, 400]);
   });
 
   it("keeps the last requests for an hour while Seerr does not answer", async () => {
