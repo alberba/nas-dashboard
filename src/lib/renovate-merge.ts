@@ -8,6 +8,7 @@ import {
   githubConfig,
   githubFetch,
   GithubUnavailable,
+  resetGithubCaches,
   type GithubPullRequestDetail,
 } from "./github";
 import {
@@ -204,6 +205,8 @@ export async function mergeRenovatePullRequest({
       503,
     );
 
+  // Whatever the outcome, the view reloads next and must not repeat stale data.
+  resetGithubCaches();
   const pr = await fetchRenovatePullRequest(config, input.number);
   if (!pr)
     return json({ error: "La PR de Renovate no está disponible." }, 404);
@@ -293,6 +296,9 @@ export async function mergeRenovatePullRequest({
       },
       502,
     );
+  } finally {
+    // An uncertain merge may have happened too.
+    resetGithubCaches();
   }
 
   if (response.status >= 500) {

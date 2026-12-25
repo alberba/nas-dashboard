@@ -655,6 +655,22 @@ describe.skipIf(!baseUrl)("ingest firmado", () => {
       expect(await db.select().from(tables.notificationOutbox)).toHaveLength(1);
     });
 
+    it("un segundo fallo con otros errores actualiza la incidencia y edita el mensaje", async () => {
+      await send(envelope({ data: { errors: ["primer error"] } }));
+      await confirmSent();
+      await send(
+        envelope({ eventId: "backup-failed:2", data: { errors: ["segundo error"] } }),
+      );
+
+      const rows = await db.select().from(tables.incidents);
+      expect(rows).toMatchObject([{ detail: "segundo error", seq: 2 }]);
+      const outbox = await db.select().from(tables.notificationOutbox);
+      expect(outbox.map((row) => row.kind).sort()).toEqual([
+        "incident-edit",
+        "incident-open",
+      ]);
+    });
+
     it("abre un episodio nuevo al reabrir la misma issue tras cerrarla", async () => {
       await send(issueEvent());
       await send(

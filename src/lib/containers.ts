@@ -33,13 +33,19 @@ export function containerHealth(
   return "none";
 }
 
-export function needsAttention(container: Container, expected: string[]) {
-  if (
+/** A one-shot service that ended with code 0 did its job; it is not down. */
+export function finishedOneShot(
+  container: Pick<Container, "oneShot" | "state" | "exitCode">,
+) {
+  return (
     container.oneShot &&
     container.state !== "running" &&
     container.exitCode === 0
-  )
-    return false;
+  );
+}
+
+export function needsAttention(container: Container, expected: string[]) {
+  if (finishedOneShot(container)) return false;
   if (
     container.oneShot &&
     container.state !== "running" &&

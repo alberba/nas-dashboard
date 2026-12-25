@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MaintenanceSnapshot, MaintenanceUnit } from "@/lib/maintenance";
-import { failedUnitGroups, statusCells } from "@/lib/maintenance-status";
+import { failedUnitGroups, statusCells, vpnState } from "@/lib/maintenance-status";
 
 function unit(overrides: Partial<MaintenanceUnit> = {}): MaintenanceUnit {
   return {
@@ -218,5 +218,23 @@ describe("failed units", () => {
     expect(
       failedUnitGroups(snapshot({ degraded: ["failedUnits"] })).available,
     ).toBe(false);
+  });
+});
+
+describe("vpn", () => {
+  const gluetun = (state: string, status: string) => [
+    { name: "vpn-1", composeService: "gluetun", state, status },
+  ];
+
+  it("tells a stopped gluetun from a host without one", () => {
+    expect(vpnState([])).toBe("absent");
+    expect(vpnState(gluetun("exited", "Exited (1)"))).toBe("stopped");
+    expect(vpnState(gluetun("restarting", "Restarting (1)"))).toBe("stopped");
+  });
+
+  it("keeps the health of a running gluetun", () => {
+    expect(vpnState(gluetun("running", "Up (healthy)"))).toBe("healthy");
+    expect(vpnState(gluetun("running", "Up (unhealthy)"))).toBe("unhealthy");
+    expect(vpnState(gluetun("running", "Up 2 hours"))).toBe("none");
   });
 });

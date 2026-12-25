@@ -1,4 +1,4 @@
-import { MAX_LOG_LINES, type LogLine } from "./logs";
+import { MAX_LOG_LINES, type LogLine } from "./log-response";
 
 export type LogLevel = "error" | "warn";
 

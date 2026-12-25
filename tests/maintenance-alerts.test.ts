@@ -386,6 +386,139 @@ describe("maintenance alert signals", () => {
     expect(degraded?.detail).not.toContain("00:10");
   });
 
+  describe("text of an open episode", () => {
+    const devices = (...list: Record<string, unknown>[]) =>
+      maintenance({
+        disks: { available: true, devices: list },
+      } as unknown as Partial<MaintenanceSnapshot>);
+    const disk = (device: string, status: string, extra = {}) => ({
+      device,
+      status,
+      issues: status === "ok" ? [] : ["smart_failed"],
+      pendingSectors: 0,
+      pendingSectorsBefore: null,
+      ...extra,
+    });
+    const units = (names: string[], lastRun = "2026-11-13T03:00:00Z") =>
+      maintenance({
+        failedUnits: {
+          stack: names.map((name) => ({ name, description: null })),
+          other: [],
+        },
+        units: names.map((name) => ({
+          name,
+          service: name,
+          kind: "automation",
+          result: "exit-code",
+          lastRun,
+        })),
+      } as unknown as Partial<MaintenanceSnapshot>);
+
+    function changes(
+      key: string,
+      before: MaintenanceSnapshot,
+      after: MaintenanceSnapshot,
+    ) {
+      const open = signal(maintenanceAlertSignals(before, "NAS"), key)!;
+      const next = signal(maintenanceAlertSignals(after, "NAS"), key)!;
+      expect(open.failing && next.failing).toBe(true);
+      // Once stored, the same reading must be stable.
+      expect(next.changed!(next)).toBe(false);
+      return next.changed!(open);
+    }
+
+    it("changes for a new unit, never for another run or a recovered one", () => {
+      const key = "stack-unit-failed";
+      const a = "media-stack-a.service";
+      const b = "media-stack-b.service";
+      expect(changes(key, units([a]), units([b]))).toBe(true);
+      expect(changes(key, units([a]), units([a, b]))).toBe(true);
+      expect(changes(key, units([a, b]), units([b]))).toBe(false);
+      expect(changes(key, units([a]), units([a], "2026-11-14T03:00:00Z"))).toBe(
+        false,
+      );
+      const many = Array.from({ length: 6 }, (_, i) => `media-stack-${i}.service`);
+      expect(changes(key, units(many.slice(0, 5)), units(many))).toBe(true);
+    });
+
+    it("changes for a new or worse disk, never for counts or flapping", () => {
+      const key = "disk-health";
+      const sda = disk("sda", "fail");
+      const both = devices(sda, disk("sdb", "watch"));
+      expect(changes(key, devices(sda), both)).toBe(true);
+      expect(changes(key, both, devices(sda, disk("sdb", "fail")))).toBe(true);
+      expect(changes(key, both, devices(sda, disk("sdb", "ok")))).toBe(false);
+      expect(changes(key, both, devices(sda, disk("sdb", "unknown")))).toBe(false);
+      expect(
+        changes(key, devices(sda), devices(disk("sda", "fail", { pendingSectors: 8 }))),
+      ).toBe(false);
+    });
+
+    it("changes for another growing disk, never for a higher count", () => {
+      const key = "disk-pending-increase";
+      const grows = (device: string, pendingSectors: number) =>
+        disk(device, "watch", { pendingSectors, pendingSectorsBefore: 1 });
+      expect(changes(key, devices(grows("sda", 8)), devices(grows("sda", 16)))).toBe(
+        false,
+      );
+      expect(
+        changes(key, devices(grows("sda", 8)), devices(grows("sda", 8), grows("sdb", 2))),
+      ).toBe(true);
+    });
+  });
+
+  it("settles when one of many failing items comes and goes", () => {
+    const items = Array.from({ length: 8 }, (_, index) => index);
+    const read = {
+      "stack-unit-failed": (failing: number[]) =>
+        maintenance({
+          failedUnits: {
+            stack: failing.map((n) => ({
+              name: `media-stack-${n}.service`,
+              description: null,
+            })),
+            other: [],
+          },
+        }),
+      "disk-health": (failing: number[]) =>
+        disksOf(failing.map((n) => ({ device: `sd${n}`, status: "fail" }))),
+      "disk-pending-increase": (failing: number[]) =>
+        disksOf(
+          failing.map((n) => ({
+            device: `sd${n}`,
+            status: "watch",
+            pendingSectors: 8,
+            pendingSectorsBefore: 1,
+          })),
+        ),
+    };
+    function disksOf(devices: object[]) {
+      return maintenance({
+        disks: { available: true, devices },
+      } as unknown as Partial<MaintenanceSnapshot>);
+    }
+    for (const [key, snapshotOf] of Object.entries(read))
+      for (const total of [5, 6, 7])
+        for (const flapping of [0, total - 1]) {
+          const all = items.slice(0, total);
+          const at = (failing: number[]) =>
+            signal(maintenanceAlertSignals(snapshotOf(failing), "NAS"), key)!;
+          let open = at(all.filter((n) => n !== flapping));
+          let edits = 0;
+          for (let reading = 0; reading < 20; reading += 1) {
+            const next = at(
+              reading % 2 ? all.filter((n) => n !== flapping) : all,
+            );
+            if (!next.changed!(open)) continue;
+            open = next;
+            edits += 1;
+          }
+          expect(edits, `${key} ${total} ${flapping}`).toBe(1);
+          // Another item that fails is still news.
+          expect(at(items.slice(0, total + 1)).changed!(open)).toBe(true);
+        }
+  });
+
   it("ignores malformed or degraded snapshots instead of resolving alerts", () => {
     expect(maintenanceAlertSignals(null, "NAS-HOME")).toEqual([]);
     expect(maintenanceAlertSignals(undefined, "NAS-HOME")).toEqual([]);

@@ -109,6 +109,43 @@ async function githubJson<T>(
   }
 }
 
+const READ_CACHE_MS = 60_000;
+const FILES_CACHE_MS = 24 * 60 * 60_000;
+const readCache = new Map<string, { expires: number; value: Promise<unknown> }>();
+
+/**
+ * Shared cache for the polled views; simultaneous reads join one request and
+ * errors are never kept. The merge must not use it: it validates live data.
+ */
+function cachedJson<T>(
+  config: GithubConfig,
+  path: string,
+  { ttl = READ_CACHE_MS, version = "" } = {},
+): Promise<T> {
+  const now = Date.now();
+  const key = `${config.apiUrl}${path}|${version}`;
+  const cached = readCache.get(key);
+  if (cached && cached.expires > now) return cached.value as Promise<T>;
+  for (const [stored, entry] of readCache)
+    if (entry.expires <= now) readCache.delete(stored);
+  const value = githubJson<T>(config, path);
+  const entry = { expires: now + ttl, value };
+  readCache.set(key, entry);
+  value.catch(() => {
+    if (readCache.get(key) === entry) readCache.delete(key);
+  });
+  return value;
+}
+
+/** The files of a pull request only change with its head SHA. */
+function pullRequestFiles(config: GithubConfig, number: number, headSha: string) {
+  return cachedJson<RawFile[]>(
+    config,
+    `/repos/${config.repository}/pulls/${number}/files?per_page=100`,
+    headSha ? { ttl: FILES_CACHE_MS, version: headSha } : {},
+  );
+}
+
 function isRenovateAuthor(login: string) {
   const author = login.toLowerCase();
   return (
@@ -337,18 +374,21 @@ type RawCheckRun = {
   name?: unknown;
   status?: unknown;
   conclusion?: unknown;
+  check_suite?: unknown;
 };
 
 function ciFromChecks(runs: RawCheckRun[]): RenovateCi {
   if (!runs.length) return "none";
-  // A re-run creates another check run with the same name: keep the newest one.
+  // A re-run creates another check run with the same name in its suite: keep the
+  // newest one. The push and pull_request suites of one SHA both count.
   const latest = new Map<string, RawCheckRun>();
   for (const run of runs) {
-    const name = text(run.name) ?? "";
+    const suite = asRecord(run.check_suite)?.id;
+    const key = `${typeof suite === "number" ? suite : ""}:${text(run.name) ?? ""}`;
     const id = typeof run.id === "number" ? run.id : 0;
-    const current = latest.get(name);
+    const current = latest.get(key);
     const currentId = typeof current?.id === "number" ? current.id : -1;
-    if (!current || id >= currentId) latest.set(name, run);
+    if (!current || id >= currentId) latest.set(key, run);
   }
   const selected = [...latest.values()];
   if (selected.some((run) => run.status !== "completed")) return "pending";
@@ -369,8 +409,12 @@ function ciFromChecks(runs: RawCheckRun[]): RenovateCi {
   return "none";
 }
 
-async function pullRequestCi(config: GithubConfig, sha: string) {
-  const data = await githubJson<{ check_runs?: RawCheckRun[] }>(
+async function pullRequestCi(
+  config: GithubConfig,
+  sha: string,
+  read: typeof githubJson = githubJson,
+) {
+  const data = await read<{ check_runs?: RawCheckRun[] }>(
     config,
     `/repos/${config.repository}/commits/${sha}/check-runs?per_page=100`,
   );
@@ -442,12 +486,9 @@ async function pullRequest(
   value: Candidate,
 ): Promise<RenovatePullRequest | null> {
   const [files, ci] = await Promise.all([
-    githubJson<RawFile[]>(
-      config,
-      `/repos/${config.repository}/pulls/${value.number}/files?per_page=100`,
-    ),
+    pullRequestFiles(config, value.number, value.headSha),
     value.headSha
-      ? pullRequestCi(config, value.headSha)
+      ? fetchCachedChecks(config, value.headSha)
       : Promise.resolve<RenovateCi>("none"),
   ]);
   const updates = updatesFromFiles(Array.isArray(files) ? files : [], value.body);
@@ -473,7 +514,7 @@ async function pullRequest(
 export async function fetchRenovatePullRequests(
   config: GithubConfig,
 ): Promise<RenovatePullRequest[]> {
-  const raw = await githubJson<unknown[]>(
+  const raw = await cachedJson<unknown[]>(
     config,
     `/repos/${config.repository}/pulls?state=open&per_page=100`,
   );
@@ -594,7 +635,15 @@ export async function fetchRenovatePullRequest(
   };
 }
 
-export const fetchPullRequestChecks = pullRequestCi;
+/** Always reads GitHub: the merge depends on it. */
+export function fetchPullRequestChecks(config: GithubConfig, sha: string) {
+  return pullRequestCi(config, sha);
+}
+
+/** The same checks for the polled views, at most a minute old. */
+export function fetchCachedChecks(config: GithubConfig, sha: string) {
+  return pullRequestCi(config, sha, cachedJson);
+}
 
 export type MergedRenovatePullRequest = RenovatePullRequest & {
   merged: true;
@@ -610,7 +659,7 @@ export async function fetchMergedRenovatePullRequests(
   config: GithubConfig,
   since: Date,
 ): Promise<MergedRenovatePullRequest[]> {
-  const raw = await githubJson<unknown[]>(
+  const raw = await cachedJson<unknown[]>(
     config,
     `/repos/${config.repository}/pulls?state=closed&sort=updated&direction=desc&per_page=100`,
   );
@@ -636,9 +685,10 @@ export async function fetchMergedRenovatePullRequests(
       async (entry): Promise<MergedRenovatePullRequest | null> => {
       // The PR's own CI is historical after the merge. Only the files are
       // needed here; the progress uses CI on main for the merge commit.
-      const files = await githubJson<RawFile[]>(
+      const files = await pullRequestFiles(
         config,
-        `/repos/${config.repository}/pulls/${entry.candidate.number}/files?per_page=100`,
+        entry.candidate.number,
+        entry.candidate.headSha,
       );
       const updates = updatesFromFiles(
         Array.isArray(files) ? files : [],
@@ -682,8 +732,9 @@ let releaseCache: {
 } | null = null;
 const compareCache = new Map<string, boolean>();
 
-/** Clears the short-lived GitHub release cache (tests and configuration reloads). */
+/** Clears every GitHub cache, so the next view reads the state after a merge. */
 export function resetGithubCaches() {
+  readCache.clear();
   releaseCache = null;
   compareCache.clear();
 }

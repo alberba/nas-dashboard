@@ -7,6 +7,7 @@ import {
   handoffStorage,
 } from "@/lib/telegram-handoff-client";
 import type { Operation } from "@/lib/types";
+import { PlaybackWarning } from "../jellyfin/playback-warning";
 import {
   useSensitiveAction,
   type SensitiveActionOutcome,
@@ -46,6 +47,7 @@ type Inspected = {
   host: { id: string; name: string };
   incident: { id: number; resolved: boolean };
   requiresVerification: boolean;
+  interruptsPlayback: boolean;
   expiresAt: string;
   operation?: Operation;
 };
@@ -167,6 +169,7 @@ export function TelegramHandoff() {
       request({
         title: titleOf(inspected),
         description: inspected.host.name,
+        notice: inspected.interruptsPlayback && <PlaybackWarning />,
         consequences,
         confirmLabel: "Confirmar",
         endpoint: EXECUTE_ENDPOINT,

@@ -394,6 +394,7 @@ export function createUpdatesLane(input: UpdatesLaneInput): UpdatesLane {
   let webhookDeleted = false;
   let lastFailure: string | null = null;
   let backoffMs = 0;
+  let nextPollAt = 0;
   let lastOk = false;
   let lastWaitSeconds = 0;
   let lastHandled = 0;
@@ -422,6 +423,7 @@ export function createUpdatesLane(input: UpdatesLaneInput): UpdatesLane {
       Math.max(backoffMs * 2, TELEGRAM_UPDATES_BACKOFF_MS),
       TELEGRAM_UPDATES_MAX_BACKOFF_MS,
     );
+    nextPollAt = clock() + backoffMs;
     lastOk = false;
     return { handled: 0, ok: false, waitedSeconds: 0 };
   }
@@ -486,10 +488,13 @@ export function createUpdatesLane(input: UpdatesLaneInput): UpdatesLane {
       // The provider asked for silence; respecting it is not a failure.
       lastOk = true;
       backoffMs = 0;
+      nextPollAt = 0;
       lastWaitSeconds = 0;
       lastHandled = 0;
       return { handled: 0, ok: true, waitedSeconds: 0 };
     }
+    // Only this lane waits out its backoff: the worker keeps its own pace.
+    if (clock() < nextPollAt) return { handled: 0, ok: false, waitedSeconds: 0 };
 
     if (!webhookDeleted) {
       const removed = await deleteTelegramWebhook({
@@ -613,7 +618,7 @@ export function createUpdatesLane(input: UpdatesLaneInput): UpdatesLane {
   }
 
   function idleMs(): number {
-    if (!lastOk) return backoffMs > 0 ? backoffMs : TELEGRAM_UPDATES_BACKOFF_MS;
+    if (!lastOk) return WORKER_IDLE_MS;
     return lastWaitSeconds >= 1 || lastHandled > 0 ? 0 : WORKER_IDLE_MS;
   }
 

@@ -542,8 +542,8 @@ describe.skipIf(!baseUrl)("incidents API", () => {
         kind: "incident-open",
         channel: "telegram",
         status: "failed",
-        chatId: "999",
-        messageId: "888",
+        chatId: "chat-not-for-the-browser",
+        messageId: "message-not-for-the-browser",
         result: {
           state: "failed",
           reason: "telegram_403",
@@ -568,8 +568,8 @@ describe.skipIf(!baseUrl)("incidents API", () => {
         kind: "incident-open",
         channel: "telegram",
         status: "sent",
-        chatId: "999",
-        messageId: "888",
+        chatId: "chat-not-for-the-browser",
+        messageId: "message-not-for-the-browser",
         result: {
           state: "sent",
           reason: null,
@@ -588,8 +588,8 @@ describe.skipIf(!baseUrl)("incidents API", () => {
         channel: "telegram",
         status: "uncertain",
         revision: 3,
-        chatId: "999",
-        messageId: "888",
+        chatId: "chat-not-for-the-browser",
+        messageId: "message-not-for-the-browser",
         editResult: {
           state: "uncertain",
           reason: "endpoint_uncertain",
@@ -668,8 +668,8 @@ describe.skipIf(!baseUrl)("incidents API", () => {
     });
     for (const value of [overview, detail]) {
       const text = JSON.stringify(value);
-      expect(text).not.toContain("999");
-      expect(text).not.toContain("888");
+      expect(text).not.toContain("chat-not-for-the-browser");
+      expect(text).not.toContain("message-not-for-the-browser");
       expect(text).not.toContain("api.telegram.org");
       expect(text).not.toContain("endpoint");
       expect(text).not.toContain("token");
@@ -709,8 +709,8 @@ describe.skipIf(!baseUrl)("incidents API", () => {
       kind: "incident-open",
       channel: "telegram",
       status: "sent",
-      chatId: "999",
-      messageId: "888",
+      chatId: "chat-not-for-the-browser",
+      messageId: "message-not-for-the-browser",
       result: {
         state: "sent",
         reason: null,
@@ -789,8 +789,8 @@ describe.skipIf(!baseUrl)("incidents API", () => {
       inhibitedReason: "host-unreachable",
       observationPending: true,
     });
-    expect(JSON.stringify(detail)).not.toContain("999");
-    expect(JSON.stringify(detail)).not.toContain("888");
+    expect(JSON.stringify(detail)).not.toContain("chat-not-for-the-browser");
+    expect(JSON.stringify(detail)).not.toContain("message-not-for-the-browser");
 
     sessionState.authenticated = false;
     expect(
@@ -1504,6 +1504,49 @@ describe.skipIf(!baseUrl)("incidents API", () => {
       status: "success",
       detail: "El inventario posterior confirma que el contenedor ya no existe.",
     });
+  });
+
+  // Dates past every other list: the collector skips a list it finds older.
+  it.each([
+    ["stop", "a later crash", Date.UTC(2027, 1, 1)],
+    ["remove-container", "a later recreation", Date.UTC(2027, 1, 10)],
+  ])("does not take %s without an answer as the cause of %s", async (action, _, start) => {
+    const later = start + 3 * 86_400_000;
+    const [operation] = await pendingOperation(
+      action,
+      action === "stop" ? containerId : `sonarr:${containerId}`,
+      new Date(start),
+    );
+    const host = getHosts().find((entry) => entry.id === "nas-home")!;
+    const running = metrics("nas-home").containers[0];
+    agent.metricsBody = freshMetrics(start + 30_000, [running]);
+    await collectHost(host, start + 30_000);
+
+    // Three days later: a crash, or a new container that then stops.
+    const down = {
+      ...running,
+      id: action === "stop" ? containerId : "d".repeat(64),
+      state: "exited",
+      status: "Exited (1)",
+      exitCode: 1,
+    };
+    for (const at of [later, later + 31_000]) {
+      agent.metricsBody = freshMetrics(at, [down]);
+      await collectHost(host, at);
+    }
+
+    expect(
+      (await db.select().from(tables.incidents)).filter(
+        (row) => row.key === containerKey && row.resolvedAt === null,
+      ),
+    ).toHaveLength(1);
+    expect(await db.select().from(tables.operations)).toMatchObject([
+      { id: operation.id, status: "pending" },
+    ]);
+    const { getSettings } = await import("@/lib/settings");
+    expect((await getSettings("nas-home")).expectedContainers).toEqual([
+      "sonarr",
+    ]);
   });
 
   it("closes only the selected host's incident through the store after a confirmed stop", async () => {

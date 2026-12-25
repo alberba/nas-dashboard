@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import deployments
 import server
@@ -325,6 +326,32 @@ Breaking changes: no
         self.assertEqual(retained["services"], ["radarr"])
         self.assertIsNone(snapshot["blocker"])
 
+    def test_a_git_timeout_degrades_git_instead_of_inventing_a_reason(self):
+        self.publish(manual="- None.")
+        self.assertEqual(self.service().snapshot()["retained"], [])
+        real_run = subprocess.run
+
+        for subcommand in ("show", "rev-parse", "merge-base"):
+
+            def run(command, **options):
+                if subcommand in command:
+                    raise subprocess.TimeoutExpired(command, options["timeout"])
+                return real_run(command, **options)
+
+            with self.subTest(subcommand=subcommand):
+                with mock.patch.object(deployments.subprocess, "run", run):
+                    snapshot = self.service().snapshot()
+
+                self.assertEqual(snapshot["retained"], [])
+                self.assertIn("git", snapshot["degraded"])
+
+    def test_a_failing_journalctl_degrades_the_journal(self):
+        self.journal = deployments.JournalReader(
+            FakeExecutor("Failed to open journal\n", status=1)
+        )
+
+        self.assertIn("journal", self.service().snapshot()["degraded"])
+
     def test_a_manifest_with_an_unknown_source_is_not_approved(self):
         self.publish(manifest_source="f" * 40, manual="- None.")
 
@@ -551,13 +578,17 @@ Breaking changes: no
 
 
 class FakeExecutor:
-    def __init__(self, output=""):
+    def __init__(self, output="", status=0):
         self.output = output
+        self.status = status
         self.calls = []
 
     def run(self, argv, timeout=None):
+        return self.run_status(argv, timeout=timeout)[1]
+
+    def run_status(self, argv, timeout=None):
         self.calls.append((list(argv), timeout))
-        return self.output
+        return self.status, self.output
 
 
 class JournalReaderTest(unittest.TestCase):

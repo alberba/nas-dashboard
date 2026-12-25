@@ -20,7 +20,7 @@ Los campos anteriores se conservan. Se añaden:
 | `load` | — | `/host/proc/loadavg` (1, 5 y 15 min) |
 | `memory.cache` | bytes | `Buffers + Cached + SReclaimable` |
 | `memory.swap` | bytes | `SwapTotal` y `SwapTotal - SwapFree` |
-| `network.interfaces` | bytes/s y bytes | `/host/proc/net/dev`; `rx`/`tx` y totales desde el arranque |
+| `network.interfaces` | bytes/s y bytes | `/host/proc/1/net/dev` (red del host, también con el agente en red bridge) o, si no se puede leer, `/host/proc/net/dev`; `rx`/`tx` y totales desde el arranque |
 | `io.latency` | ms y % | `/host/proc/diskstats`; `readMs`, `writeMs`, `utilization`, `weightedMs` y `devices` |
 | `filesystems` | bytes | `statvfs` de cada volumen; `total`, `used`, `free` |
 | `raid` | bytes y texto | `/host/proc/mdstat` y `/sys/block/md*/md/*` |
@@ -46,6 +46,13 @@ capacidad. `agent/compose.yaml` monta la raíz del host en `/host/root:ro` y fij
 `EXTRA_FILESYSTEMS=Sistema=/host/root`, así que el volumen del sistema aparece
 como «Sistema». Si se cambia el montaje, el agente omite el volumen que no
 pueda leer en vez de fallar.
+
+El hub compara cada volumen de `filesystems` con el umbral de disco y abre una
+incidencia por volumen (`disk:<raíz>` o `disk:<nombre>`); cambiar el nombre en
+`EXTRA_FILESYSTEMS` la deja abierta y empieza otra. Si un agente antiguo no
+envía `filesystems`, usa `disks`. Un volumen que falta en la lectura no abre ni
+cierra nada. El agente solo mide las rutas configuradas y no filtra por tipo:
+no declares en `EXTRA_FILESYSTEMS` montajes siempre llenos, como un squashfs.
 
 ### RAID
 

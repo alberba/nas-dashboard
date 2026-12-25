@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Client } from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createTestDatabase,
   dropTestDatabase,
@@ -217,11 +218,107 @@ describe.skipIf(!baseUrl)("incident store", () => {
       });
     });
 
+    it("reopens a failure still read after an ingest closure, but not a cached one", async () => {
+      await open("ingest");
+      const closed = opened + 60_000;
+      await observation({
+        hostId: "nas-home",
+        key: "backup-failed",
+        failing: false,
+        now: closed,
+        closedBy: "ingest",
+      });
+      const stillFailing = (now: number) =>
+        observation({
+          hostId: "nas-home",
+          key: "backup-failed",
+          failing: true,
+          severity: "critical",
+          title: "Copia fallida",
+          detail: "",
+          now,
+          evidenceAt: opened,
+        });
+
+      expect(await stillFailing(closed + 60_000)).toMatchObject({
+        action: "ignored",
+      });
+      expect(await stillFailing(closed + 180_000)).toMatchObject({
+        action: "opened",
+      });
+    });
+
+    it("never dates a closure before its opening", async () => {
+      await open("ingest");
+      // The pass started before the opening and read the good copy after it.
+      await recover(opened + 1_000, opened - 1_500);
+      const { incidents, events } = await snapshot();
+      expect(incidents[0].resolvedAt).toEqual(new Date(opened));
+      expect(events.find((event) => event.kind === "closed")?.at).toEqual(
+        new Date(opened),
+      );
+    });
+
     it("does not hold a live episode back, whatever the evidence", async () => {
       await open("live");
       expect(await recover(opened - 1)).toMatchObject({ action: "resolved" });
       expect((await snapshot()).incidents[0].resolvedAt).not.toBeNull();
     });
+  });
+
+  it("replaces the text of an open episode with one event and one silent edit", async () => {
+    const start = Date.UTC(2026, 10, 23, 10);
+    const failing = (detail: string, now: number, tracked = true) =>
+      observation({
+        hostId: "nas-home",
+        key: "stack-unit-failed",
+        failing: true,
+        severity: "critical",
+        title: `Fallo de ${detail}`,
+        detail,
+        now,
+        delivery: { channel: "telegram", reason: "policy_immediate" },
+        ...(tracked
+          ? { changed: (open: { detail: string }) => open.detail !== detail }
+          : {}),
+      });
+    const { incidentId } = await failing("a.service", start);
+    await db.update(tables.notificationOutbox).set({
+      status: "sent",
+      chatId: "100",
+      messageId: "200",
+      attemptStartedAt: new Date(start),
+    });
+
+    expect(await failing("b.service", start + 1_000)).toMatchObject({
+      action: "observed",
+      incidentId,
+      seq: 2,
+      delivery: "queued",
+    });
+    // Neither a repetition nor an untracked text moves the episode again.
+    await failing("b.service", start + 2_000);
+    await failing("c.service", start + 3_000, false);
+
+    expect(await db.select().from(tables.incidents)).toMatchObject([
+      { id: incidentId, detail: "b.service", title: "Fallo de b.service", seq: 2 },
+    ]);
+    const events = await db
+      .select()
+      .from(tables.incidentEvents)
+      .orderBy(tables.incidentEvents.seq);
+    expect(events.map((event) => [event.kind, event.detail])).toEqual([
+      ["opened", "a.service"],
+      ["updated", "b.service"],
+    ]);
+    const outbox = await db
+      .select()
+      .from(tables.notificationOutbox)
+      .orderBy(tables.notificationOutbox.id);
+    expect(outbox.map((row) => [row.kind, row.revision, row.messageId])).toEqual([
+      ["incident-open", 1, "200"],
+      ["incident-edit", 2, "200"],
+    ]);
   });
 
   it("confirms a single opening when several observations race", async () => {
@@ -543,6 +640,121 @@ describe.skipIf(!baseUrl)("incident store", () => {
     expect(rows).toHaveLength(3);
     expect(rows.find((row) => row.kind === "incident-open")!.status).toBe("sent");
   });
+
+  it.each([
+    ["critical", "warning"],
+    ["warning", "critical"],
+  ])(
+    "leaves a send that starts during a change from %s to %s alone",
+    async (from, to) => {
+      const observe = (severity: string, now: number) =>
+        observation({
+          hostId: "nas-home",
+          key: "disk-health",
+          failing: true,
+          severity,
+          title: "Disco",
+          detail: "",
+          now,
+          delivery:
+            severity === "critical"
+              ? { channel: "telegram", reason: "policy_immediate" }
+              : { channel: "digest", reason: "policy_digest" },
+        });
+      const start = Date.UTC(2026, 10, 23, 10);
+      await observe(from, start);
+      await db
+        .update(tables.notificationOutbox)
+        .set({ status: "claimed", channel: "telegram", claimToken: "claim" });
+
+      const dispatcher = new Client({ connectionString: context.url });
+      await dispatcher.connect();
+      try {
+        await dispatcher.query("BEGIN");
+        await dispatcher.query(
+          `UPDATE notification_outbox SET "attemptStartedAt" = now()`,
+        );
+        // Reads the claim as not started, then waits for the row.
+        const change = observe(to, start + 1_000);
+        await vi.waitFor(async () => {
+          const { rows } = await context.admin.query(
+            `SELECT 1 FROM pg_stat_activity
+              WHERE datname = $1 AND wait_event_type = 'Lock'`,
+            [context.database],
+          );
+          expect(rows).toHaveLength(1);
+        });
+        await dispatcher.query("COMMIT");
+        expect(await change).toMatchObject({ seq: 2, delivery: "none" });
+      } finally {
+        await dispatcher.end();
+      }
+
+      expect(await db.select().from(tables.notificationOutbox)).toMatchObject([
+        {
+          status: "claimed",
+          claimToken: "claim",
+          attemptStartedAt: expect.any(Date),
+          revision: 1,
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    ["started", "claimed", 30_000, "queued"],
+    ["abandoned", "claimed", -1, "none"],
+    ["accepted", "sent", null, "none"],
+    ["uncertain", "uncertain", null, "none"],
+  ])(
+    "checks a push %s during the escalation before queueing Telegram",
+    async (_case, status, lease, delivery) => {
+      const start = Date.UTC(2026, 10, 23, 10);
+      const observe = (severity: string, channel: "push" | "telegram", now: number) =>
+        observation({
+          hostId: "nas-home",
+          key: "disk-health",
+          failing: true,
+          severity,
+          title: "Disco",
+          detail: "",
+          now,
+          delivery: { channel, reason: "policy_immediate" },
+        });
+      await observe("warning", "push", start);
+
+      const dispatcher = new Client({ connectionString: context.url });
+      await dispatcher.connect();
+      try {
+        await dispatcher.query("BEGIN");
+        await dispatcher.query(
+          `UPDATE notification_outbox
+              SET status = $1, "leaseUntil" = $2, "attemptStartedAt" = now()`,
+          [status, lease === null ? null : new Date(start + 1_000 + lease)],
+        );
+        // Reads the push as pending, then waits for the row.
+        const change = observe("critical", "telegram", start + 1_000);
+        await vi.waitFor(async () => {
+          const { rows } = await context.admin.query(
+            `SELECT 1 FROM pg_stat_activity
+              WHERE datname = $1 AND wait_event_type = 'Lock'`,
+            [context.database],
+          );
+          expect(rows).toHaveLength(1);
+        });
+        await dispatcher.query("COMMIT");
+        expect(await change).toMatchObject({ seq: 2, delivery });
+      } finally {
+        await dispatcher.end();
+      }
+
+      expect(await db.select().from(tables.notificationOutbox)).toMatchObject([
+        delivery === "queued"
+          ? { status: "pending", channel: "telegram", attemptStartedAt: null }
+          : { status, channel: "push", attemptStartedAt: expect.any(Date) },
+      ]);
+    },
+  );
 
   it("projects a queued retry as pending even when its last attempt failed", async () => {
     const start = Date.UTC(2026, 10, 25, 10);

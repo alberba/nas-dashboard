@@ -20,6 +20,8 @@ type AgentState = {
   metrics: unknown;
   rawMetrics: string | null;
   failMetrics: boolean;
+  /** While set, `/metrics` accepts the request and does not answer. */
+  hold: Promise<void> | null;
   failMaintenance: boolean;
   failDeployments: boolean;
   requests: string[];
@@ -43,6 +45,7 @@ async function fakeAgent(name: string): Promise<FakeAgent> {
     metrics: metricsSnapshot(),
     rawMetrics: null,
     failMetrics: false,
+    hold: null,
     failMaintenance: false,
     failDeployments: false,
     requests: [],
@@ -52,6 +55,7 @@ async function fakeAgent(name: string): Promise<FakeAgent> {
       agent.metrics = metricsSnapshot();
       agent.rawMetrics = null;
       agent.failMetrics = false;
+      agent.hold = null;
       agent.failMaintenance = false;
       agent.failDeployments = false;
       agent.requests = [];
@@ -73,6 +77,7 @@ async function fakeAgent(name: string): Promise<FakeAgent> {
     if (request.headers.authorization !== `Bearer ${agent.token}`)
       return send(401, { error: "No autorizado" });
     if (path === "/metrics") {
+      if (agent.hold) await agent.hold;
       if (agent.failMetrics) return send(503, { error: "El host no responde" });
       if (agent.rawMetrics !== null) {
         response.writeHead(200, { "Content-Type": "application/json" });
@@ -655,6 +660,123 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
     expect(await db.select().from(tables.notificationOutbox)).toHaveLength(0);
   });
 
+  it("keeps watching the snapshots while /metrics breaks its contract and logs it once", async () => {
+    const start = Date.UTC(2026, 10, 20, 10, 10);
+    const host = getHosts().find((entry) => entry.id === "nas-home")!;
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      nas.metrics = metricsSnapshot();
+      await collectHost(host, start);
+      nas.rawMetrics = "{}";
+      nas.maintenance = maintenanceSnapshot({
+        backup: { status: "failed", at: "2026-11-20T03:00:00Z" },
+      });
+      await collectHost(host, start + 61_000);
+      await collectHost(host, start + 122_000);
+      expect(log).toHaveBeenCalledTimes(1);
+    } finally {
+      log.mockRestore();
+    }
+
+    expect(await db.select().from(tables.samples)).toHaveLength(1);
+    expect((await state()).incidents.map((row) => row.key)).toEqual([
+      "backup-failed",
+    ]);
+  });
+
+  it("names a unit that starts failing while the episode is already open", async () => {
+    const start = Date.UTC(2026, 10, 20, 10, 20);
+    const failed = (name: string) =>
+      maintenanceSnapshot({
+        failedUnits: { stack: [{ name, description: null }], other: [] },
+      });
+    nas.maintenance = failed("media-stack-a.service");
+    await collect(start);
+    nas.maintenance = failed("media-stack-b.service");
+    await collect(start + 61_000);
+    await collect(start + 122_000);
+
+    const current = await state();
+    expect(current.incidents).toHaveLength(1);
+    expect(current.incidents[0].seq).toBe(2);
+    expect(current.incidents[0].detail).toContain("media-stack-b.service");
+    expect(current.outbox).toHaveLength(1);
+  });
+
+  it("names another failed and retained release in the open episodes, once", async () => {
+    const start = Date.UTC(2026, 10, 20, 10, 25);
+    nas.deployments = failingDeployments();
+    await collect(start);
+    const next = failingDeployments();
+    next.history[0].release = "v2.6.0";
+    next.retained[0].release = "v2.6.0";
+    nas.deployments = next;
+    await collect(start + 61_000);
+    await collect(start + 122_000);
+
+    const { incidents } = await state();
+    expect(incidents.map((row) => row.key).sort()).toEqual([
+      "deploy-failed",
+      "release-retained",
+    ]);
+    for (const row of incidents) {
+      expect(row.seq).toBe(2);
+      expect(row.detail).toContain("v2.6.0");
+    }
+  });
+
+  it("treats a one-shot container that ended well as finished, not down", async () => {
+    const start = Date.UTC(2026, 10, 20, 10, 30);
+    await setSettings("nas-home", { expectedContainers: ["wire"] });
+    const ended = (exitCode: number, now: number) => {
+      nas.metrics = metricsSnapshot({
+        containersObservedAt: now / 1000,
+        containers: [
+          { ...containerOf("wire", "exited"), oneShot: true, exitCode },
+        ],
+      });
+      return collect(now);
+    };
+
+    await ended(0, start);
+    await ended(0, start + 31_000);
+    expect((await state()).incidents).toHaveLength(0);
+
+    await ended(1, start + 62_000);
+    await ended(1, start + 93_000);
+    let current = await state();
+    expect(current.incidents).toMatchObject([
+      { key: "container:wire", resolvedAt: null },
+    ]);
+
+    await ended(0, start + 124_000);
+    current = await state();
+    expect(current.incidents).toHaveLength(1);
+    expect(current.incidents[0].resolvedAt).not.toBeNull();
+  });
+
+  it("closes a blocked one-shot episode that ended well during an outage", async () => {
+    const start = Date.UTC(2026, 10, 20, 10, 40);
+    await setSettings("nas-home", { expectedContainers: ["wire"] });
+    const id = await openContainer("nas-home", "wire", start);
+    nas.failMetrics = true;
+    await collect(start + 1_000);
+    await collect(start + 62_000);
+    expect(
+      (await state()).incidents.find((row) => row.id === id)?.inhibitedBy,
+    ).not.toBeNull();
+
+    nas.failMetrics = false;
+    nas.metrics = metricsSnapshot({
+      containersObservedAt: (start + 90_000) / 1000,
+      containers: [{ ...containerOf("wire", "exited"), oneShot: true, exitCode: 0 }],
+    });
+    await collect(start + 93_000);
+    expect(
+      (await state()).incidents.find((row) => row.id === id)?.resolvedAt,
+    ).not.toBeNull();
+  });
+
   it("treats a metrics answer over its cap as a contract failure, not a disconnect", async () => {
     const start = Date.UTC(2026, 10, 20, 11);
     const host = getHosts().find((entry) => entry.id === "nas-home")!;
@@ -705,6 +827,63 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
     });
     expect(current.outbox).toHaveLength(1);
   });
+
+  it.each([
+    ["stop", "restart", "pending", ["wire"]],
+    ["remove-container", "restart", "pending", ["wire"]],
+    ["stop", "stop", "success", []],
+  ])(
+    "settles a lost %s followed by a confirmed %s as %s",
+    async (action, laterAction, status, expected) => {
+      const start = Date.UTC(2026, 10, 21, 12);
+      const host = getHosts().find((entry) => entry.id === "nas-home")!;
+      const wire = containerOf("wire", "running");
+      const operation = {
+        hostId: "nas-home",
+        userId: "test-user",
+        target: wire.id,
+      };
+      await setSettings("nas-home", { expectedContainers: ["wire"] });
+      await db.insert(tables.operations).values([
+        {
+          ...operation,
+          id: "lost",
+          action,
+          target:
+            action === "remove-container" ? `wire:${wire.id}` : wire.id,
+          status: "pending",
+          at: new Date(start),
+        },
+        {
+          ...operation,
+          id: "later",
+          action: laterAction,
+          status: "success",
+          at: new Date(start + 30_000),
+        },
+      ]);
+
+      const now = start + 180_000;
+      nas.metrics = metricsSnapshot({
+        timestamp: now / 1000,
+        containersObservedAt: now / 1000,
+        containers:
+          action === "remove-container" ? [] : [containerOf("wire", "exited")],
+      });
+      await collectHost(host, now);
+
+      const [lost] = await db
+        .select()
+        .from(tables.operations)
+        .where(eq(tables.operations.id, "lost"));
+      expect(lost.status).toBe(status);
+      const [row] = await db
+        .select()
+        .from(tables.configuration)
+        .where(eq(tables.configuration.hostId, "nas-home"));
+      expect(row.value.expectedContainers).toEqual(expected);
+    },
+  );
 
   it("escalates disk-health from watch to fail in the same episode", async () => {
     const start = Date.UTC(2026, 10, 22, 10);
@@ -1891,6 +2070,133 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
     ).toMatchObject([{ resolvedAt: null, seq: 1 }]);
   });
 
+  describe("volumes", () => {
+    const start = Date.UTC(2026, 11, 3, 10);
+    const volume = (name: string, used: number) => ({
+      name,
+      total: 100,
+      used,
+      free: 100 - used,
+    });
+    const root = (id: string, used: number) => ({
+      ...volume(`Raíz ${id}`, used),
+      root: id,
+    });
+    async function read(
+      hostId: string,
+      seconds: number,
+      disks: ReturnType<typeof root>[],
+      others?: ReturnType<typeof volume>[],
+    ) {
+      const now = start + seconds * 1_000;
+      const agent = hostId === "apps" ? apps : nas;
+      agent.metrics = metricsSnapshot({
+        timestamp: now / 1_000,
+        disks,
+        ...(others
+          ? {
+              filesystems: [
+                ...disks.map(({ name, used }) => volume(name, used)),
+                ...others,
+              ],
+            }
+          : {}),
+      });
+      await collectHost(getHosts().find((entry) => entry.id === hostId)!, now);
+      return (await state()).incidents.map((row) => ({
+        key: row.key,
+        open: row.resolvedAt === null,
+      }));
+    }
+    async function openShared() {
+      const opened = await store.recordIncidentObservation({
+        hostId: "nas-home",
+        key: "disk",
+        failing: true,
+        severity: "warning",
+        title: "Queda poco espacio",
+        detail: "",
+        now: start,
+        delivery: { channel: "digest", reason: "digest_pending" },
+      });
+      return opened.incidentId!;
+    }
+
+    it("watches a host without file roots", async () => {
+      expect(await read("apps", 0, [], [volume("Sistema", 99)])).toEqual([
+        { key: "disk:Sistema", open: true },
+      ]);
+      expect(await read("apps", 5, [], [volume("Sistema", 50)])).toEqual([
+        { key: "disk:Sistema", open: false },
+      ]);
+    });
+
+    it("opens one episode per volume, and one for a root listed twice", async () => {
+      const full = [
+        { key: "disk:media", open: true },
+        { key: "disk:Sistema", open: true },
+      ];
+      const disks = [root("media", 95), root("torrents", 10)];
+      expect(await read("nas-home", 0, disks, [volume("Sistema", 99)])).toEqual(
+        full,
+      );
+      expect(await read("nas-home", 5, disks, [volume("Sistema", 99)])).toEqual(
+        full,
+      );
+      expect((await state()).outbox).toHaveLength(2);
+    });
+
+    it("leaves the episode of a missing volume as it was", async () => {
+      await read("nas-home", 0, [root("media", 95)], [volume("Sistema", 99)]);
+      expect(await read("nas-home", 5, [root("torrents", 10)], [])).toEqual([
+        { key: "disk:media", open: true },
+        { key: "disk:Sistema", open: true },
+      ]);
+    });
+
+    it("uses the roots of an agent without filesystems", async () => {
+      expect(await read("nas-home", 0, [root("torrents", 95)])).toEqual([
+        { key: "disk:torrents", open: true },
+      ]);
+    });
+
+    it("keeps the episode opened before volumes had their own", async () => {
+      const id = await openShared();
+      const system = [volume("Sistema", 10)];
+      const full = [root("media", 10), root("torrents", 95)];
+      const open = [{ key: "disk", open: true }];
+      expect(await read("nas-home", 1, full, system)).toEqual(open);
+      const current = await state();
+      expect(current.incidents[0]).toMatchObject({ id, seq: 1 });
+      expect(current.outbox).toHaveLength(1);
+
+      // The full root cannot be read: the other one is not a recovery.
+      expect(await read("nas-home", 6, [root("media", 10)], system)).toEqual(
+        open,
+      );
+      expect(await read("nas-home", 11, [], system)).toEqual(open);
+
+      const recovered = [root("media", 10), root("torrents", 10)];
+      expect(await read("nas-home", 16, recovered, system)).toEqual([
+        { key: "disk", open: false },
+      ]);
+      expect(await read("nas-home", 21, full, system)).toEqual([
+        { key: "disk", open: false },
+        { key: "disk:torrents", open: true },
+      ]);
+    });
+
+    it("still watches the other volumes while that episode is open", async () => {
+      await openShared();
+      expect(
+        await read("nas-home", 1, [root("media", 95)], [volume("Sistema", 99)]),
+      ).toEqual([
+        { key: "disk", open: true },
+        { key: "disk:Sistema", open: true },
+      ]);
+    });
+  });
+
   it("opens a critical episode while an array misses a disk and closes it once rebuilt", async () => {
     const start = Date.UTC(2026, 11, 4, 10);
     const host = getHosts().find((entry) => entry.id === "nas-home")!;
@@ -1931,6 +2237,16 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
     nas.metrics = raid(1, "recover");
     await collectHost(host, start + 124_000);
     expect(await episodes()).toMatchObject([{ resolvedAt: null }]);
+
+    // Another missing disk updates the open episode without a second notice.
+    nas.metrics = raid(2);
+    await collectHost(host, start + 134_000);
+    await collectHost(host, start + 144_000);
+    const [worse, ...others] = await episodes();
+    expect(others).toEqual([]);
+    expect(worse).toMatchObject({ resolvedAt: null, seq: 2 });
+    expect(worse.detail).toMatch(/md1.*\b2\b/);
+    expect((await state()).outbox).toHaveLength(1);
 
     // A sample without the array proves nothing.
     nas.metrics = metricsSnapshot();
@@ -2785,6 +3101,44 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
       return opened.incidentId!;
     }
 
+    it("keeps the errors the ingest sent when the snapshot repeats the failure", async () => {
+      const opened = Date.UTC(2027, 1, 27, 10);
+      const incidentId = await openByIngest(opened);
+      await db
+        .update(tables.incidents)
+        .set({ detail: "restic: exit 1" })
+        .where(eq(tables.incidents.id, incidentId));
+      nas.maintenance = backupAt("failed", opened - 1_000);
+      await collect(opened + 61_000);
+
+      expect(nas.requests).toContain("/maintenance");
+      expect((await state()).incidents).toMatchObject([
+        { id: incidentId, detail: "restic: exit 1", seq: 1 },
+      ]);
+    });
+
+    it("does not reopen from a failure older than the ingest closure, but does from a newer one", async () => {
+      const opened = Date.UTC(2027, 1, 28, 10);
+      await openByIngest(opened);
+      await store.recordIncidentObservation({
+        hostId: "nas-home",
+        key: "backup-failed",
+        failing: false,
+        now: opened + 30_000,
+        closedBy: "ingest",
+      });
+      nas.maintenance = backupAt("failed", opened - 1_000);
+      await collect(opened + 61_000);
+      expect(nas.requests).toContain("/maintenance");
+      expect((await state()).incidents).toHaveLength(1);
+
+      nas.maintenance = backupAt("failed", opened + 90_000);
+      await collect(opened + 122_000);
+      const { incidents } = await state();
+      expect(incidents).toHaveLength(2);
+      expect(incidents[1].resolvedAt).toBeNull();
+    });
+
     it("ingest: an older ok snapshot leaves the notice open and a newer one closes it once", async () => {
       const opened = Date.UTC(2027, 2, 1, 10);
       const incidentId = await openByIngest(opened);
@@ -2841,6 +3195,162 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
       expect(
         current.outbox.filter((row) => row.kind === "incident-edit"),
       ).toHaveLength(1);
+    });
+  });
+
+  // Last: it runs on the real clock, ahead of the fixed dates used above, and
+  // the collector remembers when it last read each snapshot.
+  describe("with a host that hangs", () => {
+    let release: () => void;
+
+    beforeEach(() => {
+      apps.hold = new Promise((resolve) => (release = resolve));
+    });
+
+    async function samplesOf(hostId: string) {
+      const rows = await db
+        .select()
+        .from(tables.samples)
+        .where(eq(tables.samples.hostId, hostId));
+      return rows.length;
+    }
+
+    const requested = (agent: FakeAgent) =>
+      agent.requests.filter((path) => path === "/metrics").length;
+
+    it("keeps collecting the other host, with one pass in flight per host", async () => {
+      const { createCollector } = await import("@/lib/collector");
+      const collector = createCollector(getHosts());
+      const now = Date.now();
+      // A slow machine may end a healthy pass after its turn, and skip the next.
+      const turnUntil = (at: number, check: () => Promise<void>) =>
+        vi.waitFor(
+          async () => {
+            await collector.collect(at);
+            await check();
+          },
+          { timeout: 20_000 },
+        );
+      const samplesReach = (count: number) => async () =>
+        expect(await samplesOf("nas-home")).toBeGreaterThanOrEqual(count);
+      await turnUntil(now, samplesReach(1));
+      await turnUntil(now + 5_000, samplesReach(2));
+      // The healthy host opens its incident before the turn goes on to deliver.
+      nas.metrics = metricsSnapshot({
+        disks: [{ ...metricsSnapshot().disks[0], used: 99, total: 100 }],
+      });
+      await turnUntil(now + 10_000, async () =>
+        expect((await state()).incidents).toMatchObject([
+          { hostId: "nas-home", key: "disk:media" },
+        ]),
+      );
+      await samplesReach(3)();
+      expect(requested(apps)).toBe(1);
+
+      let settled = false;
+      const stop = collector.settled().then(() => (settled = true));
+      expect(await samplesOf("apps")).toBe(0);
+      expect(settled).toBe(false);
+      release();
+      await stop;
+      expect(await samplesOf("apps")).toBe(1);
+
+      await turnUntil(now + 15_000, async () =>
+        expect(await samplesOf("apps")).toBeGreaterThanOrEqual(2),
+      );
+    }, 60_000);
+
+    it("logs a failed pass without losing the other host or the next turn", async () => {
+      release();
+      const { createCollector } = await import("@/lib/collector");
+      const collector = createCollector(getHosts());
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        // A timestamp PostgreSQL cannot store breaks the pass after the fetch.
+        apps.metrics = { ...metricsSnapshot(), timestamp: 1e15 };
+        await collector.collect();
+        expect(errors).toHaveBeenCalledTimes(1);
+        expect(await samplesOf("nas-home")).toBe(1);
+        expect(await samplesOf("apps")).toBe(0);
+        apps.metrics = metricsSnapshot();
+        await collector.collect();
+        expect(await samplesOf("apps")).toBe(1);
+      } finally {
+        errors.mockRestore();
+      }
+    });
+
+    it("logs the code of the error and none of its data", async () => {
+      release();
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        // PostgreSQL refuses a null character inside a JSON document.
+        apps.metrics = { ...metricsSnapshot(), hostname: "private\u0000" };
+        await collect(Date.now());
+        const logged = errors.mock.calls.flat().join("\n");
+        expect(logged).toContain("22P05");
+        expect(logged).not.toContain("private");
+      } finally {
+        errors.mockRestore();
+      }
+    });
+
+    it("stops counting as healthy only while every host keeps failing", async () => {
+      release();
+      const { createCollector } = await import("@/lib/collector");
+      const collector = createCollector(getHosts());
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      const turns = async (count: number) => {
+        for (let turn = 0; turn < count; turn += 1) {
+          await collector.collect();
+          await collector.settled();
+        }
+      };
+      const broken = { ...metricsSnapshot(), timestamp: 1e15 };
+      try {
+        apps.metrics = broken;
+        await turns(4);
+        expect(collector.stalled()).toBe(false);
+
+        // A host that does not answer is an incident, not a failed pass.
+        nas.failMetrics = true;
+        await turns(4);
+        expect(collector.stalled()).toBe(false);
+
+        nas.failMetrics = false;
+        nas.metrics = broken;
+        await turns(2);
+        expect(collector.stalled()).toBe(false);
+        await turns(1);
+        expect(collector.stalled()).toBe(true);
+
+        nas.metrics = metricsSnapshot();
+        await turns(1);
+        expect(collector.stalled()).toBe(false);
+      } finally {
+        errors.mockRestore();
+      }
+    });
+
+    it("counts a pass as stalled only past what a silent agent can take", async () => {
+      const { createCollector, COLLECT_STALLED_MS } = await import(
+        "@/lib/collector"
+      );
+      const collector = createCollector(getHosts());
+      await collector.collect();
+      const started = performance.now();
+      const clock = vi.spyOn(performance, "now");
+      try {
+        clock.mockReturnValue(started + 50_000);
+        expect(collector.stalled()).toBe(false);
+        clock.mockReturnValue(started + COLLECT_STALLED_MS);
+        expect(collector.stalled()).toBe(true);
+      } finally {
+        clock.mockRestore();
+      }
+      release();
+      await collector.settled();
+      expect(collector.stalled()).toBe(false);
     });
   });
 });

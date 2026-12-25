@@ -2,9 +2,9 @@ import { desc, eq } from "drizzle-orm";
 import { containerHealth } from "./containers";
 import { db } from "./db";
 import {
+  fetchCachedChecks,
   fetchDeployReleases,
   fetchMergedRenovatePullRequests,
-  fetchPullRequestChecks,
   fetchRenovatePullRequests,
   relatedContainers,
   releaseContainsCommit,
@@ -110,6 +110,19 @@ export function deployProgressFor({
   const health = containers.map(containerHealth);
   const unhealthy = health.includes("unhealthy");
   const starting = health.includes("starting");
+  // A service that ends by SIGKILL or SIGTERM was stopped, it did not fail.
+  const down = containers.some(
+    ({ state, exitCode, oneShot }) =>
+      ["restarting", "dead"].includes(state) ||
+      (state === "exited" &&
+        (exitCode ?? 0) !== 0 &&
+        (oneShot || ![137, 143].includes(exitCode!))),
+  );
+  const notRunning = containers.some(
+    ({ state, oneShot, exitCode }) =>
+      state !== "running" &&
+      !(oneShot && state === "exited" && exitCode === 0),
+  );
 
   const prStep = pullRequest.merged
     ? step(
@@ -178,10 +191,16 @@ export function deployProgressFor({
     healthStep = step("health", "pending", "Esperando despliegue");
   else if (!installedCovers)
     healthStep = step("health", "pending", "Esperando despliegue");
+  else if (!containers.length)
+    healthStep = step("health", "pending", "Sin contenedores", installedAt);
+  else if (down)
+    healthStep = step("health", "failed", "Contenedor caído", installedAt);
   else if (unhealthy)
     healthStep = step("health", "failed", "Contenedor sin salud", installedAt);
   else if (starting)
     healthStep = step("health", "current", "Arrancando", installedAt);
+  else if (notRunning)
+    healthStep = step("health", "current", "Contenedor parado", installedAt);
   else healthStep = step("health", "done", "Sano", installedAt);
 
   const steps = [
@@ -330,6 +349,8 @@ export async function deployProgressForHost({
         ...entry,
         state: current?.state ?? "unknown",
         status: current?.status ?? "",
+        oneShot: current?.oneShot ?? false,
+        exitCode: current?.exitCode ?? null,
       };
     });
 
@@ -354,7 +375,7 @@ export async function deployProgressForHost({
   const mergedUpdates = await Promise.all(
     merged.map(async (pr) => {
       const [mainCi, release] = await Promise.all([
-        fetchPullRequestChecks(config, pr.mergeCommitSha),
+        fetchCachedChecks(config, pr.mergeCommitSha),
         releaseForMerge(
           config,
           releases,

@@ -3,6 +3,7 @@ import {
   containerFilters,
   containerHealth,
   containerSections,
+  finishedOneShot,
   isStoppedContainer,
 } from "../src/lib/containers";
 import type { Container } from "../src/lib/types";
@@ -63,6 +64,17 @@ describe("container filters", () => {
       (f) => f.id === "problems",
     )?.items;
     expect(problems?.map((c) => c.name)).toEqual(["bazarr", "loop", "sonarr"]);
+  });
+});
+
+describe("one-shot containers", () => {
+  it("only counts a clean exit of a one-shot service as finished", () => {
+    const ended = { name: "wire", state: "exited", oneShot: true, exitCode: 0 };
+    expect(finishedOneShot(container(ended))).toBe(true);
+    expect(finishedOneShot(container({ ...ended, exitCode: 1 }))).toBe(false);
+    expect(finishedOneShot(container({ ...ended, exitCode: null }))).toBe(false);
+    expect(finishedOneShot(container({ ...ended, oneShot: false }))).toBe(false);
+    expect(finishedOneShot(container({ ...ended, state: "running" }))).toBe(false);
   });
 });
 

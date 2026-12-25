@@ -62,6 +62,16 @@ function fakeProvider(
   return { calls, transport };
 }
 
+/** What `fetch` throws when no connection could be opened. */
+function unreachable(): never {
+  throw new TypeError("fetch failed", {
+    cause: Object.assign(new Error("getaddrinfo ENOTFOUND"), {
+      code: "ENOTFOUND",
+      syscall: "getaddrinfo",
+    }),
+  });
+}
+
 describe.skipIf(!baseUrl)("notification dispatch", () => {
   let context: TestDatabase;
   let db: typeof import("@/lib/db").db;
@@ -705,6 +715,123 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
     }
   });
 
+  it("keeps retrying an opening that never left the machine and sends it once", async () => {
+    const incidentId = await openCritical();
+    let online = false;
+    const provider = fakeProvider(() =>
+      online
+        ? json({ ok: true, result: { message_id: 501, chat: { id: -1001234567890 } } })
+        : unreachable(),
+    );
+    const owner = await lockOwner();
+    const tick = (at: number) =>
+      dispatch.runDispatchOnce({
+        client: owner,
+        config,
+        now: () => at,
+        fetchImpl: provider.transport,
+      });
+    try {
+      // More failures than the budget of confirmed attempts.
+      const failures = dispatch.MAX_CONFIRMED_ATTEMPTS + 2;
+      let at = START;
+      for (let index = 0; index < failures; index += 1) {
+        at += 60_000;
+        expect((await tick(at)).action).toBe("retry");
+        // It waits before the next request instead of repeating it hot.
+        expect((await tick(at + 1_000)).action).toBe("idle");
+      }
+      expect(provider.calls).toHaveLength(failures);
+
+      online = true;
+      expect((await tick(at + 60_000)).action).toBe("sent");
+      expect((await tick(at + 120_000)).action).toBe("idle");
+      expect(provider.calls).toHaveLength(failures + 1);
+
+      const rows = await db
+        .select()
+        .from(tables.notificationOutbox)
+        .where(eq(tables.notificationOutbox.incidentId, incidentId));
+      // One notice and no push fallback.
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ status: "sent", messageId: "501", attempts: 1 });
+    } finally {
+      await safeEnd(owner);
+    }
+  });
+
+  it("counts the wait from the end of a slow failed connection", async () => {
+    await openCritical();
+    let clock = START + 1_000;
+    const provider = fakeProvider(() => {
+      clock += 9_000;
+      return unreachable();
+    });
+    const owner = await lockOwner();
+    try {
+      await dispatch.runDispatchOnce({
+        client: owner,
+        config,
+        now: () => clock,
+        fetchImpl: provider.transport,
+      });
+      const [row] = await db.select().from(tables.notificationOutbox);
+      expect(row.nextAttemptAt.getTime()).toBeGreaterThanOrEqual(clock + 5_000);
+    } finally {
+      await safeEnd(owner);
+    }
+  });
+
+  it("grows the wait of an unsent request between its bounds", () => {
+    expect(dispatch.unsentBackoffMs(0)).toBe(5_000);
+    expect(dispatch.unsentBackoffMs(20_000)).toBe(20_000);
+    expect(dispatch.unsentBackoffMs(3_600_000)).toBe(60_000);
+  });
+
+  it.each(["before", "during"])(
+    "never retries an unsent opening closed %s the wait",
+    async (moment) => {
+      const incidentId = await openCritical();
+      const close = () =>
+        store.recordIncidentObservation({
+          hostId: "nas-home",
+          key: "connection",
+          failing: false,
+          now: START + 2_000,
+        });
+      const provider = fakeProvider(async () => {
+        if (moment === "before") await close();
+        return unreachable();
+      });
+      const owner = await lockOwner();
+      try {
+        const first = await dispatch.runDispatchOnce({
+          client: owner,
+          config,
+          now: () => START + 1_000,
+          fetchImpl: provider.transport,
+        });
+        expect(first.action).toBe("retry");
+        if (moment === "during") await close();
+
+        await dispatch.runDispatchOnce({
+          client: owner,
+          config,
+          now: () => START + 120_000,
+          fetchImpl: provider.transport,
+        });
+        expect(provider.calls).toHaveLength(1);
+        const [row] = await db
+          .select()
+          .from(tables.notificationOutbox)
+          .where(eq(tables.notificationOutbox.key, `incident:${incidentId}:open`));
+        expect(row.status).toBe("suppressed");
+      } finally {
+        await safeEnd(owner);
+      }
+    },
+  );
+
   it("edits the original Telegram message in seq order without a second send", async () => {
     const incidentId = await openCritical("disk-health");
     const provider = fakeProvider(() =>
@@ -1040,6 +1167,110 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
       await safeEnd(owner);
     }
   });
+
+  const escalate = (now: number) =>
+    store.recordIncidentObservation({
+      hostId: "nas-home",
+      key: "disk-health",
+      failing: true,
+      severity: "critical",
+      title: "Disco con fallo",
+      detail: "sda: fail",
+      now,
+      delivery: { channel: "telegram", reason: "policy_immediate" },
+    });
+
+  it.each([
+    ["has no subscriptions", null, "suppressed", 1],
+    ["is rejected", 403, "failed", 1],
+    ["is uncertain", 500, "uncertain", 0],
+  ] as const)(
+    "decides the critical Telegram notice when the warning push %s",
+    async (_case, statusCode, outcome, sends) => {
+      if (statusCode) {
+        await createUser("owner");
+        await createSubscription("owner", "https://push.example/owner");
+      }
+      await openWarning("disk-health");
+      const push = fakePush(() => {
+        throw { statusCode };
+      });
+      const telegram = fakeProvider();
+      const owner = await lockOwner();
+      const tick = (now: number) =>
+        dispatch.runDispatchOnce({
+          client: owner,
+          config: vapidConfig(),
+          now: () => now,
+          pushTransport: push.transport,
+          fetchImpl: telegram.transport,
+        });
+      try {
+        expect((await tick(START + 1_000)).action).toBe(outcome);
+        await escalate(START + 2_000);
+        await tick(START + 3_000);
+        await tick(START + 4_000);
+        expect(telegram.calls).toHaveLength(sends);
+        expect(push.calls).toHaveLength(statusCode ? 1 : 0);
+        expect(await db.select().from(tables.notificationOutbox)).toMatchObject([
+          sends
+            ? { status: "sent", channel: "telegram", messageId: "501" }
+            : { status: "uncertain", channel: "push" },
+        ]);
+      } finally {
+        await safeEnd(owner);
+      }
+    },
+  );
+
+  it.each([
+    ["accepted", null],
+    ["rejected", 403],
+    ["uncertain", 500],
+  ])(
+    "keeps the Telegram notice queued when the push in flight ends %s",
+    async (_case, statusCode) => {
+      await createUser("owner");
+      await createSubscription("owner", "https://push.example/owner");
+      await openWarning("disk-health");
+      const push = fakePush(async () => {
+        expect(await escalate(START + 2_000)).toMatchObject({
+          delivery: "queued",
+        });
+        if (statusCode) throw { statusCode };
+      });
+      const telegram = fakeProvider();
+      const owner = await lockOwner();
+      const tick = (now: number) =>
+        dispatch.runDispatchOnce({
+          client: owner,
+          config: vapidConfig(),
+          now: () => now,
+          pushTransport: push.transport,
+          fetchImpl: telegram.transport,
+        });
+      try {
+        expect(await tick(START + 1_000)).toMatchObject({
+          action: "idle",
+          reason: "claim_lost",
+        });
+        expect(await db.select().from(tables.notificationOutbox)).toMatchObject([
+          {
+            status: "pending",
+            channel: "telegram",
+            result: null,
+            attemptStartedAt: null,
+          },
+        ]);
+        expect((await tick(START + 3_000)).action).toBe("sent");
+        expect((await tick(START + 4_000)).action).toBe("idle");
+        expect(push.calls).toHaveLength(1);
+        expect(telegram.calls).toHaveLength(1);
+      } finally {
+        await safeEnd(owner);
+      }
+    },
+  );
 
   it("scopes a push test to its owner and removes gone endpoints", async () => {
     await createUser("owner");
@@ -2793,6 +3024,70 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
     }
   });
 
+  it("retries a digest that never left the machine until its window closes", async () => {
+    await openDigestWarning();
+    const owner = await lockOwner();
+    let online = false;
+    const provider = fakeProvider(() =>
+      online ? json({ ok: true, result: { message_id: 501 } }) : unreachable(),
+    );
+    const transitions: unknown[] = [];
+    const tick = (at: number) =>
+      digest.runDigestOnce({
+        client: owner,
+        config: digestConfig(),
+        now: () => at,
+        fetchImpl: provider.transport,
+        onTransition: (event) => transitions.push(event),
+      });
+    try {
+      const failures = digest.DIGEST_MAX_ATTEMPTS + 2;
+      let at = DIGEST_TARGET;
+      for (let index = 0; index < failures; index += 1) {
+        at += 60_000;
+        expect((await tick(at)).action).toBe("retry");
+        expect((await tick(at + 1_000)).action).toBe("idle");
+      }
+      const frozen = (await digestRun()).payload;
+      online = true;
+      expect((await tick(at + 60_000)).action).toBe("sent");
+      expect(await digestRun()).toMatchObject({ status: "sent", attempts: 1 });
+      expect((await tick(at + 120_000)).action).toBe("idle");
+      expect(provider.calls).toHaveLength(failures + 1);
+      expect(provider.calls.at(-1)!.body.text).toBe(frozen);
+      expect(transitions).toEqual([]);
+    } finally {
+      await safeEnd(owner);
+    }
+  });
+
+  it("expires a digest that never left the machine at the end of its window", async () => {
+    await openDigestWarning();
+    const owner = await lockOwner();
+    const provider = fakeProvider(unreachable);
+    const transitions: unknown[] = [];
+    const tick = (at: number) =>
+      digest.runDigestOnce({
+        client: owner,
+        config: digestConfig(),
+        now: () => at,
+        fetchImpl: provider.transport,
+        onTransition: (event) => transitions.push(event),
+      });
+    try {
+      expect((await tick(DIGEST_DUE - 1_000)).action).toBe("retry");
+      await tick(DIGEST_DUE + 60_000);
+      await tick(DIGEST_DUE + 120_000);
+      expect(provider.calls).toHaveLength(1);
+      expect(await digestRun()).toMatchObject({ status: "expired" });
+      expect(transitions).toEqual([
+        { date: DIGEST_DAY, status: "expired", reason: "window_closed" },
+      ]);
+    } finally {
+      await safeEnd(owner);
+    }
+  });
+
   it("reports the last lost window once when the tick returns after the deadline", async () => {
     await openDigestWarning();
     const owner = await lockOwner();
@@ -2933,6 +3228,29 @@ describe("worker health", () => {
       ok: false,
       reason: "missing",
     });
+  });
+
+  it("lets the mark age while a collection is stalled and recovers after it", async () => {
+    let stalled = false;
+    const owner = new healthModule.WorkerHealth({
+      file,
+      pid,
+      procRoot,
+      now: () => clock,
+      holdsLock: async () => true,
+      stalled: () => stalled,
+    });
+    expect(await owner.renew()).toBe(true);
+    stalled = true;
+    clock += healthModule.WORKER_STALE_MS + 1;
+    expect(await owner.renew()).toBe(false);
+    expect(await healthModule.checkWorkerHealth({ file, procRoot, now: clock })).toEqual({
+      ok: false,
+      reason: "stale",
+    });
+    stalled = false;
+    expect(await owner.renew()).toBe(true);
+    expect((await healthModule.checkWorkerHealth({ file, procRoot, now: clock })).ok).toBe(true);
   });
 
   it("marks a stopped loop unhealthy while the process is still alive and recovers", async () => {

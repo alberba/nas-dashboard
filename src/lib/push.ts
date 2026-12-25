@@ -120,7 +120,9 @@ export async function deliverPush(
     options.transport ??
     (async (subscription, message, sendOptions) => {
       webpush.setVapidDetails(
-        options.subject ?? process.env.VAPID_SUBJECT ?? "mailto:admin@example.com",
+        options.subject ??
+          // Compose passes an unset variable as an empty string.
+          (process.env.VAPID_SUBJECT?.trim() || "mailto:admin@example.com"),
         vapid.publicKey,
         vapid.privateKey,
       );

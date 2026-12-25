@@ -28,18 +28,13 @@ export type ActionId = z.infer<typeof actionSchema>["action"];
 const protectedBy = (reason: string) => ({ kind: "protected" as const, reason });
 const exempt = (reason: string) => ({ kind: "exempt" as const, reason });
 
-/** D-01, D-02 and D-04: stop, restart, update, reboot, purge and empty-trash. */
+/** D-01, D-02 and D-04: stop, restart, update and reboot. */
 export const actionPolicies = {
   start: exempt("No pierde datos ni corta servicio"),
   stop: protectedBy("Corta el servicio"),
   restart: protectedBy("Interrumpe el servicio"),
   "update-container": protectedBy("Recrea el servicio"),
   reboot: protectedBy("Reinicia el host"),
-  move: exempt("Se recupera moviendo de vuelta"),
-  trash: exempt("La papelera lo conserva 7 días"),
-  restore: exempt("Recupera, no destruye"),
-  purge: protectedBy("Elimina de forma irreversible"),
-  "empty-trash": protectedBy("Elimina de forma irreversible"),
 } satisfies Record<ActionId, Policy>;
 
 /** D-03: the seven commands that change host state; `check-health` only reads. */
@@ -151,12 +146,18 @@ export const routeManifest = {
   "renovate/progress": { GET: "read" },
   overview: { GET: "read" },
   home: { GET: "read" },
+  "jellyfin/usage": { GET: "read" },
+  "jellyfin/sessions": { GET: "read" },
+  "jellyfin/additions": { GET: "read" },
+  "jellyfin/image": { GET: "read" },
+  "jellyfin/incoming": { GET: "read" },
+  "jellyfin/incoming-image": { GET: "read" },
+  "jellyfin/errors": { GET: "read" },
+  "jellyfin/library": { GET: "read" },
   "container-history": { GET: "read" },
   "containers-history": { GET: "read" },
   presence: { POST: exempt("Latido de la pestaña visible, no actúa sobre nada") },
   action: { POST: perItem(actionPolicies) },
-  files: { GET: "read" },
-  trash: { GET: "read" },
   logs: { GET: "read" },
   settings: {
     GET: "read",

@@ -117,14 +117,16 @@ export function Segmented<T extends string>({
   options,
   value,
   onSelect,
+  className = "segmented",
 }: {
   label: string;
   options: { id: T; label: ReactNode }[];
   value: T;
   onSelect: (id: T) => void;
+  className?: string;
 }) {
   return (
-    <div className="segmented" role="group" aria-label={label}>
+    <div className={className} role="group" aria-label={label}>
       {options.map((option) => (
         <button
           key={option.id}

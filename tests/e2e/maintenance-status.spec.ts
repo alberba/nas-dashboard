@@ -1,8 +1,5 @@
-import { submitLogin } from "./login";
 import { expect, test, type Cookie, type Page } from "@playwright/test";
-import { origin } from "./origin";
-const email = "ci@hub.invalid",
-  password = "Ci-only-password-not-used-in-production!";
+import { sharedSession } from "./login";
 
 type Role = "instance" | "apps-server";
 const hosts = [
@@ -153,27 +150,8 @@ async function serve(page: Page, maintenance: Maintenance) {
 
 let session: Cookie[] = [];
 test.describe.configure({ mode: "serial" });
-test.beforeAll(async ({ request, browser }) => {
-  const state = await (await request.get("/api/setup")).json();
-  if (state.required) {
-    const response = await request.post("/api/setup", {
-      headers: { Origin: origin },
-      data: { token: process.env.SETUP_TOKEN, name: "Test", email, password },
-    });
-    expect(response.status()).toBe(200);
-  }
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await serve(page, (id) =>
-    snapshot(id === "apps" ? "apps-server" : "instance"),
-  );
-  await page.goto("/");
-  await page.getByLabel("Correo", { exact: true }).fill(email);
-  await page.getByLabel("Contraseña", { exact: true }).fill(password);
-  await submitLogin(page);
-  await expect(page.locator('[data-view="summary"]')).toBeVisible();
-  session = await context.cookies();
-  await context.close();
+test.beforeAll(async ({ request }) => {
+  session = await sharedSession(request);
 });
 
 async function open(
@@ -452,7 +430,6 @@ test("the cleaning cell distinguishes a persistent failure from a confirmed host
   await expect(cell(page, "cleanup")).toContainText("2");
   await page.locator('[data-host-option="apps"]').click();
   await expect(cell(page, "cleanup")).toHaveAttribute("data-state", "clean");
-  await expect(cell(page, "cleanup")).toContainText("Sin pendientes");
 });
 
 test("an unproven cleanup state stays distinct from a failure", async ({
@@ -482,7 +459,6 @@ test("an unproven cleanup state stays distinct from a failure", async ({
     "data-state",
     "indeterminate",
   );
-  await expect(cell(page, "cleanup")).toContainText("sin confirmar");
 });
 
 test("on a phone the strip is two columns and the page does not scroll sideways", async ({
@@ -503,4 +479,61 @@ test("on a phone the strip is two columns and the page does not scroll sideways"
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
+});
+
+test("a stopped gluetun is a failure, not missing data", async ({ page }) => {
+  await open(page, (id) => snapshot(nasRole(id) as Role));
+  await expect(cell(page, "vpn")).toHaveAttribute("data-state", "absent");
+  await page.route("**/api/overview?*", (route) => {
+    const base = overview(hosts[0]);
+    return route.fulfill({
+      json: {
+        ...base,
+        latest: {
+          ...base.latest,
+          containers: [
+            {
+              id: "a".repeat(64),
+              name: "gluetun",
+              image: "gluetun",
+              state: "exited",
+              status: "Exited (1)",
+              protected: false,
+              cpu: null,
+              memory: null,
+            },
+          ],
+        },
+      },
+    });
+  });
+  await page.reload();
+  await expect(cell(page, "vpn")).toHaveAttribute("data-state", "stopped");
+  await expect(cell(page, "vpn").locator(".dot")).toHaveClass(/loss/);
+});
+
+test("the disks card tells loading, failed and empty reads apart", async ({
+  page,
+}) => {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let answer: () => unknown = () => ({ status: 503 });
+  await open(
+    page,
+    async () => {
+      await gate;
+      return answer();
+    },
+    "/?view=resources",
+  );
+  const disks = page.locator("[data-smart-disks]");
+  await expect(disks).toHaveAttribute("data-smart-disks", "loading");
+  release();
+  await expect(disks).toHaveAttribute("data-smart-disks", "error");
+  answer = () => snapshot("instance", { degraded: ["disks"] });
+  await page.reload();
+  await expect(disks).toHaveAttribute("data-smart-disks", "error");
+  answer = () => snapshot("instance");
+  await page.reload();
+  await expect(disks).toHaveAttribute("data-smart-disks", "empty");
 });

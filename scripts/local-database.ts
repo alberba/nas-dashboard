@@ -1,5 +1,6 @@
-import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
 
 /** Throwaway values, only for servers that these scripts start on loopback. */
@@ -40,14 +41,15 @@ export async function temporaryDatabase(prefix: string) {
   const scoped = new URL(server);
   scoped.pathname = `/${name}`;
   const url = scoped.toString();
-  const migrated = spawnSync(
-    process.execPath,
-    ["--import", "tsx", "scripts/migrate.ts"],
-    { env: { ...process.env, DATABASE_URL: url }, encoding: "utf8" },
-  );
-  if (migrated.status !== 0) {
+  const client = new Client({ connectionString: url });
+  try {
+    await client.connect();
+    await migrate(drizzle(client), { migrationsFolder: "./drizzle" });
+  } catch (cause) {
+    await client.end().catch(() => {});
     await drop();
-    throw new Error(`No se pudo migrar la base temporal\n${migrated.stderr}`);
+    throw new Error("No se pudo migrar la base temporal", { cause });
   }
+  await client.end();
   return { url, drop };
 }

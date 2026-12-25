@@ -1,5 +1,5 @@
 "use client";
-import { bytes } from "@/lib/format";
+import { bytes, clock } from "@/lib/format";
 import type {
   MaintenanceFailedUnit,
   MaintenanceHelperCleanup,
@@ -9,6 +9,7 @@ import {
   statusCells,
   type StatusCells,
   type StatusTone,
+  type VpnState,
 } from "@/lib/maintenance-status";
 import { ChevronDown, TriangleAlert } from "lucide-react";
 import { StatusDot, hasDot } from "../ui";
@@ -156,12 +157,7 @@ function placeholders(phase: "loading" | "ready" | "error"): Segment[] {
 export function SnapshotNote() {
   const { phase, snapshot, stale, tooLarge } = useMaintenanceSnapshot();
   if (!stale && phase !== "error") return null;
-  const readAt = snapshot
-    ? new Date(snapshot.timestamp * 1000).toLocaleTimeString("es", {
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : "";
+  const readAt = snapshot ? clock(snapshot.timestamp * 1000) : "";
   return (
     <p
       className={styles.note}
@@ -200,9 +196,10 @@ export function SnapshotNote() {
 export function MaintenanceSnapshotStatus({
   vpn,
 }: {
-  vpn?: "healthy" | "unhealthy" | "starting" | "none";
+  vpn?: VpnState;
 }) {
   const { phase, snapshot, stale } = useMaintenanceSnapshot();
+  const vpnDown = vpn === "unhealthy" || vpn === "stopped";
   const nowMs = (snapshot?.timestamp ?? 0) * 1000;
   const cells = snapshot ? statusCells(snapshot) : null;
   const failed = snapshot ? failedUnitGroups(snapshot) : null;
@@ -250,13 +247,13 @@ export function MaintenanceSnapshotStatus({
           </div>
         ))}
         {vpn && (
-          <div className="strip-segment" data-segment="vpn">
+          <div className="strip-segment" data-segment="vpn" data-state={vpn}>
             <span className="strip-label">VPN</span>
             <span className="strip-value">
-              {vpn === "unhealthy" && <StatusDot tone="loss" />}
+              {vpnDown && <StatusDot tone="loss" />}
               {vpn === "healthy"
                 ? "Conectada"
-                : vpn === "unhealthy"
+                : vpnDown
                   ? "Falla"
                   : "Sin datos"}
             </span>

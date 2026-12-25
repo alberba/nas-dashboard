@@ -1,4 +1,5 @@
 import type { RenovateOverview } from "./types";
+import { SLOW_READ_TIMEOUT_MS } from "./visible-polling";
 
 export const RENOVATE_INTERVAL_MS = 60_000;
 
@@ -27,8 +28,8 @@ function isOverview(value: unknown): value is RenovateOverview {
 }
 
 /**
- * Polls GET /api/renovate. GitHub is queried on every load, so the interval is
- * never shorter than a minute; the next request starts one interval after the
+ * Polls GET /api/renovate. The server keeps GitHub's answers for a minute, so
+ * the interval is never shorter; the next request starts one interval after the
  * previous one finished. `stop` aborts the request in flight and guarantees no
  * further `onChange`.
  */
@@ -56,11 +57,13 @@ export function startRenovatePolling({
   };
 
   async function load() {
-    controller = new AbortController();
+    const attempt = new AbortController();
+    controller = attempt;
+    const deadline = setTimeout(() => attempt.abort(), SLOW_READ_TIMEOUT_MS);
     try {
       const response = await fetcher(url, {
         cache: "no-store",
-        signal: controller.signal,
+        signal: attempt.signal,
       });
       if (!response.ok) throw new Error(String(response.status));
       const data: unknown = await response.json();
@@ -73,6 +76,8 @@ export function startRenovatePolling({
           ? { phase: "ready", overview: current.overview, stale: true }
           : { phase: "error", overview: null, stale: false },
       );
+    } finally {
+      clearTimeout(deadline);
     }
     if (!stopped) timer = setTimeout(load, interval);
   }

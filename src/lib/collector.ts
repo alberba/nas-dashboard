@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, like } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, like } from "drizzle-orm";
 import { db } from "./db";
 import { incidents, operations, samples } from "./schema";
 import { nasForHost, NasInvalidResponse } from "./nas";
@@ -11,6 +11,7 @@ import {
   watchRevision,
 } from "./container-watch";
 import { getHosts, type HostConfig } from "./hosts";
+import { finishedOneShot } from "./containers";
 import {
   captureServiceInventory,
   HOST_UNREACHABLE_REASON,
@@ -33,6 +34,7 @@ import {
   deploymentAlertSignals,
   maintenanceAlertSignals,
 } from "./maintenance-alerts";
+import { diskVolumes } from "./incident-why";
 import { raidFault } from "./raid";
 import type { DeploymentsSnapshot } from "./deployments";
 import type { MaintenanceSnapshot } from "./maintenance";
@@ -46,9 +48,16 @@ const alertSnapshotAt = new Map<string, number>();
 const helperCleanupAt = new Map<string, number>();
 /** Docker list cadence in the agent; used for agents without a list mark. */
 const CONTAINER_CACHE_INTERVAL_MS = 10_000;
+/**
+ * How long an inventory may confirm an operation without an answer. Later, the
+ * same state is a new event, such as a crash days after a lost stop.
+ */
+const OPERATION_CONFIRM_MS = 10 * 60_000;
 const CONTAINER_PREFIX = "container:";
 /** Last Docker list mark already evaluated, per host (Unix seconds). */
 const lastInventorySeen = new Map<string, number>();
+/** Hosts whose last `/metrics` answer broke the contract; logged on entry. */
+const invalidMetrics = new Set<string>();
 
 function scoped(host: HostConfig, key: string) {
   return `${host.id}:${key}`;
@@ -108,8 +117,10 @@ type ConditionOptions = {
   inhibitContainers?: { reason: string };
   /** Removes a container observation block after valid evidence. */
   clearObservation?: boolean;
-  /** Evidence time of a recovery; keeps a stale snapshot from closing an ingest episode. */
+  /** Keeps a stale snapshot from closing, or reopening, an ingest episode. */
   evidenceAt?: number;
+  /** Whether the open episode's text no longer covers this reading. */
+  changed?: IncidentObservation["changed"];
 };
 
 async function condition(
@@ -157,6 +168,10 @@ async function condition(
       ? { inhibitContainers: options.inhibitContainers }
       : {}),
     ...(options.clearObservation ? { clearObservation: true } : {}),
+    ...(options.evidenceAt !== undefined
+      ? { evidenceAt: options.evidenceAt }
+      : {}),
+    ...(options.changed ? { changed: options.changed } : {}),
   });
 }
 
@@ -204,7 +219,7 @@ async function collectSnapshotAlerts(host: HostConfig, now: number) {
       now,
       0,
       signal.severity,
-      signal.evidenceAt !== undefined ? { evidenceAt: signal.evidenceAt } : {},
+      { evidenceAt: signal.evidenceAt, changed: signal.changed },
     );
   }
 }
@@ -322,7 +337,7 @@ async function collectContainers(
       const container = metrics.containers.find((item) => item.name === name);
       // Absence keeps the episode pending; the watch reconciliation owns it.
       if (!container) continue;
-      if (container.state === "running") {
+      if (container.state === "running" || finishedOneShot(container)) {
         await observe(name, false, "", "", 0, "warning", {
           clearObservation: true,
         });
@@ -363,7 +378,7 @@ async function collectContainers(
       const existing = openByKey.get(key);
       await observe(
         name,
-        container.state !== "running",
+        container.state !== "running" && !finishedOneShot(container),
         `Servicio detenido en ${host.name}: ${name}`,
         "El servicio estaba previsto en ejecución y no está disponible.",
         existing ? 0 : 30,
@@ -373,6 +388,75 @@ async function collectContainers(
     }
     return current;
   });
+}
+
+/**
+ * One episode per volume. A volume missing from the reading is absence of
+ * evidence: its episode stays exactly as it was.
+ */
+async function collectVolumes(
+  host: HostConfig,
+  metrics: Metrics,
+  threshold: number,
+  now: number,
+) {
+  const volumes = diskVolumes(metrics);
+  // Before episodes were per volume, one `disk` covered every file root. While
+  // it is open it still speaks for them, so an upgrade does not notify again.
+  const [shared] = await db
+    .select({ at: incidents.at })
+    .from(incidents)
+    .where(
+      and(
+        eq(incidents.hostId, host.id),
+        eq(incidents.key, "disk"),
+        isNull(incidents.resolvedAt),
+      ),
+    )
+    .limit(1);
+  if (shared) {
+    const roots = metrics.disks.map((disk) => disk.root);
+    for (const root of roots) volumes.delete(`disk:${root}`);
+    const failing = metrics.disks.some(
+      (disk) => (disk.used / disk.total) * 100 >= threshold,
+    );
+    // It does not say which root filled up: closing it takes a reading of
+    // every root known since it opened.
+    const [first] = failing
+      ? []
+      : await db
+          .select({ data: samples.data })
+          .from(samples)
+          .where(
+            and(
+              eq(samples.hostId, host.id),
+              gte(samples.at, new Date(shared.at.getTime() - 60_000)),
+            ),
+          )
+          .orderBy(asc(samples.at))
+          .limit(1);
+    const complete =
+      roots.length > 0 &&
+      (first?.data.disks ?? []).every((disk) => roots.includes(disk.root));
+    if (failing || complete)
+      await condition(
+        host,
+        "disk",
+        failing,
+        `Queda poco espacio en ${host.name}`,
+        `Algún volumen supera el ${threshold} % de ocupación.`,
+        now,
+      );
+  }
+  for (const [key, { name, share }] of volumes)
+    await condition(
+      host,
+      key,
+      share >= threshold,
+      `Queda poco espacio en ${host.name}: ${name}`,
+      `${name} supera el ${threshold} % de ocupación.`,
+      now,
+    );
 }
 
 export async function collectHost(host: HostConfig, now = Date.now()) {
@@ -387,10 +471,16 @@ export async function collectHost(host: HostConfig, now = Date.now()) {
     // A malformed successful response is a contract failure, not a
     // disconnection: it must not write a sample, open `connection` or touch
     // any episode. It also breaks every sustained window: non-contiguous
-    // evidence must never satisfy a duration threshold.
+    // evidence must never satisfy a duration threshold. The maintenance and
+    // deployment snapshots have their own contract and stay watched.
     if (error instanceof NasInvalidResponse) {
       forgetHost(host);
       await breakWatchContinuity(host.id).catch(() => {});
+      if (!invalidMetrics.has(host.id)) {
+        invalidMetrics.add(host.id);
+        console.error(`Respuesta de /metrics no válida en ${host.id}`);
+      }
+      await collectSnapshotAlerts(host, now);
       return;
     }
     // A transport failure ends the container windows immediately, even before
@@ -430,6 +520,7 @@ export async function collectHost(host: HostConfig, now = Date.now()) {
     );
     return;
   }
+  invalidMetrics.delete(host.id);
   await condition(
     host,
     "connection",
@@ -500,20 +591,7 @@ export async function collectHost(host: HostConfig, now = Date.now()) {
     now,
     settings.sustainedSeconds,
   );
-  if (metrics.disks.length > 0) {
-    await condition(
-      host,
-      "disk",
-      metrics.disks.some(
-        (disk) => (disk.used / disk.total) * 100 >= settings.disk,
-      ),
-      `Queda poco espacio en ${host.name}`,
-      `Algún volumen supera el ${settings.disk} % de ocupación.`,
-      now,
-    );
-  } else {
-    forget(host, "disk");
-  }
+  await collectVolumes(host, metrics, settings.disk, now);
   if (metrics.temperatures.length > 0) {
     await condition(
       host,
@@ -535,15 +613,18 @@ export async function collectHost(host: HostConfig, now = Date.now()) {
       const fault = raidFault(array);
       return fault ? [`${array.name}: ${fault}`] : [];
     });
+    const detail = faults.join(" · ");
     await condition(
       host,
       "raid",
       faults.length > 0,
       `RAID degradado en ${host.name}`,
-      faults.join(" · "),
+      detail,
       now,
       30,
       "critical",
+      // Another array or disk failing belongs to the episode already open.
+      { changed: (open) => open.detail !== detail },
     );
   } else {
     forget(host, "raid");
@@ -595,6 +676,7 @@ export async function collectHost(host: HostConfig, now = Date.now()) {
     // The inventory has no execution generation for restarts. Only a
     // confirmed agent response can settle them.
     const operationAt = operation.at.getTime();
+    if (now - operationAt > OPERATION_CONFIRM_MS) continue;
     const afterCache = operationAt + CONTAINER_CACHE_INTERVAL_MS;
     const fresh = marker !== null
       ? marker * 1000 > operationAt
@@ -619,6 +701,27 @@ export async function collectHost(host: HostConfig, now = Date.now()) {
     if (!confirmed) continue;
     const name = container?.name ?? target?.name;
     if (!name) continue;
+    // A later action already replaced this intention: the state now observed is
+    // a new event, not the answer that was lost.
+    const [replaced] = await db
+      .select({ id: operations.id })
+      .from(operations)
+      .where(
+        and(
+          eq(operations.hostId, host.id),
+          eq(operations.target, knownId ?? operation.target),
+          eq(operations.status, "success"),
+          inArray(
+            operations.action,
+            operation.action === "start"
+              ? ["stop"]
+              : ["start", "restart", "update-container"],
+          ),
+          gt(operations.at, operation.at),
+        ),
+      )
+      .limit(1);
+    if (replaced) continue;
     await finalizeContainerOperation({
       hostId: host.id,
       hostName: host.name,
@@ -636,18 +739,92 @@ export async function collectHost(host: HostConfig, now = Date.now()) {
   }
 }
 
+/** Code or class of an error; its message may carry the query and its values. */
+function errorCode(error: unknown): string {
+  const cause = error instanceof Error && error.cause ? error.cause : error;
+  const code = (cause as { code?: unknown } | null | undefined)?.code;
+  if (typeof code === "string") return code;
+  return cause instanceof Error ? cause.name : "desconocido";
+}
+
+/** One pass that never rejects; false when it ended in an exception. */
+async function collectSafely(host: HostConfig, now: number): Promise<boolean> {
+  try {
+    await collectHost(host, now);
+    return true;
+  } catch (error) {
+    console.error(`Error de recogida en ${host.id} (${errorCode(error)})`);
+    return false;
+  }
+}
+
 /** Collects every configured host independently; one failure never hides the rest. */
 export async function collectAll(
   hosts: HostConfig[] = getHosts(),
   now = Date.now(),
 ) {
-  await Promise.all(
-    hosts.map(async (host) => {
-      try {
-        await collectHost(host, now);
-      } catch {
-        console.error(`Error de recogida en ${host.id}`);
-      }
-    }),
-  );
+  await Promise.all(hosts.map((host) => collectSafely(host, now)));
+}
+
+/**
+ * How long a loop turn waits for the passes it started, so that the incidents
+ * of a host that answers are delivered in that same turn.
+ */
+const COLLECT_WAIT_MS = 2_000;
+/**
+ * A silent agent holds a pass for two 25 s requests at most. A pass older than
+ * this is stuck in the hub itself, usually in PostgreSQL.
+ */
+export const COLLECT_STALLED_MS = 60_000;
+/** Consecutive passes ended in an exception before a host counts as failing. */
+const COLLECT_FAILED_PASSES = 3;
+
+/**
+ * Collection of the worker loop: at most one pass in flight per host, so a host
+ * that hangs skips its turns while the others keep their cadence.
+ */
+export function createCollector(hosts: HostConfig[]) {
+  const inFlight = new Map<string, { since: number; done: Promise<void> }>();
+  /** A host that does not answer is a handled result, not a failed pass. */
+  const failedPasses = new Map<string, number>();
+  return {
+    async collect(now = Date.now()) {
+      const passes = hosts
+        .filter((host) => !inFlight.has(host.id))
+        .map((host) => {
+          const done = collectSafely(host, now).then((ok) => {
+            failedPasses.set(
+              host.id,
+              ok ? 0 : (failedPasses.get(host.id) ?? 0) + 1,
+            );
+            inFlight.delete(host.id);
+          });
+          inFlight.set(host.id, { since: performance.now(), done });
+          return done;
+        });
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        Promise.all(passes),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, COLLECT_WAIT_MS);
+        }),
+      ]);
+      clearTimeout(timer);
+    },
+    /**
+     * True while a pass outlasts anything a silent agent can explain, or while
+     * every host keeps failing.
+     */
+    stalled: () =>
+      [...inFlight.values()].some(
+        ({ since }) => performance.now() - since > COLLECT_STALLED_MS,
+      ) ||
+      hosts.every(
+        (host) => (failedPasses.get(host.id) ?? 0) >= COLLECT_FAILED_PASSES,
+      ),
+    /** Resolves once no pass is in flight. */
+    async settled() {
+      await Promise.all([...inFlight.values()].map(({ done }) => done));
+    },
+  };
 }

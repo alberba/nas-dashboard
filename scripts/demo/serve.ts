@@ -7,6 +7,8 @@ import { spawn } from "node:child_process";
 import { Client } from "pg";
 import { localEnv, temporaryDatabase } from "../local-database";
 import { account, demoOrigin, demoPort } from "./account";
+import { startIncoming } from "./incoming";
+import { startJellyfin } from "./jellyfin";
 import { insertSample, seedHistory } from "./seed";
 
 const SAMPLE_MS = 5000;
@@ -18,6 +20,8 @@ await client.connect();
 await client.query("SET TIME ZONE 'UTC'");
 await seedHistory(client);
 await insertSample(client);
+const jellyfin = await startJellyfin();
+const incoming = await startIncoming();
 
 const server = spawn("pnpm", ["start"], {
   env: {
@@ -27,6 +31,8 @@ const server = spawn("pnpm", ["start"], {
     PORT: String(demoPort),
     BETTER_AUTH_URL: demoOrigin,
     TRUSTED_ORIGINS: demoOrigin,
+    ...jellyfin.env,
+    ...incoming.env,
   },
   // A group of its own, so the server behind pnpm also gets the signal.
   detached: true,
@@ -48,6 +54,8 @@ async function close(code: number) {
     } catch {
       // It had already stopped.
     }
+  await jellyfin.close();
+  await incoming.close();
   await client.end();
   await database.drop();
   process.exit(code);

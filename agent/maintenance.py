@@ -643,7 +643,11 @@ class HostReader:
             ],
             timeout=8,
         )
+        # "show" describes unknown units too, so no records is a failed read. A
+        # non-zero exit that still describes units is usable.
         records = parse_unit_show(raw)
+        if not records:
+            raise OSError("systemctl no devolvió ninguna unidad")
         now = self.clock()
         boot_epoch = now - self.monotonic_clock()
         result = []
@@ -688,7 +692,7 @@ class HostReader:
         return result
 
     def failed_units(self):
-        raw = self.executor.run(
+        status, raw = self.executor.run_status(
             [
                 "systemctl",
                 "list-units",
@@ -700,6 +704,8 @@ class HostReader:
             ],
             timeout=8,
         )
+        if status != 0:
+            raise OSError("systemctl no pudo listar las unidades fallidas")
         result = []
         seen = set()
         for line in raw.splitlines():

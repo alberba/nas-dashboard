@@ -1,8 +1,6 @@
 import { expect, test, type Cookie, type Page } from "@playwright/test";
 import type { HomeOverview } from "../../src/lib/home-types";
-import { origin } from "./origin";
-const email = "ci@hub.invalid",
-  password = "Ci-only-password-not-used-in-production!";
+import { sharedSession } from "./login";
 
 const GB = 1024 ** 3;
 const containers = [
@@ -297,32 +295,8 @@ const home: HomeOverview = {
 let session: Cookie[] = [];
 
 test.describe.configure({ mode: "serial" });
-test.beforeAll(async ({ request, browser }) => {
-  const state = await (await request.get("/api/setup")).json();
-  if (state.required) {
-    const response = await request.post("/api/setup", {
-      headers: { Origin: origin },
-      data: { token: process.env.SETUP_TOKEN, name: "Test", email, password },
-    });
-    expect(response.status()).toBe(200);
-  }
-  // Other suites sign in on the same server; wait out Better Auth's sign-in
-  // rate limit instead of depending on the order the files run in.
-  const context = await browser.newContext();
-  for (let attempt = 0; ; attempt++) {
-    const response = await context.request.post("/api/auth/sign-in/email", {
-      headers: { Origin: origin },
-      data: { email, password },
-    });
-    if (response.status() !== 429 || attempt === 3) {
-      expect(response.status()).toBe(200);
-      break;
-    }
-    const wait = Number(response.headers()["x-retry-after"] ?? 10);
-    await new Promise((done) => setTimeout(done, (wait + 1) * 1000));
-  }
-  session = await context.cookies();
-  await context.close();
+test.beforeAll(async ({ request }) => {
+  session = await sharedSession(request);
 });
 
 async function open(page: Page, path = "/", answer: unknown = overview) {
@@ -553,6 +527,61 @@ test("the resources chart is read with the keyboard, the mouse and a finger", as
   await expect(explorer).not.toHaveAttribute("data-at", "now");
   await page.locator("h1").dispatchEvent("pointerdown", touch);
   await expect(explorer).toHaveAttribute("data-at", "now");
+
+  // A finger that ends up scrolling the page leaves no reading behind.
+  await chart.dispatchEvent("pointerdown", touch);
+  await expect(explorer).not.toHaveAttribute("data-at", "now");
+  await chart.dispatchEvent("pointercancel", touch);
+  await expect(explorer).toHaveAttribute("data-at", "now");
+});
+
+for (const connected of [true, false]) {
+  test(`the figures of Recursos do not wait for the history (connected: ${connected})`, async ({
+    page,
+  }) => {
+    await open(page);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/overview*", async (route) => {
+      const read = new URL(route.request().url()).searchParams.has("range");
+      if (read) await held;
+      await route
+        .fulfill({
+          json: { ...overview, connected, history: read ? history : [] },
+        })
+        .catch(() => {});
+    });
+    await page.reload();
+    await expect(page.locator('[data-view="summary"] [data-resource="cpu"]')).toBeVisible();
+    await page.locator('[data-nav="resources"]').click();
+    await expect(page.locator('[data-chart="empty"]')).toHaveAttribute("aria-busy", "true");
+    await expect(page.locator('[data-measure="cpu"]')).toHaveAttribute(
+      "data-value",
+      String(overview.latest.cpu),
+    );
+    await expect(page.locator('[data-who] [data-container="jellyfin"]')).toBeVisible();
+    release();
+    await expect(page.locator("[data-explorer]").getByRole("slider")).toBeVisible();
+  });
+}
+
+test.describe("on a device in another time zone", () => {
+  test.use({ timezoneId: "America/Los_Angeles" });
+  test("the resources chart is read in the time of Madrid", async ({ page }) => {
+    await open(page, "/?view=resources");
+    const explorer = page.locator("[data-explorer]");
+    await explorer.getByRole("slider").focus();
+    await page.keyboard.press("Home");
+    const time = explorer.locator("time");
+    const at = await time.getAttribute("datetime");
+    await expect(time).toHaveText(
+      new Date(at!).toLocaleTimeString("es", {
+        timeZone: "Europe/Madrid",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    );
+  });
 });
 
 test("resources names the array that lost a disk", async ({ page }) => {

@@ -110,6 +110,19 @@ class HostSampleTest(unittest.TestCase):
         self.assertEqual(sample["raid"], [])
         self.assertEqual(sample["temperatures"], [])
 
+    def test_network_comes_from_the_host_namespace_when_it_is_readable(self):
+        write(
+            self.proc / "1" / "net" / "dev",
+            NET_FIRST.replace("eth0", "enp3s0"),
+        )
+
+        sample = self.sample(host_metrics.HostSampler(clock=Clock(1000)))
+
+        self.assertEqual(
+            [item["name"] for item in sample["network"]["interfaces"]],
+            ["enp3s0", "tailscale0"],
+        )
+
     def test_second_sample_derives_cpu_network_disk_and_latency(self):
         sampler = host_metrics.HostSampler(clock=Clock(1000, 1010))
 

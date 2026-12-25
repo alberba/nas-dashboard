@@ -14,6 +14,8 @@ import {
   type HostCommandOutcome,
 } from "./host-commands";
 import { queueKeyboardEdit } from "./incident-store";
+import { jellyfinConfig } from "./jellyfin/client";
+import { interruptsPlayback } from "./jellyfin/interrupts";
 import { publicOperation } from "./lifecycle";
 import { readJsonBody } from "./request-body";
 import { loadLatestSample, runAgentAction } from "./operation-runner";
@@ -350,6 +352,15 @@ async function runAgentIntent(
   }
 }
 
+/** Whether the confirmation must say what Jellyfin is playing. */
+async function cutsPlayback({ action, hostId, target }: LoadedIntent) {
+  if (!jellyfinConfig()) return false;
+  const latest = await loadLatestSample(hostId);
+  const containers = (latest?.data as Metrics | undefined)?.containers ?? [];
+  const id = containers.find(({ name }) => name === target)?.id;
+  return interruptsPlayback(action, containers, id);
+}
+
 async function hostNameOf(hostId: string) {
   try {
     return resolveHost(getHosts(), hostId).name;
@@ -391,6 +402,7 @@ export async function handleIntentInspect({
     host: { id: intent.hostId, name: await hostNameOf(intent.hostId) },
     incident: { id: intent.incidentId, resolved: incident?.resolvedAt != null },
     requiresVerification: requiresVerificationForIntent(intent.action),
+    interruptsPlayback: state === "ready" && (await cutsPlayback(intent)),
     expiresAt: intent.expiresAt.toISOString(),
     ...(operation ? { operation: publicOperation(operation) } : {}),
   });

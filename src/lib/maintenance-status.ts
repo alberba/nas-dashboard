@@ -1,5 +1,7 @@
 import type { MaintenanceFailedUnit, MaintenanceSnapshot } from "./maintenance";
+import { containerHealth, type ContainerHealth } from "./containers";
 import { securityReviewRows } from "./security-review";
+import type { Container } from "./types";
 
 /** Tones of `StatusDot`; kept here so the module has no UI import. */
 export type StatusTone =
@@ -164,6 +166,19 @@ export function statusCells(snapshot: MaintenanceSnapshot): StatusCells {
         };
 
   return { release, follower: followerCell, security, backup, reboot, docker };
+}
+
+export type VpnState = ContainerHealth | "stopped" | "absent";
+
+/** A gluetun that exists but is not running is a failure, not missing data. */
+export function vpnState(
+  containers: Pick<Container, "name" | "composeService" | "state" | "status">[],
+): VpnState {
+  const gluetun = containers.find(
+    (c) => c.composeService === "gluetun" || c.name === "gluetun",
+  );
+  if (!gluetun) return "absent";
+  return gluetun.state === "running" ? containerHealth(gluetun) : "stopped";
 }
 
 export type FailedUnitGroups = {

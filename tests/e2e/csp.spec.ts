@@ -1,42 +1,15 @@
 import { expect, test, type Cookie, type Page } from "@playwright/test";
-import { submitLogin } from "./login";
+import { email, password, sharedSession, submitLogin } from "./login";
 
-const email = "ci@hub.invalid";
-const password = "Ci-only-password-not-used-in-production!";
 
 type Violation = { directive: string; blocked: string };
 
 test.describe.configure({ mode: "serial" });
 
-// One password sign-in for the whole file: Better Auth rate-limits sign-ins.
 let session: Cookie[] = [];
 
-test.beforeAll(async ({ request, baseURL, browser }) => {
-  test.setTimeout(90_000);
-  const state = await (await request.get("/api/setup")).json();
-  if (state.required) {
-    const response = await request.post("/api/setup", {
-      headers: { Origin: new URL(baseURL!).origin },
-      data: { token: process.env.SETUP_TOKEN, name: "Test", email, password },
-    });
-    expect(response.status()).toBe(200);
-  }
-  // Earlier spec files may have spent the sign-in budget: wait it out.
-  const context = await browser.newContext({ baseURL });
-  for (let attempt = 0; ; attempt++) {
-    const response = await context.request.post("/api/auth/sign-in/email", {
-      headers: { Origin: new URL(baseURL!).origin },
-      data: { email, password },
-    });
-    if (response.status() !== 429 || attempt === 5) {
-      expect(response.status()).toBe(200);
-      break;
-    }
-    const wait = Number(response.headers()["x-retry-after"] ?? 10);
-    await new Promise((resolve) => setTimeout(resolve, (wait + 1) * 1000));
-  }
-  session = await context.cookies();
-  await context.close();
+test.beforeAll(async ({ request }) => {
+  session = await sharedSession(request);
 });
 
 async function signIn(page: Page) {

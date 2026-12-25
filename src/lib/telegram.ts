@@ -49,6 +49,8 @@ export type TelegramSendResult =
   | { state: "sent"; chatId: string; messageId: string }
   | { state: "retry"; retryAfterMs: number | null; status: number; reason: "rate_limited" }
   | { state: "rejected"; status: number; reason: TelegramFailureReason }
+  /** No connection was ever opened: the provider cannot have seen the request. */
+  | { state: "unsent"; reason: "network" }
   | { state: "uncertain"; reason: TelegramFailureReason };
 
 export type TelegramEditResult = TelegramSendResult;
@@ -203,8 +205,30 @@ type BotRequestContext = {
 type BotRequestFailureReason = "aborted" | "timeout" | "network" | "invalid_response";
 
 type BotRequestResult =
-  | { state: "failed"; reason: BotRequestFailureReason }
+  | { state: "failed"; reason: BotRequestFailureReason; unsent?: boolean }
   | { state: "response"; status: number; envelope: TelegramEnvelope | null };
+
+/**
+ * Failures that prove no connection was opened, with the system call that must
+ * report them: an established socket can also fail with `EHOSTUNREACH`, but on
+ * `read` or `write`, when the provider may already have the request.
+ */
+const UNSENT_SYSCALLS = new Map([
+  ["ENOTFOUND", "getaddrinfo"],
+  ["EAI_AGAIN", "getaddrinfo"],
+  ["ECONNREFUSED", "connect"],
+  ["ENETUNREACH", "connect"],
+  ["EHOSTUNREACH", "connect"],
+]);
+
+/** With several addresses, every one of them must have failed to connect. */
+function neverConnected(cause: unknown): boolean {
+  if (cause instanceof AggregateError)
+    return cause.errors.length > 0 && cause.errors.every(neverConnected);
+  if (!(cause instanceof Error)) return false;
+  const { code, syscall } = cause as NodeJS.ErrnoException;
+  return code !== undefined && UNSENT_SYSCALLS.get(code) === syscall;
+}
 
 /**
  * The only place that builds the URL with the bot token. A failed request is
@@ -236,14 +260,16 @@ async function botRequest(context: BotRequestContext): Promise<BotRequestResult>
         signal,
       },
     );
-  } catch {
+  } catch (error) {
     clearTimeout(timer);
     // A connection that failed after the durable attempt mark may have reached
     // the provider: never treat it as a confirmed rejection (D-01).
     if (context.signal?.aborted) return { state: "failed", reason: "aborted" };
+    if (controller.signal.aborted) return { state: "failed", reason: "timeout" };
     return {
       state: "failed",
-      reason: controller.signal.aborted ? "timeout" : "network",
+      reason: "network",
+      unsent: error instanceof Error && neverConnected(error.cause),
     };
   }
 
@@ -271,7 +297,9 @@ type RequestContext = BotRequestContext & {
 async function post(context: RequestContext): Promise<TelegramSendResult> {
   const request = await botRequest(context);
   if (request.state === "failed")
-    return { state: "uncertain", reason: request.reason };
+    return request.unsent
+      ? { state: "unsent", reason: "network" }
+      : { state: "uncertain", reason: request.reason };
 
   const { status, envelope } = request;
 

@@ -1,8 +1,5 @@
-import { submitLogin } from "./login";
 import { expect, test, type Cookie, type Page } from "@playwright/test";
-import { origin } from "./origin";
-const email = "ci@hub.invalid",
-  password = "Ci-only-password-not-used-in-production!";
+import { sharedSession } from "./login";
 
 type HostFixture = {
   id: string;
@@ -10,6 +7,7 @@ type HostFixture = {
   role: "instance" | "apps-server";
   connected: boolean;
   containers: string[];
+  alerts?: Record<string, unknown>[];
 };
 
 const nas: HostFixture = {
@@ -65,8 +63,8 @@ function overviewFor(host: HostFixture, all: HostFixture[]) {
     lastAt: host.connected ? new Date().toISOString() : null,
     connected: host.connected,
     interval: 5,
-    alerts: [],
-    openAlerts: 0,
+    alerts: host.alerts ?? [],
+    openAlerts: host.alerts?.length ?? 0,
     operations: [],
     history: [],
     settings: {
@@ -113,25 +111,8 @@ async function serveHosts(
 let session: Cookie[] = [];
 
 test.describe.configure({ mode: "serial" });
-test.beforeAll(async ({ request, browser }) => {
-  const state = await (await request.get("/api/setup")).json();
-  if (state.required) {
-    const response = await request.post("/api/setup", {
-      headers: { Origin: origin },
-      data: { token: process.env.SETUP_TOKEN, name: "Test", email, password },
-    });
-    expect(response.status()).toBe(200);
-  }
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await serveHosts(page, [nas]);
-  await page.goto("/");
-  await page.getByLabel("Correo", { exact: true }).fill(email);
-  await page.getByLabel("Contraseña", { exact: true }).fill(password);
-  await submitLogin(page);
-  await expect(page.locator('[data-view="summary"]')).toBeVisible();
-  session = await context.cookies();
-  await context.close();
+test.beforeAll(async ({ request }) => {
+  session = await sharedSession(request);
 });
 
 async function open(page: Page, path: string, all: HostFixture[]) {
@@ -315,4 +296,150 @@ test("only an instance host can be rebooted", async ({ page }) => {
   await dialog.locator("[data-typed-confirmation]").fill("REINICIAR NAS");
   await expect(dialog.locator("[data-confirm]")).toBeEnabled();
   expect(sent).toBe(0);
+});
+
+const incident = (id: number, hostId: string) => ({
+  id,
+  hostId,
+  key: "backup-failed",
+  kind: "condition",
+  title: "Copia fallida",
+  detail: "",
+  severity: "critical",
+  at: new Date().toISOString(),
+  resolvedAt: null,
+  seq: 1,
+  delivery: { state: "sent", reason: null },
+  fallback: null,
+  lastUpdate: null,
+  acknowledged: null,
+  snooze: null,
+  inventory: null,
+  inhibitedBy: null,
+  inhibitedReason: null,
+  observationPending: false,
+  inhibited: null,
+});
+const row = (page: Page, id: number) =>
+  page.locator(`[data-incident="${id}"]`);
+const bell = (page: Page) => page.locator(".notification-button");
+
+test("Actividad shows the incidents of the host in the route and acts on it", async ({
+  page,
+}) => {
+  await open(page, "/?view=maintenance&tab=status&host=apps", [
+    { ...nas, alerts: [incident(1, "nas-home")] },
+    { ...apps, alerts: [incident(7, "apps")] },
+  ]);
+  const sent: unknown[] = [];
+  await page.route("**/api/incidents/7/acknowledge", (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: { incident: incident(7, "apps") } });
+  });
+  await expect(content(page)).toHaveAttribute("data-host", "apps");
+
+  await bell(page).click();
+  await expect(page.locator('[data-view="alerts"]')).toBeVisible();
+  await expect(row(page, 7)).toBeVisible();
+  await expect(row(page, 1)).toHaveCount(0);
+  await row(page, 7).locator('[data-action="acknowledge"]').click();
+  await expect.poll(() => sent).toEqual([{ host: "apps" }]);
+
+  await option(page, "nas-home").click();
+  await expect(page.locator('[data-view="alerts"]')).toBeVisible();
+  await expect(page).toHaveURL(/[?&]host=nas-home(&|$)/);
+  await expect(row(page, 1)).toBeVisible();
+  await expect(row(page, 7)).toHaveCount(0);
+});
+
+test("Actividad is not called empty until the events of the host are read", async ({
+  page,
+}) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/events*", async (route) => {
+    if (new URL(route.request().url()).searchParams.get("host") === "apps")
+      return route.fulfill({ status: 503, json: { error: "offline" } });
+    await held;
+    await route.fulfill({ json: { events: [], degraded: [] } }).catch(() => {});
+  });
+  await open(page, "/?view=alerts", [nas, apps]);
+  const timeline = page.locator('[data-timeline="0"]');
+  const empty = timeline.locator("[data-empty]");
+  const filter = (id: string) => timeline.locator(`[data-filter="${id}"]`);
+  await expect(empty).toHaveAttribute("data-empty", "loading");
+  // The actions of the hub do not depend on that read.
+  await filter("action").click();
+  await expect(empty).toHaveAttribute("data-empty", "none");
+  await filter("system").click();
+  await expect(empty).toHaveAttribute("data-empty", "loading");
+  release();
+  await expect(empty).toHaveAttribute("data-empty", "none");
+
+  await option(page, "apps").click();
+  await expect(content(page)).toHaveAttribute("data-host", "apps");
+  await expect(timeline.getByRole("status")).toBeVisible();
+  await expect(empty).toHaveCount(0);
+});
+
+test("after visiting another host, Inicio leads to the primary one", async ({
+  page,
+}) => {
+  await open(page, "/?view=maintenance&tab=status&host=apps", [
+    { ...nas, alerts: [incident(1, "nas-home")] },
+    apps,
+  ]);
+  await expect(content(page)).toHaveAttribute("data-host", "apps");
+  await page.locator('[data-nav="summary"]').click();
+  await expect(content(page)).toHaveAttribute("data-host", "nas-home");
+  await bell(page).click();
+  await expect(row(page, 1)).toBeVisible();
+
+  await page.goto("/?view=maintenance&tab=status&host=apps");
+  await expect(content(page)).toHaveAttribute("data-host", "apps");
+  await page.locator('[data-nav="summary"]').click();
+  await expect(content(page)).toHaveAttribute("data-host", "nas-home");
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("jellyfin");
+  await page.locator(`[data-search-container="${"jellyfin".padEnd(64, "0")}"]`).click();
+  await expect(page.locator('[data-view="maintenance"]')).toBeVisible();
+  await expect(content(page)).toHaveAttribute("data-host", "nas-home");
+  await expect(container(page, "jellyfin")).toBeVisible();
+});
+
+test("a link to an incident of an unknown host keeps the link and says it is missing", async ({
+  page,
+}) => {
+  await page.route("**/api/incidents/5?*", (route) =>
+    route.fulfill({ status: 404, json: { error: "Host no configurado" } }),
+  );
+  await open(page, "/?view=alerts&host=ghost&incident=5", [nas, apps]);
+  await expect(page.locator('[data-incident-missing="5"]')).toHaveAttribute(
+    "data-incident-host",
+    "ghost",
+  );
+  await expect(page).toHaveURL(/host=ghost/);
+});
+
+test("a linked incident that cannot be read is reported and read again", async ({
+  page,
+}) => {
+  let fail = true;
+  await page.route("**/api/incidents/7?*", (route) =>
+    fail
+      ? route.fulfill({ status: 500, json: { error: "x" } })
+      : route.fulfill({ json: { incident: incident(7, "apps") } }),
+  );
+  await open(page, "/?view=alerts&host=apps&incident=7", [nas, apps]);
+  const failure = page.locator('[data-incident-error="7"]');
+  await expect(failure).toBeVisible();
+  // Not read is not the same as none.
+  await expect(page.locator('[data-view="alerts"]')).toBeVisible();
+  await expect(page.locator('[data-incidents="none"]')).toHaveCount(0);
+  fail = false;
+  await expect(row(page, 7)).toBeVisible({ timeout: 10_000 });
+  await expect(failure).toHaveCount(0);
+
+  await open(page, "/?view=alerts&host=apps", [nas, apps]);
+  await expect(page.locator('[data-incidents="none"]')).toBeVisible();
 });

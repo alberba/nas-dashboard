@@ -1,0 +1,80 @@
+/* «En camino»: its list, the notices under it and the link to the app. */
+.body {
+  flex: 1;
+}
+.quiet {
+  padding: 0.25rem var(--pad) 1.25rem;
+  color: var(--muted);
+}
+.message {
+  margin-block-start: 0.375rem;
+  color: var(--soft);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.message[data-message="short"] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+.whole {
+  position: relative;
+  min-block-size: 2rem;
+  padding: 0;
+  border-radius: 0.5rem;
+  color: var(--soft);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+/* The button keeps its small look; the finger gets 44 px. */
+.whole::after {
+  content: "";
+  position: absolute;
+  inset: -0.375rem 0;
+}
+.problem {
+  color: var(--peach);
+}
+.problem[data-problem="error"] {
+  color: var(--loss);
+}
+.missing {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem var(--pad) 0.75rem;
+  color: var(--soft);
+  font-size: 0.8125rem;
+}
+.missing > svg {
+  color: var(--peach);
+}
+.foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-inline: var(--pad);
+  border-block-start: 1px solid var(--row-line);
+}
+.foot > * {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-block-size: 2.75rem;
+  padding: 0;
+  border-radius: 0.5rem;
+  color: var(--soft);
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+.foot > :focus-visible {
+  outline-offset: 0;
+}
+@media (hover: hover) {
+  .foot > :hover,
+  .whole:hover {
+    color: var(--text);
+  }
+}

@@ -1,3 +1,4 @@
+import { APIError } from "better-auth/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   RECENT_VERIFICATION_TTL_MS,
@@ -30,6 +31,12 @@ const session: VerificationSession = {
   session: { id: "session-1" },
 };
 const now = new Date("2026-11-13T10:00:00.000Z");
+/** What Better Auth throws when the password is not the user's. */
+const invalidPassword = () =>
+  new APIError("BAD_REQUEST", {
+    code: "INVALID_PASSWORD",
+    message: "Invalid password",
+  });
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -203,7 +210,7 @@ describe("recent verification for sensitive actions", () => {
   it("does not record a password that the auth service rejects", async () => {
     process.env.BETTER_AUTH_URL = "https://hub.example";
     const store = new MemoryStore();
-    const verifyPassword = vi.fn().mockRejectedValue(new Error("invalid"));
+    const verifyPassword = vi.fn().mockRejectedValue(invalidPassword());
 
     const response = await handlePasswordVerification({
       request: new Request("https://private.example/api/verification/password", {
@@ -225,6 +232,80 @@ describe("recent verification for sensitive actions", () => {
       code: "invalid_password",
     });
     expect(store.records.size).toBe(0);
+  });
+
+  describe("password attempts", () => {
+    async function attempt(
+      userId: string,
+      verifyPassword: () => Promise<unknown>,
+      at = now,
+      store = new MemoryStore(),
+    ) {
+      process.env.BETTER_AUTH_URL = "https://hub.example";
+      return handlePasswordVerification({
+        request: new Request(
+          "https://private.example/api/verification/password",
+          {
+            method: "POST",
+            headers: {
+              origin: "https://private.example",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ password: "some password" }),
+          },
+        ),
+        session: { user: { id: userId }, session: { id: `s-${userId}` } },
+        store,
+        now: at,
+        verifyPassword,
+      });
+    }
+
+    it("stops checking after five failures and recovers when the window passes", async () => {
+      const wrong = vi.fn().mockRejectedValue(invalidPassword());
+      for (let index = 0; index < 5; index += 1)
+        expect((await attempt("limited", wrong)).status).toBe(403);
+
+      const right = vi.fn().mockResolvedValue({ status: true });
+      const store = new MemoryStore();
+      expect((await attempt("limited", right, now, store)).status).toBe(429);
+      expect(right).not.toHaveBeenCalled();
+      expect(store.records.size).toBe(0);
+      // Another user keeps their own count.
+      expect((await attempt("other", right)).status).toBe(200);
+
+      const later = new Date(now.getTime() + 60_000);
+      expect((await attempt("limited", right, later, store)).status).toBe(200);
+      expect(store.records.size).toBe(1);
+    });
+
+    it("limits simultaneous attempts too", async () => {
+      const wrong = vi.fn().mockRejectedValue(invalidPassword());
+      const statuses = await Promise.all(
+        Array.from({ length: 12 }, async () =>
+          (await attempt("parallel", wrong)).status,
+        ),
+      );
+      expect(wrong).toHaveBeenCalledTimes(5);
+      expect(statuses.filter((status) => status === 429)).toHaveLength(7);
+    });
+
+    it("clears the count after a correct password", async () => {
+      const wrong = vi.fn().mockRejectedValue(invalidPassword());
+      const right = vi.fn().mockResolvedValue({ status: true });
+      for (let index = 0; index < 4; index += 1) await attempt("clears", wrong);
+      expect((await attempt("clears", right)).status).toBe(200);
+      for (let index = 0; index < 5; index += 1)
+        expect((await attempt("clears", wrong)).status).toBe(403);
+    });
+
+    it("does not blame the password, nor count it, when the check itself fails", async () => {
+      const failure = new Error("database unavailable");
+      const broken = vi.fn().mockRejectedValue(failure);
+      for (let index = 0; index < 6; index += 1)
+        await expect(attempt("broken", broken)).rejects.toBe(failure);
+      expect(broken).toHaveBeenCalledTimes(6);
+    });
   });
 
   it("does not offer the password on the primary domain", async () => {

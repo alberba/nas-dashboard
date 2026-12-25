@@ -207,7 +207,7 @@ function More({
   );
 }
 
-function LogsDialog({
+export function LogsDialog({
   id,
   name,
   onClose,

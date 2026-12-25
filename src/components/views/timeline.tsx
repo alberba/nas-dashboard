@@ -9,6 +9,8 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type { TodayEvent, TodayEvents } from "@/lib/events";
+import { clock } from "@/lib/format";
+import { HUB_TIME_ZONE } from "@/lib/madrid-day";
 import type {
   Alert,
   DigestState,
@@ -231,12 +233,7 @@ function digestEntry(digest: DigestState): Entry {
   };
 }
 
-const timeZone = "Europe/Madrid";
-const time = new Intl.DateTimeFormat("es", {
-  timeZone,
-  hour: "2-digit",
-  minute: "2-digit",
-});
+const timeZone = HUB_TIME_ZONE;
 const civilDay = new Intl.DateTimeFormat("en-CA", { timeZone });
 const longDay = new Intl.DateTimeFormat("es", {
   timeZone,
@@ -294,6 +291,9 @@ export function Timeline({
   const listed = visible.filter(
     ({ id }, index) => index < limit || id === `alert-${requested}`,
   );
+  // Only these filters depend on the events of the host.
+  const unread =
+    (filter === "all" || filter === "system") && (!events || Boolean(error));
   const days: { day: string; entries: Entry[] }[] = [];
   for (const entry of listed) {
     const day = civilDay.format(entry.at);
@@ -337,7 +337,7 @@ export function Timeline({
             {rows.map((entry) => (
               <li key={entry.id} data-entry={entry.kind} {...entry.data}>
                 <time dateTime={new Date(entry.at).toISOString()}>
-                  {time.format(entry.at)}
+                  {clock(entry.at)}
                 </time>
                 {entry.content}
               </li>
@@ -345,7 +345,15 @@ export function Timeline({
           </ul>
         </div>
       ))}
-      {visible.length === 0 && <p className={styles.note}>Nada todavía</p>}
+      {visible.length === 0 && !(unread && error) && (
+        <p
+          className={styles.note}
+          role={unread ? "status" : undefined}
+          data-empty={unread ? "loading" : "none"}
+        >
+          {unread ? "Cargando…" : "Nada todavía"}
+        </p>
+      )}
       {visible.length > listed.length && (
         <button
           type="button"

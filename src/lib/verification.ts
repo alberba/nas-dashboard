@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db } from "./db";
-import { recentVerification } from "./schema";
+import { passkey, recentVerification } from "./schema";
 
 export const RECENT_VERIFICATION_TTL_MS = 5 * 60_000;
 
@@ -121,6 +121,25 @@ export function verificationMethodForRequest(
     return "passkey";
 
   return connectionHost === primaryHost ? "passkey" : "password";
+}
+
+export async function hasPasskey(userId: string) {
+  const rows = await db
+    .select({ id: passkey.id })
+    .from(passkey)
+    .where(eq(passkey.userId, userId))
+    .limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * Adding or deleting a passkey needs a passkey as soon as the account has one,
+ * whatever the host: a password accepted on the alternate host would otherwise
+ * be enough to get a passkey that opens the primary one. The password only
+ * serves to add the first.
+ */
+export function passkeyChangeMethod(registered: boolean): VerificationMethod {
+  return registered ? "passkey" : "password";
 }
 
 function iso(value: Date | null) {

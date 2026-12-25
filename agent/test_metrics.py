@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -223,6 +224,39 @@ class HealthProbeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("missing", result.stderr)
 
+    def started_with(self, token):
+        """Startup discards the previous health mark right after the token checks."""
+        self.file.write_text("previous")
+        subprocess.run(
+            [sys.executable, "server.py"],
+            cwd=str(Path(server.__file__).parent),
+            env={
+                **os.environ,
+                "AGENT_HEALTH_FILE": str(self.file),
+                "AGENT_TOKEN": token,
+                "FILES_ENABLED": "false",
+                "DOCKER_SOCKET": str(self.root / "no-docker.sock"),
+                # Not a local address: a server that gets this far cannot listen.
+                "BIND_IP": "192.0.2.1",
+            },
+            capture_output=True,
+            timeout=20,
+        )
+        return not self.file.exists()
+
+    def test_the_published_example_tokens_do_not_start_the_agent(self):
+        agent = Path(server.__file__).parent
+        examples = {
+            line.partition("=")[2].strip()
+            for name in (".env.example", ".env.apps.example")
+            for line in (agent / name).read_text().splitlines()
+            if line.startswith("AGENT_TOKEN=")
+        }
+        self.assertTrue(examples)
+        for token in examples:
+            self.assertFalse(self.started_with(token))
+        self.assertTrue(self.started_with("own-" + "x" * 32))
+
 
 class TrashCleanupTest(unittest.TestCase):
     def setUp(self):
@@ -288,15 +322,61 @@ class TrashCleanupTest(unittest.TestCase):
                 worker.join(5)
         self.assertFalse(worker.is_alive())
 
-    def test_a_delete_interrupted_after_the_claim_finishes_on_the_next_pass(self):
+    def test_a_delete_left_by_an_earlier_agent_is_finished(self):
         ident = str(uuid.uuid4())
-        leftover = self.root / ".hub-trash" / (ident + server.PURGE_SUFFIX)
+        leftover = self.root / ".hub-trash" / (ident + ".purge")
         (leftover / "data").mkdir(parents=True)
         (leftover / "data" / "payload.bin").write_bytes(b"x")
 
         server.purge_expired_trash()
 
         self.assertFalse(leftover.exists())
+
+    def test_a_malformed_record_keeps_its_content_and_does_not_stop_the_purge(self):
+        malformed = []
+        for content in (None, "{", "{}", "[]", '{"expiresAt": "1"}', '{"expiresAt": NaN}'):
+            box = self.box(time.time() - 1)
+            (box / "record.json").unlink()
+            if content is not None:
+                (box / "record.json").write_text(content)
+            malformed.append(box)
+        expired = self.box(time.time() - 1)
+
+        server.purge_expired_trash()
+
+        self.assertFalse(expired.exists())
+        for box in malformed:
+            self.assertTrue((box / "data" / "payload.bin").is_file())
+
+    def test_a_failed_delete_continues_with_the_rest_and_is_retried(self):
+        stuck, fine = self.box(time.time() - 1), self.box(time.time() - 1)
+        original = shutil.rmtree
+
+        def rmtree(path, ignore_errors=False):
+            if stuck.name not in str(path):
+                original(path, ignore_errors=ignore_errors)
+
+        with mock.patch("shutil.rmtree", side_effect=rmtree):
+            server.purge_expired_trash()
+        self.assertFalse(fine.exists())
+        self.assertTrue((stuck / "record.json").is_file())
+
+        server.purge_expired_trash()
+        self.assertFalse(stuck.exists())
+
+    def test_the_purge_never_follows_symlinks(self):
+        with tempfile.TemporaryDirectory() as outside:
+            kept = Path(outside) / "kept"
+            kept.write_bytes(b"x")
+            linked = self.box(time.time() - 1)
+            shutil.rmtree(linked / "data")
+            (linked / "data").symlink_to(outside)
+            (linked.parent / (str(uuid.uuid4()) + ".purge")).symlink_to(outside)
+
+            server.purge_expired_trash()
+
+            self.assertFalse(linked.exists())
+            self.assertTrue(kept.is_file())
 
 
 class FakeHost:
@@ -438,6 +518,105 @@ class MetricsRouteTest(unittest.TestCase):
         self.assertEqual(body["raid"][0]["name"], "md0")
         self.assertEqual(body["temperatures"][0]["name"], "nvme_composite")
         self.assertEqual(body["containers"], [])
+
+    def post(self, path, body):
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", self.httpd.server_address[1], timeout=10
+        )
+        try:
+            connection.request(
+                "POST",
+                path,
+                body=json.dumps(body),
+                headers={"Authorization": "Bearer " + ("t" * 32)},
+            )
+            response = connection.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            connection.close()
+
+    def assert_metrics_answer_during(self, path, body, inside, release):
+        """Leaves one request blocked inside its slow step and reads /metrics."""
+        answers = []
+        worker = threading.Thread(
+            target=lambda: answers.append(self.post(path, body)), daemon=True
+        )
+        worker.start()
+        try:
+            self.assertTrue(inside.wait(5))
+            self.assertEqual(self.request("/metrics")[0], 200)
+            # The answer still waits for the operation to finish.
+            self.assertEqual(answers, [])
+        finally:
+            release.set()
+            worker.join(5)
+        self.assertEqual(answers[0][0], 200)
+
+    def slow(self, function):
+        inside, release = threading.Event(), threading.Event()
+
+        def wrapped(*args, **kwargs):
+            inside.set()
+            release.wait(5)
+            return function(*args, **kwargs)
+
+        return wrapped, inside, release
+
+    def test_metrics_answer_while_a_container_stops(self):
+        ident = "a" * 64
+
+        def docker(method, path, body=None, timeout=8):
+            if method == "POST":
+                stop()
+            return {"Name": "/slow", "State": {"Status": "exited"}}
+
+        stop, inside, release = self.slow(lambda: None)
+        with mock.patch.object(server, "docker", docker), mock.patch.object(
+            server, "forget_containers"
+        ):
+            self.assert_metrics_answer_during(
+                "/action", {"action": "stop", "id": ident}, inside, release
+            )
+
+    def test_an_action_that_cannot_start_soon_is_rejected_without_running(self):
+        docker, command, maintenance_command = mock.Mock(), mock.Mock(), mock.Mock()
+        requests = [
+            ("/action", {"action": "stop", "id": "a" * 64}),
+            ("/command", {"command": min(server.host_commands.COMMAND_NAMES)}),
+            ("/command", {"command": min(server.maintenance_actions.COMMAND_NAMES)}),
+        ]
+        with mock.patch.object(server, "ACTION_WAIT_SECONDS", 0.05), mock.patch.object(
+            server, "docker", docker
+        ), mock.patch.object(server.COMMANDS, "execute", command), mock.patch.object(
+            server.ACTIONS, "execute", maintenance_command
+        ), server.ACTION_LOCK:
+            for path, body in requests:
+                with self.subTest(body=body):
+                    self.assertEqual(self.post(path, body)[0], 400)
+        for call in (docker, command, maintenance_command):
+            call.assert_not_called()
+        # The rejections did not release a lock that was not theirs, nor keep it.
+        self.assertFalse(server.ACTION_LOCK.locked())
+
+    def test_metrics_answer_while_a_request_body_never_arrives(self):
+        for path in ("/command", "/action"):
+            with self.subTest(path=path), mock.patch.object(
+                server.Handler, "timeout", 1
+            ), socket.create_connection(self.httpd.server_address, timeout=5) as peer:
+                peer.sendall(
+                    (
+                        "POST %s HTTP/1.1\r\nAuthorization: Bearer %s\r\n"
+                        "Content-Length: 20\r\n\r\n" % (path, "t" * 32)
+                    ).encode()
+                )
+                time.sleep(0.2)
+                started = time.monotonic()
+                self.assertEqual(self.request("/metrics")[0], 200)
+                self.assertLess(time.monotonic() - started, 0.7)
+                # The stalled request ends by itself as a definite rejection.
+                response = http.client.HTTPResponse(peer)
+                response.begin()
+                self.assertEqual(response.status, 400)
 
 
 if __name__ == "__main__":

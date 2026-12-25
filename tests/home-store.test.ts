@@ -318,6 +318,7 @@ describe.skipIf(!baseUrl)("home store", () => {
       await incident("backup-failed", NOW - HOUR, null);
       // Warnings about something that did not break.
       await incident("cpu", NOW - HOUR, null);
+      await incident("disk:Sistema", NOW - HOUR, null);
       await incident("reboot-pending", NOW - HOUR, null);
       await incident("connection", NOW - 2 * DAY, NOW - 2 * DAY + HOUR, { severity: "critical" });
       await incident("disk-health", NOW - 9 * DAY, NOW - 8 * DAY);

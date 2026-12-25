@@ -1,5 +1,5 @@
 import { useMaintenanceSnapshot } from "./use-maintenance-snapshot";
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   ChevronDown,
@@ -20,17 +20,19 @@ import {
   type ContainerHealth,
 } from "@/lib/containers";
 import type { Container, ContainerWatchPending, Metrics } from "@/lib/types";
+import { interruptsPlayback } from "@/lib/jellyfin/interrupts";
 import type { ActionRequest } from "../action-request";
+import { PlaybackWarning } from "../jellyfin/playback-warning";
 import { useHostScope } from "../host-context";
 import {
   useSensitiveAction,
   type SensitiveActionOutcome,
 } from "../sensitive-action/sensitive-action";
 import { FilterChips, Panel, RowHint, StatusDot, type Tone } from "../ui";
+import { dateTime } from "@/lib/format";
+import { vpnState } from "@/lib/maintenance-status";
 import { MaintenanceSnapshotStatus } from "./maintenance-status";
-import {
-  HostCommands,
-} from "./maintenance-extras";
+import { HostCommands } from "./maintenance-extras";
 import {
   RemoveContainerButton,
   ContainerLifecycleTag,
@@ -106,7 +108,11 @@ export function MaintenanceStatus({
   onSensitiveSettled?: (outcome: SensitiveActionOutcome) => void;
 }) {
   const sensitive = useSensitiveAction();
-  const { canReboot, withHost } = useHostScope();
+  const updater = useUpdateContainer();
+  const removal = useRemoveContainer(() =>
+    window.dispatchEvent(new Event("maintenance-refresh")),
+  );
+  const { canReboot, jellyfin, withHost } = useHostScope();
   const [filter, setFilter] = useState<ContainerFilter>("all");
   const stoppedSection = useRef<HTMLDetailsElement>(null);
   const renovate = useRenovate();
@@ -133,6 +139,16 @@ export function MaintenanceStatus({
   ).length;
   const running = containers.filter((c) => c.state === "running").length;
 
+  // Ctrl K asks for one container: a filter that hides it gives way.
+  useEffect(() => {
+    const reveal = (event: Event) => {
+      const { detail } = event as CustomEvent<string>;
+      if (!visible.some((c) => c.id === detail)) setFilter("all");
+    };
+    window.addEventListener("container-reveal", reveal);
+    return () => window.removeEventListener("container-reveal", reveal);
+  }, [visible]);
+
   function selectFilter(id: ContainerFilter) {
     setFilter(id);
     if (id === "stopped" && stoppedSection.current)
@@ -155,17 +171,7 @@ export function MaintenanceStatus({
   return (
     <div className="page-stack">
       <MaintenanceSnapshotStatus
-        vpn={
-          metrics.containers.find(
-            (c) => c.composeService === "gluetun" || c.name === "gluetun",
-          )
-            ? containerHealth(
-                metrics.containers.find(
-                  (c) => c.composeService === "gluetun" || c.name === "gluetun",
-                )!,
-              )
-            : "none"
-        }
+        vpn={vpnState(metrics.containers)}
       />
       <div className="columns">
         <div className={`main-column ${extraStyles.mainStack}`}>
@@ -196,6 +202,8 @@ export function MaintenanceStatus({
               request={request}
               appDomain={appDomain}
               updates={updates}
+              updater={updater}
+              removal={removal}
               empty={mainEmpty}
             />
           </Panel>
@@ -236,6 +244,8 @@ export function MaintenanceStatus({
               request={request}
               appDomain={appDomain}
               updates={updates}
+              updater={updater}
+              removal={removal}
               empty={stoppedEmpty}
             />
           </details>
@@ -252,6 +262,10 @@ export function MaintenanceStatus({
                   title: "Reiniciar el NAS",
                   description:
                     "El resultado se comprobará cuando el NAS vuelva a responder.",
+                  notice: jellyfin &&
+                    interruptsPlayback("reboot", metrics.containers) && (
+                      <PlaybackWarning />
+                    ),
                   consequences: [
                     {
                       tone: "warn",
@@ -281,6 +295,8 @@ export function MaintenanceStatus({
         </div>
       </div>
       {sensitive.dialog}
+      {updater.dialog}
+      {removal.dialog}
     </div>
   );
 }
@@ -303,7 +319,10 @@ function PendingWatchPanel({ items }: { items: ContainerWatchPending[] }) {
       count={`${items.length}`}
     >
       <div className="table-scroll">
-        <table className="data-table" data-watch-table="">
+        <table
+          className={`data-table ${extraStyles.watchTable}`}
+          data-watch-table=""
+        >
           <thead>
             <tr>
               <th scope="col">Contenedor</th>
@@ -328,11 +347,16 @@ function PendingWatchPanel({ items }: { items: ContainerWatchPending[] }) {
                     <StatusDot tone="muted" />
                     <strong>{item.name}</strong>
                   </span>
+                  <span className="row-meta">
+                    Pendiente de reconciliar · desde{" "}
+                    {dateTime(item.absentSince * 1000)} ·{" "}
+                    {pendingMinutes(item)} min de 30
+                  </span>
                 </td>
                 <td data-watch-label="pending">Pendiente de reconciliar</td>
                 <td>
                   <time dateTime={new Date(item.absentSince * 1000).toISOString()}>
-                    {new Date(item.absentSince * 1000).toLocaleString("es")}
+                    {dateTime(item.absentSince * 1000)}
                   </time>
                 </td>
                 <td className="numeric">
@@ -355,6 +379,8 @@ function ContainerTable({
   request,
   appDomain,
   updates,
+  updater,
+  removal,
   empty,
 }: {
   table: "main" | "stopped";
@@ -364,6 +390,8 @@ function ContainerTable({
   request: (action: ActionRequest) => void;
   appDomain: string;
   updates: Map<string, { number: number; url: string }[]>;
+  updater: ReturnType<typeof useUpdateContainer>;
+  removal: ReturnType<typeof useRemoveContainer>;
   empty: string | null;
 }) {
   const emptyState = table === "main" ? "active" : "stopped";
@@ -394,6 +422,8 @@ function ContainerTable({
               request={request}
               appDomain={appDomain}
               updates={updates.get(container.id) ?? []}
+              updater={updater}
+              removal={removal}
             />
           ))}
           {!containers.length && (
@@ -423,6 +453,8 @@ function ContainerRow(props: {
   request: (action: ActionRequest) => void;
   appDomain: string;
   updates: { number: number; url: string }[];
+  updater: ReturnType<typeof useUpdateContainer>;
+  removal: ReturnType<typeof useRemoveContainer>;
 }) {
   const [logsOpen, setLogsOpen] = useState(false);
   const { id, name } = props.container;
@@ -447,6 +479,8 @@ function ContainerLine({
   logsOpen,
   toggleLogs,
   updates,
+  updater,
+  removal,
 }: {
   container: Container;
   problem: boolean;
@@ -456,12 +490,13 @@ function ContainerLine({
   logsOpen: boolean;
   toggleLogs: () => void;
   updates: { number: number; url: string }[];
+  updater: ReturnType<typeof useUpdateContainer>;
+  removal: ReturnType<typeof useRemoveContainer>;
 }) {
   const scope = useHostScope();
   const snapshot = useMaintenanceSnapshot().snapshot;
   const imageUpdate = containerUpdate(snapshot?.containers, c.id);
   const access = containerAccess({ container: c, update: imageUpdate, appDomain });
-  const updater = useUpdateContainer();
   const pin = snapshot?.security.pins.find(
     (p) => p.service === (c.composeService ?? c.compose?.service),
   );
@@ -478,9 +513,6 @@ function ContainerLine({
   const healthLabel =
     healthLabels[health] +
     (unhealthySince === null ? "" : ` · ≥${unhealthySince} min`);
-  const removal = useRemoveContainer(() =>
-    window.dispatchEvent(new Event("maintenance-refresh")),
-  );
   const tone: Tone = problem
     ? "loss"
     : c.state !== "running"
@@ -577,8 +609,6 @@ function ContainerLine({
         <td className="numeric actions-cell">
           <div className="row-actions">
             <RowHint />
-            {removal.dialog}
-            {updater.dialog}
             <RemoveContainerButton
               container={c}
               disabled={disabled}

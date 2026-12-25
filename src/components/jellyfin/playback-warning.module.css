@@ -1,0 +1,17 @@
+/* Inside a confirmation dialog, which already has the side margin. */
+.warning {
+  --pad: 0px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.warning > p {
+  margin: 0;
+  color: var(--soft);
+}
+/* Two rows always fit; more never push the buttons out of the screen. */
+.warning > ul {
+  max-block-size: clamp(7.5rem, 30dvh, 13rem);
+  overflow-y: auto;
+  border-block-start: 1px solid var(--row-line);
+}

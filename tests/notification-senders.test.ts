@@ -1,7 +1,8 @@
+import { createECDH } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
  * D-22: only the notification dispatcher and the digest runner may send to
@@ -135,4 +136,53 @@ describe("notification senders (D-22)", () => {
       expect(reason.trim().length, file).toBeGreaterThan(0);
     }
   });
+});
+
+describe("VAPID subject", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.doUnmock("web-push");
+    vi.doUnmock("../src/lib/db");
+    vi.resetModules();
+  });
+
+  it.each(["", "  ", "https://hub.miweb.es"])(
+    "reaches the provider with the subject %j",
+    async (subject) => {
+      vi.resetModules();
+      vi.stubEnv("VAPID_SUBJECT", subject);
+      const sendNotification = vi.fn(async () => ({}));
+      // The real `setVapidDetails` stays: it is what rejects a bad subject.
+      vi.doMock("web-push", async (original) => ({
+        ...(await original<typeof import("web-push")>()),
+        sendNotification,
+      }));
+      vi.doMock("../src/lib/db", () => ({
+        db: {
+          select: () => ({
+            from: async () => [
+              {
+                endpoint: "https://push.invalid/1",
+                keys: { p256dh: "k", auth: "a" },
+              },
+            ],
+          }),
+        },
+      }));
+      const ecdh = createECDH("prime256v1");
+      ecdh.generateKeys();
+      const { deliverPush } = await import("../src/lib/push");
+      const outcome = await deliverPush(
+        { title: "t", body: "b", tag: "hub:test", url: "/" },
+        {
+          vapid: {
+            publicKey: ecdh.getPublicKey().toString("base64url"),
+            privateKey: ecdh.getPrivateKey().toString("base64url"),
+          },
+        },
+      );
+      expect(outcome).toEqual({ state: "accepted", delivered: 1 });
+      expect(sendNotification).toHaveBeenCalledOnce();
+    },
+  );
 });

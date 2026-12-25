@@ -121,18 +121,13 @@ async function fakeAgent(name: string, token: string): Promise<FakeAgent> {
       return send(200, metrics(name));
     }
     if (path === "/action") return send(200, { state: "running" });
-    if (path === "/files")
-      return send(200, [
-        {
-          name: `${name}.mkv`,
-          path: `${name}.mkv`,
-          directory: false,
-          symlink: false,
-          size: 1,
-          modified: 1,
-        },
-      ]);
-    if (path === "/trash") return send(200, []);
+    if (path === "/logs")
+      return send(200, {
+        id: containerId,
+        lines: [{ at: null, stream: "stdout", message: name }],
+        truncated: false,
+        cursor: null,
+      });
     return send(404, { error: "No encontrado" });
   });
   await new Promise<void>((resolve) =>
@@ -143,6 +138,7 @@ async function fakeAgent(name: string, token: string): Promise<FakeAgent> {
 }
 
 const baseUrl = testDatabaseUrl();
+const containerId = "c".repeat(64);
 
 describe.skipIf(!baseUrl)("multi-host API", () => {
   let context: TestDatabase;
@@ -336,16 +332,19 @@ describe.skipIf(!baseUrl)("multi-host API", () => {
     expect(apps.requests.some((entry) => entry.path === "/action")).toBe(false);
   });
 
-  it("keeps file reads on the selected host and defaults to the NAS", async () => {
-    await (await api("GET", "/api/files?host=apps&root=media&path=")).json();
-    expect(apps.requests.at(-1)?.path).toContain("/files");
+  it("keeps log reads on the selected host and defaults to the NAS", async () => {
+    const logs = await (
+      await api("GET", `/api/logs?host=apps&id=${containerId}`)
+    ).json();
+    expect(logs.lines[0].message).toBe("apps");
+    expect(apps.requests.at(-1)?.path).toContain("/logs");
     expect(nas.requests).toEqual([]);
 
-    const entries = await (
-      await api("GET", "/api/files?root=media&path=")
+    const fallback = await (
+      await api("GET", `/api/logs?id=${containerId}`)
     ).json();
-    expect(entries[0].name).toBe("nas.mkv");
-    expect(nas.requests.at(-1)?.path).toContain("/files");
+    expect(fallback.lines[0].message).toBe("nas");
+    expect(nas.requests.at(-1)?.path).toContain("/logs");
   });
 
   it("rejects an unknown host without calling an agent", async () => {

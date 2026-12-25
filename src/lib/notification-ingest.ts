@@ -33,8 +33,6 @@ export const INGEST_BODY_LIMIT = 8 * 1024;
 export const INGEST_WINDOW_SECONDS = 300;
 export const INGEST_SOURCES = ["backup", "issue-automator"] as const;
 
-export type IngestSource = (typeof INGEST_SOURCES)[number];
-
 const text = (max: number) => z.string().max(max);
 
 export const ingestEnvelope = z.strictObject({
@@ -277,6 +275,8 @@ export async function handleIngest(
         severity: notice.severity,
         title: notice.title,
         detail: notice.detail,
+        changed: (open) =>
+          open.title !== notice.title || open.detail !== notice.detail,
         now,
         delivery: deliveryFor(event.key, notice.severity),
         closedBy: "ingest",

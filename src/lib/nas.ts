@@ -32,8 +32,6 @@ export const AGENT_RESPONSE_LIMITS = {
   metrics: 2 * MIB,
   maintenance: 1 * MIB,
   deployments: 2 * MIB,
-  files: 8 * MIB,
-  trash: 2 * MIB,
   logs: 8 * MIB,
   /** The answer to any POST: an action result or a command outcome. */
   post: 256 * KIB,
@@ -56,10 +54,6 @@ export function responseLimitFor(path: string, body?: unknown): number {
       return AGENT_RESPONSE_LIMITS.maintenance;
     case "/deployments":
       return AGENT_RESPONSE_LIMITS.deployments;
-    case "/files":
-      return AGENT_RESPONSE_LIMITS.files;
-    case "/trash":
-      return AGENT_RESPONSE_LIMITS.trash;
     case "/logs":
       return AGENT_RESPONSE_LIMITS.logs;
     default:
@@ -206,14 +200,6 @@ export function nasEffectForHost<T>(
       orElse: () => Effect.fail(new NasUnavailable({ cause: "timeout" })),
     }),
   );
-}
-
-export function nasEffect<T>(
-  path: string,
-  body?: unknown,
-  host: AgentHost = primaryHost(getHosts()),
-): Effect.Effect<T, NasUnavailable | NasRejected | NasInvalidResponse> {
-  return nasEffectForHost(host, path, body);
 }
 
 // Promise boundary for Next route handlers; typed failures remain distinguishable.

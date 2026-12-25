@@ -1,3 +1,4 @@
+import { createServer, type AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { incidentHref, readRoute, routeHref } from "@/components/views/routes";
 import {
@@ -430,6 +431,82 @@ describe("telegram client", () => {
       { botToken: BOT_TOKEN, fetchImpl: failed },
     );
     expect(result).toMatchObject({ state: "uncertain", reason: "network" });
+  });
+
+  describe("a request that never left this machine", () => {
+    const failure = (code: string, syscall: string) =>
+      Object.assign(new Error(code), { code, syscall });
+    const sendFailingWith = (cause: unknown) =>
+      sendTelegramMessage(
+        { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+        {
+          botToken: BOT_TOKEN,
+          fetchImpl: async () => {
+            throw new TypeError("fetch failed", { cause });
+          },
+        },
+      );
+
+    it.each([
+      ["ENOTFOUND", "getaddrinfo"],
+      ["EAI_AGAIN", "getaddrinfo"],
+      ["ECONNREFUSED", "connect"],
+      ["ENETUNREACH", "connect"],
+      ["EHOSTUNREACH", "connect"],
+    ])("reports %s as unsent", async (code, syscall) => {
+      expect(await sendFailingWith(failure(code, syscall))).toMatchObject({
+        state: "unsent",
+      });
+    });
+
+    it.each([
+      ["ECONNRESET", "read"],
+      ["EPIPE", "write"],
+      ["ETIMEDOUT", "connect"],
+      ["UND_ERR_CONNECT_TIMEOUT", ""],
+      // An established socket: the provider may already have the request.
+      ["EHOSTUNREACH", "read"],
+    ])("keeps %s on %s uncertain", async (code, syscall) => {
+      expect(await sendFailingWith(failure(code, syscall))).toMatchObject({
+        state: "uncertain",
+      });
+    });
+
+    it("needs every address of an aggregate to have failed to connect", async () => {
+      const refused = failure("ECONNREFUSED", "connect");
+      const unreachable = failure("ENETUNREACH", "connect");
+      const timedOut = failure("ETIMEDOUT", "connect");
+      // Node copies the first code onto the aggregate: it must not decide.
+      const aggregate = (errors: Error[]) =>
+        Object.assign(new AggregateError(errors), { code: "ECONNREFUSED", syscall: "connect" });
+      expect(await sendFailingWith(aggregate([refused, unreachable]))).toMatchObject({
+        state: "unsent",
+      });
+      expect(await sendFailingWith(aggregate([refused, timedOut]))).toMatchObject({
+        state: "uncertain",
+      });
+      expect(await sendFailingWith(aggregate([]))).toMatchObject({
+        state: "uncertain",
+      });
+    });
+
+    it.each(["127.0.0.1", "localhost"])(
+      "recognises the error of a real fetch to a closed port on %s",
+      async (host) => {
+        const server = createServer();
+        await new Promise<void>((resolve) => server.listen(0, resolve));
+        const { port } = server.address() as AddressInfo;
+        await new Promise((resolve) => server.close(resolve));
+        const result = await sendTelegramMessage(
+          { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+          {
+            botToken: BOT_TOKEN,
+            fetchImpl: (_url, init) => fetch(`http://${host}:${port}/`, init),
+          },
+        );
+        expect(result).toMatchObject({ state: "unsent" });
+      },
+    );
   });
 
   it("edits the original message and accepts already-applied content", async () => {

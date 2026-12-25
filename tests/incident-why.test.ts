@@ -1142,6 +1142,26 @@ describe.skipIf(!baseUrl)("incident why", () => {
         }),
       ),
     ).toEqual({ value: 80, unit: "%" });
+    const volumes = {
+      ...sample({
+        disks: [
+          { name: "Descargas", root: "torrents", total: 100, used: 80, free: 20 },
+        ],
+      }),
+      filesystems: [
+        { name: "Descargas", total: 100, used: 80, free: 20 },
+        { name: "Sistema", total: 100, used: 95, free: 5 },
+      ],
+    };
+    expect(why.readingFor("disk:Sistema", volumes)).toEqual({
+      value: 95,
+      unit: "%",
+    });
+    expect(why.readingFor("disk:torrents", volumes)).toEqual({
+      value: 80,
+      unit: "%",
+    });
+    expect(why.readingFor("disk:Datos de apps", volumes)).toBeNull();
     expect(why.readingFor("container:plex", sample())).toBeNull();
     expect(why.readingFor("temperature", sample({ temperatures: [] }))).toBeNull();
     expect(why.readingFor("temperature", null)).toBeNull();

@@ -3,6 +3,4 @@ export type ActionRequest = {
   body: Record<string, unknown>;
   title: string;
   detail: string;
-  phrase?: string;
-  after?: () => void;
 };

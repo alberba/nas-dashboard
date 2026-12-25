@@ -10,6 +10,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
+import { authErrorMessage, errorMessage } from "@/lib/api-response";
 import { authClient } from "@/lib/auth-client";
 import styles from "./sensitive-action.module.css";
 
@@ -35,16 +36,17 @@ function isUncertain(status: number) {
   return status >= 500 && status !== 503;
 }
 
-export type SensitiveActionRequest = {
+type ActionRequest = {
   title: string;
   /** Optional one-line context under the title (host, version, PR). */
   description?: ReactNode;
+  /** Live content above the consequences; it leaves once the action settles. */
+  notice?: ReactNode;
   consequences: Consequence[];
   confirmLabel: string;
   destructive?: boolean;
-  endpoint: string;
-  method?: "POST" | "PUT" | "PATCH" | "DELETE";
-  body: unknown;
+  /** Adding or deleting a passkey has its own verification rule. */
+  verifyFor?: "passkeys";
   /** Destructive removals: the button stays disabled until `value` is typed exactly. */
   typedConfirmation?: { label: string; value: string };
   /** Checkbox that must be ticked first, e.g. "He leído los pasos manuales". */
@@ -60,9 +62,19 @@ export type SensitiveActionRequest = {
   onSettled?: (outcome: SensitiveActionOutcome) => void;
 };
 
+export type SensitiveActionRequest = ActionRequest & {
+  endpoint: string;
+  method?: "POST" | "PUT" | "PATCH" | "DELETE";
+  body: unknown;
+  send?: undefined;
+};
+
+/** An action that is not one plain request, e.g. a passkey ceremony. */
+type CustomActionRequest = ActionRequest & { send: () => Promise<Response> };
+
 type Phase = "ready" | "verifying" | "executing" | "pending" | "failed";
 
-type Open = SensitiveActionRequest & {
+type Open = (SensitiveActionRequest | CustomActionRequest) & {
   idempotencyKey: string;
   returnFocus: HTMLElement | null;
 };
@@ -107,7 +119,9 @@ export function useSensitiveAction() {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
-  const request = useCallback((action: SensitiveActionRequest) => {
+  const request = useCallback((
+    action: SensitiveActionRequest | CustomActionRequest,
+  ) => {
     const active = document.activeElement;
     setPhase("ready");
     setError("");
@@ -135,7 +149,10 @@ export function useSensitiveAction() {
   useEffect(() => {
     if (!open || open.requiresVerification === false) return;
     const controller = new AbortController();
-    fetch("/api/verification", { signal: controller.signal })
+    fetch(
+      `/api/verification${open.verifyFor ? `?for=${open.verifyFor}` : ""}`,
+      { signal: controller.signal },
+    )
       .then((response) => {
         if (!response.ok) throw new Error(String(response.status));
         return response.json();
@@ -171,7 +188,7 @@ export function useSensitiveAction() {
       const result = await authClient.signIn.passkey();
       if (result.error)
         throw new Error(
-          result.error.message ?? "No se pudo verificar la passkey",
+          authErrorMessage(result.error, "No se pudo verificar la passkey"),
         );
     }
     if (method === "password") {
@@ -213,7 +230,7 @@ export function useSensitiveAction() {
       try {
         await verify(verification?.method ?? "passkey");
       } catch (err) {
-        setError(err instanceof Error ? err.message : "No se pudo verificar");
+        setError(errorMessage(err, "No se pudo verificar"));
         setPhase("ready");
         return;
       }
@@ -222,14 +239,16 @@ export function useSensitiveAction() {
     setPhase("executing");
     let response: Response;
     try {
-      response = await fetch(open.endpoint, {
-        method: open.method ?? "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": idempotencyKey,
-        },
-        body: JSON.stringify(open.body),
-      });
+      response = open.send
+        ? await open.send()
+        : await fetch(open.endpoint, {
+            method: open.method ?? "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Idempotency-Key": idempotencyKey,
+            },
+            body: JSON.stringify(open.body),
+          });
     } catch {
       // The request may have reached the hub: never send it again.
       setPhase("pending");
@@ -347,18 +366,22 @@ export function useSensitiveAction() {
           </button>
         </header>
 
-        <ul className={styles.consequences} aria-label="Consecuencias">
-          {open.consequences.map((item, index) => (
-            <li key={index} data-consequence={item.tone}>
-              {item.tone === "ok" ? (
-                <Check data-tone="gain" aria-hidden="true" />
-              ) : (
-                <TriangleAlert data-tone="peach" aria-hidden="true" />
-              )}
-              <span>{item.text}</span>
-            </li>
-          ))}
-        </ul>
+        {!settled && open.notice}
+
+        {open.consequences.length > 0 && (
+          <ul className={styles.consequences} aria-label="Consecuencias">
+            {open.consequences.map((item, index) => (
+              <li key={index} data-consequence={item.tone}>
+                {item.tone === "ok" ? (
+                  <Check data-tone="gain" aria-hidden="true" />
+                ) : (
+                  <TriangleAlert data-tone="peach" aria-hidden="true" />
+                )}
+                <span>{item.text}</span>
+              </li>
+            ))}
+          </ul>
+        )}
 
         {!settled && open.typedConfirmation && (
           <div className={styles.field}>
@@ -412,7 +435,8 @@ export function useSensitiveAction() {
               }}
             />
             <p id={helpId} className={styles.help}>
-              Esta entrada no usa passkeys. La verificación vale 5 minutos.
+              {!open.verifyFor && "Esta entrada no usa passkeys. "}
+              La verificación vale 5 minutos.
             </p>
           </div>
         )}

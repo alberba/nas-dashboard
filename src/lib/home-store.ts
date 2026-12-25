@@ -256,6 +256,7 @@ async function readWeek(
       FROM incidents
       WHERE "hostId" = ${hostId} AND at >= ${stamp(from)} AND at < ${stamp(now)}
         AND key NOT IN (${sql.join(NOT_FAILURES.map((key) => sql`${key}`), sql`, `)})
+        AND key NOT LIKE 'disk:%'
         AND severity IN ('critical', 'warning')
         AND "closedBy" IS DISTINCT FROM 'migration-dedup'
       GROUP BY 1`,

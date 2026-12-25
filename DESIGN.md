@@ -8,8 +8,8 @@ Este documento manda sobre el lienzo cuando discrepen. Lee también `CODING_STAN
 
 ## Principios
 
-1. **Primero el estado, después el detalle.** Mantenimiento abre con una franja que responde «¿va todo bien?» sin desplazarse; Actualizaciones, con la versión instalada y lo que espera una decisión; Inicio, con «Necesita tu atención»; Recursos, con las cifras de cada medida; Actividad, con las incidencias abiertas. El detalle va debajo.
-2. **Filas para lo que se repite.** Un contenedor, una release o una PR es una fila. Los paneles agrupan secciones. Excepciones: las tarjetas con gráfica de Inicio, una por medida, con su cifra y su evolución; y las fichas del buscador, que son accesos y no datos.
+1. **Primero el estado, después el detalle.** Mantenimiento abre con una franja que responde «¿va todo bien?» sin desplazarse; Actualizaciones, con la versión instalada y lo que espera una decisión; Inicio, con «Necesita tu atención»; Recursos, con las cifras de cada medida; Actividad, con las incidencias abiertas; Jellyfin, con «Ahora mismo» o, si no responde, con su aviso. El detalle va debajo.
+2. **Filas para lo que se repite.** Un contenedor, una release o una PR es una fila. Los paneles agrupan secciones. Excepciones: las tarjetas con gráfica de Inicio, una por medida, con su cifra y su evolución; la estantería de carátulas de Jellyfin; y las fichas del buscador, que son accesos y no datos.
 3. **Cada acción, junto a lo que afecta.** Las acciones de un contenedor van en su fila; las globales, en la lista «Acciones». Nada de barras de botones sueltas.
 4. **El color nunca va solo, y lo que va bien no lo gasta.** Un estado lleva siempre texto. El punto y el color se reservan para lo que pide atención; en verde solo queda el punto de cada contenedor y de cada host.
 5. **Lo destructivo pide confirmación explícita.** Eliminar exige escribir el nombre; merge y rollback, passkey. Nunca se reintenta solo.
@@ -75,7 +75,7 @@ Barras de progreso y rellenos de gráficas usan el color de su serie.
 - Barra superior: el `h1`, el buscador y la campana de Actividad en una línea, sin borde. No hay migas, fecha ni «Última actualización».
 - El chip «Sin conexión» aparece solo cuando falta la conexión; tenerla es lo normal y no se anuncia.
 - Los controles propios de la vista (host, sección) van en una fila debajo de la barra superior.
-- La barra lateral muestra abajo los hosts, cada uno con su punto y su estado, y después el perfil con «Cerrar sesión». El menú tiene tres entradas: Inicio, Recursos y Mantenimiento. Mantenimiento lleva el número de servicios con una imagen nueva. La campana lleva el de incidencias abiertas y abre Actividad; el perfil abre Ajustes.
+- La barra lateral muestra abajo los hosts, cada uno con su punto y su estado, y después el perfil con «Cerrar sesión». El menú tiene Inicio, Recursos, Jellyfin (solo si está configurado) y Mantenimiento. Mantenimiento lleva el número de servicios con una imagen nueva. La campana lleva el de incidencias abiertas y abre Actividad; el perfil abre Ajustes.
 
 ## Componentes
 
@@ -149,15 +149,38 @@ Icono en su color, título en Unbounded `21px`, lista de consecuencias con icono
 - **Merge y desplegar, rollback**: botón «Confirmar con passkey».
 - **Eliminar**: escribir el nombre exacto habilita el botón destructivo.
 - **Rollback**: avisa de que no deshace migraciones de base de datos.
+- **Reiniciar, detener o actualizar Jellyfin, o reiniciar el NAS que lo aloja**: sobre las consecuencias, una línea en `--soft` dice cuántas personas distintas están viendo algo y debajo va una fila por reproducción (carátula, título, persona y dispositivo, tiempo restante). También dice si no hay nadie o si no se puede saber. El diálogo se abre sin esperarlo, se puede confirmar mientras consulta y el texto se anuncia sin mover el foco. Sin Jellyfin configurado o con el contenedor detenido, no aparece.
 
 ### Gráficas
-Curvas suaves, escala automática con ticks «bonitos» etiquetados a la izquierda (4–5 líneas guía en `--line`) y 3–7 marcas temporales abajo, según el ancho, en `--muted`. El área se rellena con un degradado de su serie hacia el fondo, con línea de `2px`. Al pasar el ratón —o con ←/→ sobre la gráfica enfocada— aparecen la línea guía, un punto por serie y una tarjeta oscura anclada a la posición: fecha, filas ordenadas de mayor a menor con pastilla de color, nombre y valor, y una fila `Total` separada si la gráfica es apilada. El apilado (capas al 34 % con línea de `1,4px`, la serie mayor abajo) se usa solo cuando las series suman un total: contenedores, red entrada+salida y disco lectura+escritura. Con más de seis series —los contenedores— la paleta es espectral `hsl` por rango (la mayor en rojo, barriendo el espectro); el color nunca va solo porque la tarjeta siempre nombra cada serie. Sin datos en el periodo no se dibuja escala. Selector de periodo `1h · 6h · 24h · 7d · 30d`. `role="img"` con una descripción de lo que muestra.
+Líneas con curvas suaves de color propio y un degradado hacia el fondo; sin datos se corta la línea. No hay eje vertical, líneas guía, leyenda ni tarjeta flotante con filas: el dato se lee en la cifra.
+
+Son `role="slider"` con `aria-valuetext`. Se recorren con el ratón, el dedo o ←/→, y mientras se lee un punto la cifra es la de ese momento; en Inicio y en Recursos el cursor mueve a la vez las cuatro medidas. Vuelven al presente con Escape, al perder el foco, al salir con el ratón o al tocar fuera. Tras un toque la lectura se queda.
 
 ### Gráfica de Recursos
-Una sola gráfica grande para la medida elegida. Las cuatro medidas (CPU, Memoria, Red y Discos) son botones con su cifra actual, y eligen qué se dibuja. Debajo, «Quién» muestra qué contenedores usan esa medida. Una línea por serie, con relleno suave. El periodo está en la barra superior. Sin conexión, las cifras pasan a `--muted`: son la última muestra, no el presente.
+Una sola gráfica grande para la medida elegida. Las cuatro medidas (CPU, Memoria, Red y Discos) son botones con su cifra actual, y eligen qué se dibuja. Junto a ella (debajo en pantallas estrechas), «Quién» muestra qué contenedores usan esa medida; en Discos, «Reparto» separa lectura y escritura. La línea lleva un halo de su color, el pico que destaca se nombra sobre ella y abajo van las horas o los días, en `--muted`. Mientras se lee un punto, su hora aparece sobre la gráfica. El periodo (`1h · 6h · 24h · 7d · 30d`) está en la barra superior. Sin conexión, las cifras pasan a `--muted`: son la última muestra, no el presente.
 
 ### Tarjetas con gráfica de Inicio
-En reposo, solo título, cifra y gráfica: sin ejes, leyenda ni media. La gráfica llega a los bordes de la tarjeta. El área se rellena con un degradado de su propia serie hacia el fondo y la línea puede llevar un halo de ese color; los halos solo se permiten aquí. **Lo habitual** (la banda del rango usual a esa hora) se dibuja solo en CPU y Memoria: Red y Discos van a ráfagas y una banda ahí no dice nada.
+En reposo, solo título, cifra y gráfica: sin ejes, leyenda ni media. La gráfica llega a los bordes de la tarjeta. El área se rellena con un degradado de su propia serie hacia el fondo y la línea lleva un halo de ese color; los halos solo se permiten aquí y en la gráfica de Recursos. Al leer un punto, una pastilla junto a él dice la hora y un detalle. **Lo habitual** (la banda del rango usual a esa hora) se dibuja solo en CPU y Memoria: Red y Discos van a ráfagas y una banda ahí no dice nada.
+
+### Barras de uso de Jellyfin
+Una barra por día (30) o por hora (24) con la cifra grande encima; abajo, cuatro o cinco marcas en `--muted`, sin eje vertical ni guías. Lo visto va en `--accent` y la parte convertida, encima, en `--lilac`. Un cero conocido es una línea de `2px`; sin datos no se dibuja nada y se lee `Sin datos`. `role="slider"`: la barra elegida (ratón, toque o flechas) mantiene su color, las demás bajan al 35 % y su dato sustituye a la cifra; no hay tarjeta flotante. Se cierra igual que las demás gráficas.
+
+### Carátulas
+Solo en Jellyfin y en lo que hable de sus títulos. Marco fijo de `2:3`, radio `7px` (`4px` en filas) y borde interior al 10 % de `--text`; la imagen lo rellena y se recorta. Sin imagen, el marco se queda en `--panel2` con el icono de claqueta: nada cambia de sitio. Son decorativas (`alt=""`): el título va siempre escrito al lado o debajo. Se piden al hub, nunca a otro servidor.
+
+| Dónde | Ancho |
+| --- | --- |
+| Ahora mismo | `68px`; móvil `52px` |
+| Estantería | de `112px` a `140px`; móvil `104px` |
+| Filas | `30px` |
+
+La estantería es una sola fila con desplazamiento propio. Cada carátula es un botón con `aria-expanded`; la elegida lleva contorno `--text` y su detalle aparece debajo de la fila.
+
+### Selector dentro de un bloque
+En la cabecera de los bloques de Jellyfin: fondo `--bg`, radio `10px`, sin borde; opción activa `--panel2` y `aria-pressed`. Botones de `32px` que responden en `44px`.
+
+### Barra de reparto
+Solo en «Biblioteca»: `54px` de alto, trozos de mayor a menor («Otros» al final) en `--gain`, cada vez más mezclado con `--panel`. Los tres primeros llevan texto `--side`; los demás, `--text`. El nombre y el tamaño van dentro del trozo si caben; si no, debajo de la barra con su muestra de color. Ningún nombre se corta ni se esconde.
 
 ## Vocabulario de estados
 
@@ -179,12 +202,23 @@ Usar siempre estas palabras para que todas las páginas digan lo mismo:
 | --- | --- | --- | --- |
 | Inicio | Sin franja | Necesita tu atención · Almacenamiento · Recursos (CPU, Memoria, Red, Discos) · Cambios en una semana · Disponibilidad | — |
 | Recursos | — | Medidas con su cifra · gráfica grande · Quién. Debajo: Volúmenes · Discos (SMART, y el RAID solo si falla) | — |
+| Jellyfin | — | Ahora mismo · En camino · Errores (solo si hay) · Novedades o Lo más visto · Uso · Sin ver · Biblioteca | — |
 | Mantenimiento · Estado | Copia, reinicio, Docker, limpieza, VPN | Contenedores (filtros: Todos, Actualizaciones, Problemas, Detenidos) | Acciones |
 | Mantenimiento · Actualizaciones | — | Versión instalada, con «Desplegar ahora» y el bloqueo si lo hay · Por decidir · En camino · Historial, con el registro · Versiones fijadas | — |
 | Ajustes | — | Cuándo avisarte (una fila por umbral; «Guardar» se activa al cambiar algo) | Passkeys · Avisos en este dispositivo |
 | Actividad | — | Abiertas (gravedad, detalle, tiempo y acciones) · Lo que ha pasado, por días | — |
 
-Mantenimiento lleva bajo la barra superior el selector de host (`NAS-HOME` / `Apps`): todo el contenido de la página es del host elegido.
+Mantenimiento lleva bajo la barra superior el selector de host (`NAS-HOME` / `Apps`): todo el contenido de la página es del host elegido. Actividad lleva el mismo selector.
+
+**Jellyfin** lleva junto al título el enlace para abrirlo, y solo aparece en la navegación y en el buscador si está configurado. En «Ahora mismo» cada reproducción es una fila alta que se despliega; la barra va en `--accent`, o en `--muted` en pausa, y `Convierte` en `--lilac`. En pausa no hay hora de fin. Si Jellyfin no responde, un aviso en `--loss` con «Ver logs» ocupa el sitio de «Ahora mismo» y el resto se mantiene. En pantallas anchas los bloques pueden ir de dos en dos (1,75 : 1); el que no tiene pareja ocupa todo el ancho.
+
+**En camino** va junto a «Ahora mismo», con el selector `Bajando` / `Pedido` / `Estrenos` y el número de filas en cada opción; solo se ofrecen las que alguna app configurada puede llenar y, sin ninguna app, el bloque no existe. La barra de una descarga va en `--gain`; con problema pasa a `--muted`, sube al principio y dice `Atascada` (`--peach`) o `Error` (`--loss`) con su mensaje debajo. Se ven 5 filas y «Ver los N» despliega el resto. Una app que no responde se nombra bajo la lista, y no se dice que no hay nada. El pie enlaza a la app del apartado.
+
+**Sin ver** y **Biblioteca** salen del mismo resumen diario. Si el último intento falló, ambos llevan junto al título «Datos del…» con su fecha; si aún no hay resumen, lo dicen, sin cifras a cero. «Sin ver» enseña los tres títulos que más ocupan y «Ver los N» abre la lista completa en un diálogo con la cabecera fija. Solo consulta.
+
+**Errores** solo aparece si hay alguno o si no se pudieron leer; con Jellyfin caído basta el aviso de arriba. Cada fila lleva el triángulo en `--peach` y se despliega con `aria-expanded` para leer el mensaje, siempre como texto. Los accesos fallidos son una sola fila.
+
+En «Uso» lo primero son los totales de la semana; las horas de cada persona solo aparecen al elegir «Personas». Recién instalado, «Uso» dice que no hay nada registrado, sin gráfica ni selector. «Novedades» y «Lo más visto» comparten la estantería; las carátulas de «Lo más visto» no se abren.
 
 **Estado** no repite el detalle de las automatizaciones ni los pins: la franja ya responde si el host está sano y lo que se instala vive en Actualizaciones. Si una unidad del sistema falla, aparece un aviso plegable entre la franja y los contenedores; las unidades que funcionan no ocupan espacio. La tabla de contenedores muestra nombre, estado, versión y acciones: la imagen y el consumo de CPU/RAM pertenecen a Recursos.
 
@@ -196,7 +230,7 @@ No hay página de archivos: para eso está Filebrowser, en el buscador. Las apli
 
 ## Móvil
 
-- La marca, el perfil y «Cerrar sesión» quedan en una fila; debajo, las tres entradas del menú a partes iguales. Los hosts no se muestran.
+- La marca, el perfil y «Cerrar sesión» quedan en una fila; debajo, las entradas del menú en una fila de columnas iguales, salvo Mantenimiento, que es algo más ancha. Los hosts no se muestran.
 - Los segmentados ocupan todo el ancho (rejilla de columnas iguales).
 - La franja de estado se convierte en una rejilla de 2 columnas.
 - Las tablas se convierten en **filas compactas** de `56px`: punto, nombre, línea secundaria (versión o estado) y, al final, la pastilla de actualización o un chevron.
@@ -214,7 +248,7 @@ No hay página de archivos: para eso está Filebrowser, en el buscador. Las apli
 - Tarjetas con un solo dato o elemento, salvo las de gráfica y las fichas del buscador.
 - Bordes alrededor de paneles, botones secundarios o filtros.
 - Frases que explican lo que el panel ya muestra.
-- Degradados fuera de las gráficas, halos fuera de las de Inicio, sombras decorativas, emojis.
+- Degradados fuera de las gráficas, halos fuera de las de Inicio y Recursos, sombras decorativas, emojis.
 - Bordes laterales de color, salvo el fallo principal de «Necesita tu atención».
 - Monoespaciada para cifras o como estética general.
 - Colores nuevos fuera de los tokens.

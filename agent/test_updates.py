@@ -204,9 +204,21 @@ class ComposeTest(unittest.TestCase):
         self.assertFalse(updates.can_update(summary({}), protected=protected))
 
 
+def inspection(labels, **options):
+    """Container inspection: "Image" is the ID and the reference is in Config."""
+    item = summary(labels, **options)
+    return {
+        "Id": item["Id"],
+        "Name": item["Names"][0],
+        "Image": item["ImageID"],
+        "Config": {"Image": item["Image"], "Labels": labels},
+        "State": {"Status": item["State"], "Running": item["State"] == "running"},
+    }
+
+
 class RunUpdateTest(unittest.TestCase):
     def test_pulls_then_recreates_the_service(self):
-        docker = FakeDocker({("GET", "/containers/" + "a" * 64 + "/json"): summary(COMPOSE)})
+        docker = FakeDocker({("GET", "/containers/" + "a" * 64 + "/json"): inspection(COMPOSE)})
         executor = FakeExecutor()
         result = updates.run_update(
             docker,
@@ -217,6 +229,7 @@ class RunUpdateTest(unittest.TestCase):
         )
         self.assertEqual(result["state"], "updated")
         self.assertEqual(result["name"], "jellyfin")
+        self.assertEqual(result["image"], "lscr.io/linuxserver/jellyfin:latest")
         self.assertEqual(len(executor.calls), 2)
         self.assertEqual(
             executor.calls[0][0][-2:], ["pull", "jellyfin"]
@@ -227,14 +240,14 @@ class RunUpdateTest(unittest.TestCase):
         )
 
     def test_a_failed_pull_changes_nothing_and_reports_a_rejection(self):
-        docker = FakeDocker({("GET", "/containers/" + "a" * 64 + "/json"): summary(COMPOSE)})
+        docker = FakeDocker({("GET", "/containers/" + "a" * 64 + "/json"): inspection(COMPOSE)})
         executor = FakeExecutor([1, 0])
         with self.assertRaises(ValueError):
             updates.run_update(docker, executor, "a" * 64)
         self.assertEqual(len(executor.calls), 1)
 
     def test_a_failed_recreate_is_uncertain(self):
-        docker = FakeDocker({("GET", "/containers/" + "a" * 64 + "/json"): summary(COMPOSE)})
+        docker = FakeDocker({("GET", "/containers/" + "a" * 64 + "/json"): inspection(COMPOSE)})
         executor = FakeExecutor([0, 1])
         with self.assertRaises(updates.CommandFailed):
             updates.run_update(docker, executor, "a" * 64)
@@ -243,7 +256,7 @@ class RunUpdateTest(unittest.TestCase):
     def test_rejects_protected_stopped_and_invalid_containers(self):
         docker = FakeDocker(
             {
-                ("GET", "/containers/" + "a" * 64 + "/json"): summary(
+                ("GET", "/containers/" + "a" * 64 + "/json"): inspection(
                     COMPOSE, name="hub-agent"
                 )
             }
@@ -316,6 +329,39 @@ class RegistryTest(unittest.TestCase):
         checker.invalidate(self.reference)
         checker.check(self.reference, [])
         self.assertEqual(len(docker.calls), 2)
+
+
+    def test_a_new_local_image_is_checked_again_without_an_invalidation(self):
+        repository = self.reference.split(":")[0]
+        path = ("GET", "/distribution/" + self.reference + "/json")
+        second, third = "sha256:" + "d" * 64, "sha256:" + "e" * 64
+        docker = FakeDocker({path: {"Descriptor": {"digest": second}}})
+        checker = self.checker(docker)
+        outdated = checker.check(self.reference, [repository + "@" + self.local])
+
+        # The deployment pulled an image newer than the cached registry answer.
+        docker.responses[path] = {"Descriptor": {"digest": third}}
+        updated = checker.check(self.reference, [repository + "@" + third])
+
+        self.assertIs(outdated["available"], True)
+        self.assertIs(updated["available"], False)
+
+    def test_a_registry_failure_is_retried_long_before_the_ttl(self):
+        path = ("GET", "/distribution/" + self.reference + "/json")
+        docker = FakeDocker({path: OSError("timeout")})
+        ticks = [100.0]
+        checker = updates.RegistryChecker(
+            docker, clock=lambda: ticks[0], ttl=3 * 3600
+        )
+        digests = [self.reference.split(":")[0] + "@" + self.local]
+
+        self.assertIsNone(checker.check(self.reference, digests)["available"])
+        checker.check(self.reference, digests)
+        self.assertEqual(len(docker.calls), 1)
+
+        docker.responses[path] = {"Descriptor": {"digest": self.local}}
+        ticks[0] += 600
+        self.assertIs(checker.check(self.reference, digests)["available"], False)
 
 
 class SnapshotTest(unittest.TestCase):

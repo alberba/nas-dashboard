@@ -181,6 +181,15 @@ function boundedBackoffMs(attempts: number): number {
   return Math.min(5_000 * 2 ** Math.max(0, attempts - 1), 300_000);
 }
 
+/**
+ * Wait before repeating a request that never left this machine. It grows with
+ * the time already waited instead of with `attempts`, which only counts
+ * requests the provider may have seen.
+ */
+export function unsentBackoffMs(waitedMs: number): number {
+  return Math.min(Math.max(waitedMs, 5_000), 60_000);
+}
+
 type Job = typeof notificationOutbox.$inferSelect;
 
 /** Backoff or provider delay of a confirmed 429, in milliseconds. */
@@ -529,6 +538,52 @@ async function recordTelegramRetry(
 }
 
 /**
+ * Returns a job whose request never left this machine to the queue, without
+ * spending its attempt budget. The next claim reads the episode and its silence
+ * again, so a closed or silenced incident is suppressed instead of sent.
+ */
+async function recordTelegramUnsent(
+  context: DispatcherContext,
+  job: Job,
+  attempts: number,
+  reason: string,
+): Promise<DispatchResult> {
+  // Read after the request: a slow DNS failure must not make the row due again
+  // at once and keep the drain away from the collection.
+  const now = (context.options.now ?? Date.now)();
+  const db = workerDb(context.client);
+  const [updated] = await db
+    .update(notificationOutbox)
+    .set({
+      status: "pending",
+      attempts: attempts - 1,
+      nextAttemptAt: new Date(
+        now + unsentBackoffMs(now - job.createdAt.getTime()),
+      ),
+      result: outcome("failed", reason, now),
+      claimToken: null,
+      leaseUntil: null,
+      attemptStartedAt: null,
+      updatedAt: new Date(now),
+    })
+    .where(
+      and(
+        eq(notificationOutbox.id, job.id),
+        eq(notificationOutbox.claimToken, context.token),
+      ),
+    )
+    .returning({ id: notificationOutbox.id });
+  if (!updated) return { action: "idle", jobId: job.id, reason: "claim_lost" };
+  return {
+    action: "retry",
+    jobId: job.id,
+    kind: job.kind,
+    channel: job.channel,
+    reason,
+  };
+}
+
+/**
  * A confirmed rejection is terminal for the initial notice. A critical
  * episode gets exactly one push fallback, written in the same transaction.
  */
@@ -754,6 +809,8 @@ async function dispatchTelegramOpening(
       );
     case "rejected":
       return recordPermanentFailure(context, job, result.reason);
+    case "unsent":
+      return recordTelegramUnsent(context, job, attempts, result.reason);
     case "uncertain":
       return recordTelegramUncertain(context, job, result.reason);
   }
@@ -890,6 +947,8 @@ async function dispatchWhy(
     case "rejected":
       // Not an opening, so a rejection creates no push fallback.
       return recordPermanentFailure(context, job, result.reason);
+    case "unsent":
+      return recordTelegramUnsent(context, job, attempts, result.reason);
     case "uncertain":
       // An explanation whose confirmation was lost is never sent again.
       return recordTelegramUncertain(context, job, result.reason);
@@ -1251,6 +1310,7 @@ async function dispatchEdit(
       );
     case "rejected":
       return recordEditFailure(context, job, result.reason);
+    case "unsent":
     case "uncertain":
       return recordEditRetry(context, job, attempts, result.reason, null);
   }

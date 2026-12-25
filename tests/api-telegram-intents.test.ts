@@ -579,6 +579,36 @@ describe.skipIf(!baseUrl)("telegram intent API", () => {
       });
     });
 
+    it("tells when the action cuts what Jellyfin is playing", async () => {
+      const asked = async (
+        key: string,
+        action: Parameters<typeof handoffFor>[1],
+      ) => {
+        const { token } = await handoffFor(key, action);
+        return (await (await inspect(token)).json()).interruptsPlayback;
+      };
+      await withContainer("jellyfin", PLEX_ID);
+      vi.stubEnv("JELLYFIN_URL", "");
+      vi.stubEnv("JELLYFIN_API_KEY", "");
+      try {
+        expect(await asked("container:jellyfin", "act_restart")).toBe(false);
+        vi.stubEnv("JELLYFIN_URL", "http://127.0.0.1:9");
+        vi.stubEnv("JELLYFIN_API_KEY", "test-key");
+        await db.delete(tables.telegramActionIntents);
+        await db.delete(tables.incidents);
+        expect(await asked("container:jellyfin", "act_restart")).toBe(true);
+        expect(await asked("reboot-pending", "act_reboot")).toBe(true);
+        expect(await asked("container:plex", "act_restart")).toBe(false);
+        // A host without Jellyfin, such as the apps server.
+        await withPlex(PLEX_ID, 2);
+        await db.delete(tables.telegramActionIntents);
+        await db.delete(tables.incidents);
+        expect(await asked("reboot-pending", "act_reboot")).toBe(false);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("keeps a live intent ready once its incident is resolved (D-05)", async () => {
       const { token, incidentId } = await handoffFor(
         "backup-failed",

@@ -12,7 +12,8 @@ import styles from "./remove-container.module.css";
 /**
  * Removal of a stopped container through the shared sensitive-action dialog.
  * An uncertain answer leaves the container marked as pending: the operator
- * checks the host, the hub never sends the removal again by itself.
+ * checks the host, the hub never sends the removal again by itself. Call it
+ * above the container rows: the row disappears with the container.
  */
 export function useRemoveContainer(
   onSettled?: (outcome: SensitiveActionOutcome) => void,

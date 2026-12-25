@@ -1,4 +1,29 @@
-import type { HostCommand } from "./host-command-contract";
+import type { HostCommand, HostCommandResult } from "./host-command-contract";
+import type { HostStatus } from "./types";
+
+/** Backups and app wiring only exist on the `instance` host. */
+export function commandAvailable(
+  command: HostCommand,
+  role: HostStatus["role"] | undefined,
+) {
+  return (
+    role === "instance" ||
+    (command !== "backup-now" && command !== "reconnect-apps")
+  );
+}
+
+/** What a finished `check-health` found wrong; empty when all is well. */
+export function healthFailures(data: unknown): string[] {
+  const result = (data as { result?: HostCommandResult } | null)?.result;
+  if (result?.command !== "check-health") return [];
+  const { vpn, apps } = result.health;
+  return [
+    ...(vpn.applicable && !vpn.connected ? ["VPN sin conexión"] : []),
+    ...apps
+      .filter((app) => !app.healthy)
+      .map((app) => `${app.name ?? app.service ?? "Una app"} falla`),
+  ];
+}
 
 /**
  * Sends a host command that needs no verification (`check-health`, D-03) with

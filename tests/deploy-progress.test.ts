@@ -18,6 +18,7 @@ const release: DeployRelease = {
 function container(
   status = "Up 1 hour (healthy)",
   state = "running",
+  overrides: Partial<DeployContainer> = {},
 ): DeployContainer {
   return {
     hostId: "nas-home",
@@ -28,6 +29,9 @@ function container(
     service: "radarr",
     state,
     status,
+    oneShot: false,
+    exitCode: null,
+    ...overrides,
   };
 }
 
@@ -324,6 +328,55 @@ describe("deploy progress in six steps", () => {
     expect(states(progress)).toMatchObject({
       deploy: "done",
       health: "current",
+    });
+    expect(progress.currentStep).toBe("health");
+    expect(progress.failed).toBe(false);
+  });
+
+  it.each([
+    ["restarting", { exitCode: 1 }, "failed"],
+    ["dead", {}, "failed"],
+    ["exited", { exitCode: 1 }, "failed"],
+    ["exited", { oneShot: true, exitCode: 1 }, "failed"],
+    ["exited", { oneShot: true, exitCode: 137 }, "failed"],
+    ["exited", { exitCode: 137 }, "current"],
+    ["exited", { exitCode: 143 }, "current"],
+    ["exited", { exitCode: 0 }, "current"],
+    ["exited", { exitCode: null }, "current"],
+    ["created", {}, "current"],
+    ["exited", { oneShot: true, exitCode: 0 }, "done"],
+  ] as const)(
+    "reports a container that is %s %o as %s health",
+    (state, overrides, expected) => {
+      const progress = deployProgressFor({
+        pullRequest: merged(),
+        mainCi: "success",
+        release,
+        snapshot: snapshot({ installed: "v2.5.0" }),
+        containers: [container(), container("", state, overrides)],
+      });
+
+      expect(states(progress)).toMatchObject({
+        deploy: "done",
+        health: expected,
+      });
+      expect(progress.currentStep).toBe("health");
+      expect(progress.failed).toBe(expected === "failed");
+    },
+  );
+
+  it("does not claim health without containers to look at", () => {
+    const progress = deployProgressFor({
+      pullRequest: merged(),
+      mainCi: "success",
+      release,
+      snapshot: snapshot({ installed: "v2.5.0" }),
+      containers: [],
+    });
+
+    expect(states(progress)).toMatchObject({
+      deploy: "done",
+      health: "pending",
     });
     expect(progress.currentStep).toBe("health");
     expect(progress.failed).toBe(false);

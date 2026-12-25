@@ -4,6 +4,7 @@ import {
   startRenovatePolling,
   type RenovateState,
 } from "@/lib/renovate-polling";
+import { SLOW_READ_TIMEOUT_MS } from "@/lib/visible-polling";
 
 const data = { enabled: true, repository: "o/r", prs: [] };
 beforeEach(() => vi.useFakeTimers());
@@ -66,6 +67,23 @@ describe("renovate polling", () => {
     expect(signal?.aborted).toBe(true);
     expect(states).toEqual([]);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats an answer that never arrives as a failure and keeps polling", async () => {
+    const fetcher = vi.fn<typeof fetch>(
+      (_url, init) =>
+        new Promise((_, reject) =>
+          init?.signal?.addEventListener("abort", () =>
+            reject(new Error("abort")),
+          ),
+        ),
+    );
+    const { last, stop } = run(fetcher);
+    await vi.advanceTimersByTimeAsync(SLOW_READ_TIMEOUT_MS);
+    expect(last()).toMatchObject({ phase: "error" });
+    await vi.advanceTimersByTimeAsync(RENOVATE_INTERVAL_MS);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    stop();
   });
 
   it("treats a disabled section as ready data, not an error", async () => {

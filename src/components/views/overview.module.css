@@ -48,6 +48,9 @@
     padding: 0;
     color: var(--muted);
   }
+  .table :global(.name-cell) {
+    white-space: normal;
+  }
   .table td.compactValue {
     display: block;
     text-align: end;

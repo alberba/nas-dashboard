@@ -49,6 +49,8 @@ const conditions: Record<string, Target> = {
 export function alertTarget(alert: Pick<Alert, "key">): Target {
   if (alert.key.startsWith(CONTAINER_PREFIX))
     return { icon: "container", view: "maintenance" };
+  // One key per volume; the bare `disk` belongs to older episodes.
+  if (alert.key.startsWith("disk:")) return conditions.disk;
   // External notices have free keys; Avisos is the only view that shows them.
   return Object.hasOwn(conditions, alert.key)
     ? conditions[alert.key]

@@ -21,6 +21,12 @@ export type AlertSignal = {
    * episode the ingest just opened cannot close it.
    */
   evidenceAt?: number;
+  /**
+   * Whether an open episode's text lacks something this reading names. Counts,
+   * dates and recovered items never qualify, so a flapping reading cannot edit
+   * the notice each time. Absent when the episode keeps its first text.
+   */
+  changed?: (open: { detail: string }) => boolean;
 };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -31,10 +37,23 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-function names(values: string[], limit = 5) {
+/** Items listed in a detail before it only counts the rest. */
+const DETAIL_ITEMS = 5;
+
+function names(values: string[], limit = DETAIL_ITEMS) {
   const unique = [...new Set(values)];
   const shown = unique.slice(0, limit).join(", ");
   return unique.length > limit ? `${shown} (+${unique.length - limit})` : shown;
+}
+
+/**
+ * Whether more items are missing from a detail than its "+N" already counts.
+ * Comparing names or N alone would edit the notice each time one item comes
+ * and goes.
+ */
+function uncovered(detail: string, missing: Iterable<string>) {
+  const counted = /\+(\d+)(?: más|\))$/.exec(detail);
+  return new Set(missing).size > Number(counted?.[1] ?? 0);
 }
 
 const automationLabels = {
@@ -165,6 +184,18 @@ export function maintenanceAlertSignals(
             ? names(unhealthy.map(diskReason))
             : "",
           severity: critical ? "critical" : "warning",
+          // A disk already listed as failing stays covered if it eases.
+          changed: ({ detail }) =>
+            uncovered(
+              detail,
+              unhealthy.flatMap((disk) => {
+                const device = (record(disk) && text(disk.device)) || "disco";
+                return detail.includes(`${device}: fail`) ||
+                  detail.includes(`${device}: ${status(disk)}`)
+                  ? []
+                  : [device];
+              }),
+            ),
         });
       }
       // Growth is its own episode, so each new rise can notify again.
@@ -194,6 +225,13 @@ export function maintenanceAlertSignals(
             : "Sectores ilegibles estables",
           detail: growing.length ? names(growing) : "",
           severity: "critical",
+          changed: ({ detail }) =>
+            uncovered(
+              detail,
+              growing
+                .map((entry) => entry.replace(/\d+ a \d+$/, ""))
+                .filter((entry) => !detail.includes(entry)),
+            ),
         });
       }
     }
@@ -255,7 +293,7 @@ export function maintenanceAlertSignals(
     const details = [...stack.values()];
     const failing = details.length > 0;
     const label = details.length === 1 ? details[0].label : null;
-    const omitted = Math.max(0, details.length - 5);
+    const omitted = Math.max(0, details.length - DETAIL_ITEMS);
     signals.push({
       key: "stack-unit-failed",
       failing,
@@ -265,10 +303,17 @@ export function maintenanceAlertSignals(
           ? `${details.length === 1 ? "Falló una unidad" : `Fallaron ${details.length} unidades`} de media-stack en ${hostName}`
           : "Unidades del stack recuperadas",
       detail: [
-        ...details.slice(0, 5).map((unit) => unit.detail),
+        ...details.slice(0, DETAIL_ITEMS).map((unit) => unit.detail),
         ...(omitted ? [`+${omitted} más`] : []),
       ].join("\n\n"),
       severity: "critical",
+      changed: ({ detail }) => {
+        const known = new Set(detail.split(/[\s()]+/));
+        return uncovered(
+          detail,
+          [...stack.keys()].filter((name) => !known.has(name)),
+        );
+      },
     });
   }
 
@@ -362,21 +407,23 @@ export function deploymentAlertSignals(
       (entry) => record(entry) && text(entry.release),
     );
     const failing = retainedReleases.length > 0;
+    const detail = failing
+      ? names(
+          retainedReleases.map(
+            (entry) =>
+              `${text(record(entry) ? entry.release : null) ?? "?"} (${text(record(entry) ? entry.reason : null) ?? "retenida"})`,
+          ),
+        )
+      : "";
     signals.push({
       key: "release-retained",
       failing,
       title: failing
         ? `Release retenida en ${hostName}`
         : "Releases retenidas resueltas",
-      detail: failing
-        ? names(
-            retainedReleases.map(
-              (entry) =>
-                `${text(record(entry) ? entry.release : null) ?? "?"} (${text(record(entry) ? entry.reason : null) ?? "retenida"})`,
-            ),
-          )
-        : "",
+      detail,
       severity: "warning",
+      changed: (open) => open.detail !== detail,
     });
   }
 
@@ -427,6 +474,8 @@ export function deploymentAlertSignals(
           : "Despliegue recuperado",
         detail: failing && release ? `Release ${release}.` : "",
         severity: "critical",
+        changed: ({ detail }) =>
+          release !== null && detail !== `Release ${release}.`,
       });
     }
   }

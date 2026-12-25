@@ -3,6 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { Fingerprint, HardDrive, ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import {
+  authErrorMessage,
+  errorMessage,
+  readJson,
+} from "@/lib/api-response";
 import { authClient } from "@/lib/auth-client";
 import { captureHandoff, handoffStorage } from "@/lib/telegram-handoff-client";
 
@@ -42,19 +47,20 @@ export function Login({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(Object.fromEntries(data)),
         });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error);
+        await readJson(response);
       }
       const result = await authClient.signIn.email({
         email: String(data.get("email")),
         password: String(data.get("password")),
       });
       if (result.error)
-        throw new Error(result.error.message ?? "No se pudo iniciar sesión");
+        throw new Error(
+          authErrorMessage(result.error, "No se pudo iniciar sesión"),
+        );
       router.replace(next);
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo conectar");
+      setError(errorMessage(err, "No se pudo conectar"));
       setBusy(false);
     }
   }
@@ -64,13 +70,13 @@ export function Login({
     try {
       const result = await authClient.signIn.passkey();
       if (result.error)
-        throw new Error(result.error.message ?? "No se pudo usar la passkey");
+        throw new Error(
+          authErrorMessage(result.error, "No se pudo usar la passkey"),
+        );
       router.replace(next);
       router.refresh();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "No se pudo usar la passkey",
-      );
+      setError(errorMessage(err, "No se pudo usar la passkey"));
       setBusy(false);
     }
   }

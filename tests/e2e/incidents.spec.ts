@@ -1,10 +1,7 @@
 import { Client } from "pg";
 import { expect, test } from "@playwright/test";
-import { submitLogin } from "./login";
-import { origin } from "./origin";
+import { addPasskey, email, ensureAccount, password, sharedSession, submitLogin } from "./login";
 
-const email = "ci@hub.invalid";
-const password = "Ci-only-password-not-used-in-production!";
 const host = "nas-home";
 
 test.describe.configure({ mode: "serial" });
@@ -125,14 +122,7 @@ async function loginWithEmail(page: import("@playwright/test").Page) {
 }
 
 test.beforeAll(async ({ request }) => {
-  const state = await (await request.get("/api/setup")).json();
-  if (state.required) {
-    const response = await request.post("/api/setup", {
-      headers: { Origin: origin },
-      data: { token: process.env.SETUP_TOKEN, name: "Test", email, password },
-    });
-    expect(response.status()).toBe(200);
-  }
+  await ensureAccount(request);
   database = new Client({ connectionString: process.env.DATABASE_URL });
   await database.connect();
   await seedIncidents();
@@ -189,23 +179,7 @@ test("INC-E2E-02 keeps the episode link after signing in with a passkey", async 
   await page.context().clearCookies();
   await page.goto("/");
   await loginWithEmail(page);
-  await page.getByRole("button", { name: /^Ajustes/ }).click();
-  await expect(page.locator('[data-view="settings"]')).toBeVisible();
-
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  });
-  await page.getByRole("button", { name: "Añadir", exact: true }).click();
-  await expect(page.locator(".notice.success")).toBeVisible();
+  await addPasskey(page);
   await page
     .getByRole("button", { name: "Cerrar sesión", exact: true })
     .last()
@@ -249,7 +223,7 @@ test("INC-E2E-03 returns to the same episode after a session expiry", async ({
 test("INC-E2E-04 keeps the global digest result when the host changes", async ({
   page,
 }) => {
-  await page.context().clearCookies();
+  await page.context().addCookies(await sharedSession(page.request));
   const hosts = [
     {
       id: "nas-home",
@@ -291,7 +265,6 @@ test("INC-E2E-04 keeps the global digest result when the host changes", async ({
   });
 
   await page.goto("/?view=alerts");
-  await loginWithEmail(page);
   await expect(page.locator('[data-view="alerts"]')).toBeVisible();
   const digest = page.locator("[data-digest-panel]");
   await expect(digest).toHaveAttribute("data-digest-state", "failed");
@@ -313,9 +286,8 @@ test("INC-E2E-04 keeps the global digest result when the host changes", async ({
 test("INC-E2E-05 acknowledges, silences and unsilences an episode from Avisos", async ({
   page,
 }) => {
-  await page.context().clearCookies();
+  await page.context().addCookies(await sharedSession(page.request));
   await page.goto(`/?view=alerts&host=${host}&incident=${actionId}`);
-  await loginWithEmail(page);
   await expect(page.locator('[data-view="alerts"]')).toBeVisible();
 
   const row = page.locator(`[data-incident="${actionId}"]`);

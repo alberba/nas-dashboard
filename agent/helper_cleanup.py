@@ -13,7 +13,8 @@ Safety rules, in order:
 * running containers are never deleted, whatever their age or owner;
 * a helper of the current process is deleted only through its own executor
   (the registry knows it is active until the execution ends);
-* a stopped helper from a previous process is deleted only after the grace
+* a stopped helper from a previous process, or one whose ID never reached this
+  process because the creation timed out, is deleted only after the grace
   period and after the ID is re-inspected and re-validated by Docker;
 * the deletion always uses ``?v=0``: named and anonymous volumes stay on the
   host;
@@ -214,10 +215,6 @@ class HelperRegistry:
             if record is not None:
                 record["active"] = False
                 record["protected"] = True
-
-    def known(self, ident):
-        with self._lock:
-            return ident in self._records
 
     def is_active(self, ident):
         with self._lock:
@@ -496,9 +493,9 @@ class HelperReaper:
             return False
         if entry["instance"] == self.registry.instance:
             # A helper of this process is owned by its executor until release.
+            # One it never registered (Docker created it after the timeout) only
+            # has to outlive the grace period below.
             if self.registry.is_active(entry["id"]):
-                return False
-            if not self.registry.known(entry["id"]):
                 return False
         self.registry.discover(entry["id"], entry["family"], entry["created"])
         if now - entry["created"] < self.min_age:

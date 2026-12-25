@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { count } from "drizzle-orm";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { jellyfinConfig } from "@/lib/jellyfin/client";
 import { user } from "@/lib/schema";
 import { Login } from "@/components/login";
 import { Dashboard } from "@/components/dashboard";
@@ -24,7 +25,13 @@ export default async function Home({
   // Only the known internal route is rebuilt; the login form never receives a
   // raw URL from the address bar.
   const next = routeHref(readRoute(`?${query.toString()}`));
-  if (session) return <Dashboard name={session.user.name} />;
+  if (session)
+    return (
+      <Dashboard
+        name={session.user.name}
+        jellyfin={jellyfinConfig() !== null}
+      />
+    );
   const [{ value }] = await db.select({ value: count() }).from(user);
   return <Login setup={value === 0} next={next} />;
 }

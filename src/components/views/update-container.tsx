@@ -1,8 +1,10 @@
 "use client";
 import { useCallback, useState } from "react";
 import { ArrowUpCircle } from "lucide-react";
+import { interruptsPlayback } from "@/lib/jellyfin/interrupts";
 import type { Container } from "@/lib/types";
 import { useHostScope } from "../host-context";
+import { PlaybackWarning } from "../jellyfin/playback-warning";
 import {
   useSensitiveAction,
   type SensitiveActionOutcome,
@@ -10,16 +12,19 @@ import {
 import styles from "./update-container.module.css";
 
 /**
+ * Call it above the container rows: Compose recreates the container under a new
+ * id, which remounts its row. Pending updates are kept by name for that reason.
+ *
  * Pulls the newest image of one Compose service and recreates it. The agent
  * decides if the container is updatable; the dialog states every warning
  * before the operator confirms and never retries an uncertain result.
  */
 export function useUpdateContainer() {
   const sensitive = useSensitiveAction();
-  const { withHost, key } = useHostScope();
-  const [pending, setPending] = useState<{ host: string; ids: string[] }>({
+  const { withHost, key, jellyfin } = useHostScope();
+  const [pending, setPending] = useState<{ host: string; names: string[] }>({
     host: key,
-    ids: [],
+    names: [],
   });
 
   const update = useCallback(
@@ -32,6 +37,10 @@ export function useUpdateContainer() {
             {version && ` · versión ${version}`}
           </>
         ),
+        notice: jellyfin &&
+          interruptsPlayback("update-container", [container], container.id) && (
+            <PlaybackWarning />
+          ),
         consequences: [
           {
             tone: "warn",
@@ -59,16 +68,19 @@ export function useUpdateContainer() {
           if (outcome.status === "pending")
             setPending((current) => ({
               host: key,
-              ids: [...(current.host === key ? current.ids : []), container.id],
+              names: [
+                ...(current.host === key ? current.names : []),
+                container.name,
+              ],
             }));
           window.dispatchEvent(new Event("maintenance-refresh"));
         },
       }),
-    [sensitive, withHost, key],
+    [sensitive, withHost, key, jellyfin],
   );
 
   const isPending = (container: Container) =>
-    pending.host === key && pending.ids.includes(container.id);
+    pending.host === key && pending.names.includes(container.name);
 
   return { update, isPending, dialog: sensitive.dialog };
 }

@@ -85,6 +85,20 @@
       "when": 1797187915019,
       "tag": "0011_storage_history",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798152930967,
+      "tag": "0012_jellyfin_plays",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798153114660,
+      "tag": "0013_jellyfin_library",
+      "breakpoints": true
     }
   ]
 }

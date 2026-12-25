@@ -1,6 +1,7 @@
 export const views = [
   "summary",
   "resources",
+  "jellyfin",
   "maintenance",
   "settings",
   "alerts",

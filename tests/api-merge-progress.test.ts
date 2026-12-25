@@ -48,7 +48,13 @@ type RecordedGithubRequest = {
   authorization: string | undefined;
 };
 
-type CheckRun = { status: string; conclusion: string | null; name: string };
+type CheckRun = {
+  status: string;
+  conclusion: string | null;
+  name: string;
+  id?: number;
+  check_suite?: { id: number };
+};
 
 type GithubFixture = {
   openPulls: unknown[];
@@ -734,6 +740,82 @@ describe.skipIf(!baseUrl)("merge and deploy progress API", () => {
       expect(await db.select().from(tables.operations)).toEqual([]);
     });
 
+    it("rejects the merge when another suite of that SHA failed", async () => {
+      github.fixture.checks[headSha] = [
+        {
+          id: 1,
+          status: "completed",
+          conclusion: "failure",
+          name: "validate",
+          check_suite: { id: 10 },
+        },
+        {
+          id: 2,
+          status: "completed",
+          conclusion: "success",
+          name: "validate",
+          check_suite: { id: 20 },
+        },
+      ];
+
+      const response = await merge();
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "ci_not_green" });
+      expect(
+        github.requests.some((entry) => entry.method === "PUT"),
+      ).toBe(false);
+    });
+
+    it("checks the live CI even when the view has just read it green", async () => {
+      github.fixture.openPulls = [github.fixture.pullDetails[100]];
+      github.fixture.files[100] = github.fixture.files[88];
+      const view = await (await api("/api/renovate")).json();
+      expect(view.prs[0]).toMatchObject({ number: 100, ci: "success" });
+      github.fixture.checks[headSha] = [
+        { status: "completed", conclusion: "failure", name: "validate" },
+      ];
+
+      const response = await merge();
+
+      expect(response.status).toBe(409);
+      expect(
+        github.requests.some((entry) => entry.method === "PUT"),
+      ).toBe(false);
+      const reloaded = await (await api("/api/renovate")).json();
+      expect(reloaded.prs[0].ci).toBe("failure");
+    });
+
+    it.each([
+      ["ok", 200],
+      ["uncertain", 502],
+    ] as const)(
+      "shows the new list after a merge that ends %s",
+      async (mode, status) => {
+        github.fixture.mergeMode = mode;
+        // Another tab reads the list while the merge is being validated.
+        const send = globalThis.fetch;
+        const spy = vi
+          .spyOn(globalThis, "fetch")
+          .mockImplementation(async (input, init) => {
+            if (init?.method === "PUT") {
+              const view = await (await api("/api/renovate")).json();
+              expect(view.prs).toHaveLength(1);
+              github.fixture.openPulls = [];
+            }
+            return send(input, init);
+          });
+        try {
+          expect((await merge()).status).toBe(status);
+        } finally {
+          spy.mockRestore();
+        }
+
+        const view = await (await api("/api/renovate")).json();
+        expect(view.prs).toEqual([]);
+      },
+    );
+
     it("rejects the merge when the pull request is not mergeable", async () => {
       const detail = github.fixture.pullDetails[100] as {
         mergeable: boolean;
@@ -1029,6 +1111,45 @@ describe.skipIf(!baseUrl)("merge and deploy progress API", () => {
       expect(
         github.requests.every((entry) => entry.method === "GET"),
       ).toBe(true);
+    });
+
+    it("does not repeat the requests the update list already made", async () => {
+      await api("/api/renovate");
+      await api("/api/renovate/progress?host=nas-home");
+      await api("/api/renovate/progress?host=nas-home");
+
+      const paths = github.requests.map((entry) => entry.path);
+      expect(paths.length).toBeGreaterThan(0);
+      expect(new Set(paths).size).toBe(paths.length);
+    });
+
+    it("fails the health step when an affected container exited with an error", async () => {
+      await db.delete(tables.samples);
+      await db.insert(tables.samples).values({
+        hostId: "nas-home",
+        at: new Date(),
+        data: metrics([
+          {
+            ...container("seerr", "ghcr.io/seerr-team/seerr:v3.5.2", "seerr"),
+            state: "exited",
+            status: "Exited (1) 2 minutes ago",
+            exitCode: 1,
+          },
+        ]) as never,
+      });
+
+      const body = await (
+        await api("/api/renovate/progress?host=nas-home")
+      ).json();
+      const merged = body.updates.find(
+        (update: { number: number }) => update.number === 90,
+      );
+
+      expect(merged.failed).toBe(true);
+      expect(stepStates(merged)).toMatchObject({
+        deploy: "done",
+        health: "failed",
+      });
     });
 
     it("shows an automerge pull request while the follower deploys it", async () => {

@@ -10,9 +10,11 @@ import {
 } from "@/lib/log-viewer";
 import {
   DEFAULT_LOG_LINES,
-  logsResponseSchema,
+  isLogsRead,
   type LogLine,
-} from "@/lib/logs";
+  type LogsRead,
+} from "@/lib/log-response";
+import { clockSeconds } from "@/lib/format";
 import { useHostScope } from "../host-context";
 import styles from "./container-logs.module.css";
 
@@ -21,15 +23,9 @@ const POLL_MS = 2000;
 /** Short wait when the agent says more new lines are already waiting. */
 const CATCH_UP_MS = 250;
 
-/** The viewer asked for one container, so the echoed id adds nothing. */
-const readSchema = logsResponseSchema.omit({ id: true });
-
 type Phase = "loading" | "ready" | "error";
 
-async function readLogs(
-  path: string,
-  signal: AbortSignal,
-): Promise<{ lines: LogLine[]; cursor: string | null; truncated: boolean }> {
+async function readLogs(path: string, signal: AbortSignal): Promise<LogsRead> {
   const response = await fetch(path, { signal });
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -39,16 +35,13 @@ async function readLogs(
         : `Error ${response.status}`;
     throw new Error(reason);
   }
-  const parsed = readSchema.safeParse(body);
-  if (!parsed.success) throw new Error("Respuesta de logs no válida");
-  return parsed.data;
+  if (!isLogsRead(body)) throw new Error("Respuesta de logs no válida");
+  return body;
 }
 
 function lineTime(at: string | null) {
   if (!at) return "";
-  const date = new Date(at);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString("es", { hour12: false });
+  return Number.isNaN(Date.parse(at)) ? "" : clockSeconds(at);
 }
 
 /**

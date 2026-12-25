@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { db } from "./db";
 import { configuration } from "./schema";
 import { and, eq } from "drizzle-orm";
@@ -73,8 +74,13 @@ export async function mutateSettings(
         and(eq(configuration.hostId, hostId), eq(configuration.id, "settings")),
       )
       .for("update");
+    // Copied before the callback, which may change nested values in place.
+    const stored = structuredClone(row?.value);
     const current = normalizeSettings(row?.value);
     const next = normalizeSettings(await mutate(current, tx));
+    // Every collection passes here and most change nothing. Compared as JSON,
+    // the way it is stored: an undefined field is an absent one.
+    if (isDeepStrictEqual(JSON.parse(JSON.stringify(next)), stored)) return next;
     await tx
       .update(configuration)
       .set({ value: next })

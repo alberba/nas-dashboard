@@ -101,6 +101,9 @@ describe("alertTarget", () => {
     expect(alertTarget({ key: "container:bazarr" }).view).toBe("maintenance");
     expect(alertTarget({ key: "temperature" }).view).toBe("resources");
     expect(alertTarget({ key: "disk" }).view).toBe("resources");
+    expect(alertTarget({ key: "disk:Sistema" })).toEqual(
+      alertTarget({ key: "disk" }),
+    );
   });
   it("sends unknown keys to Actividad", () => {
     expect(alertTarget({ key: "seerr:12" }).view).toBe("alerts");

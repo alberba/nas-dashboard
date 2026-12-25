@@ -11,6 +11,8 @@ import { views } from "../../src/components/views/routes";
 import { account, demoOrigin } from "./account";
 
 const WIDTHS = [1440, 1000, 390];
+/** Limit of the wait for the images of one page. */
+const IMAGES_MS = 5_000;
 const { values } = parseArgs({
   options: {
     views: { type: "string", default: views.join(",") },
@@ -54,8 +56,29 @@ try {
         await page.locator(`[data-view="${view}"][data-host]`).waitFor();
         if (view === "summary")
           await page.locator('[data-home="ready"]').waitFor();
+        if (view === "jellyfin") {
+          await page.locator('[data-jellyfin="ready"]').waitFor();
+          await page.locator("[data-addition]").first().waitFor();
+        }
         // Late reads and the first layout of the charts.
         await page.waitForTimeout(700);
+        // The capture is of the whole page, so the lazy images load too.
+        const loaded = await page.evaluate(
+          (limit) =>
+            Promise.race([
+              Promise.all(
+                [...document.images].map((image) => {
+                  image.loading = "eager";
+                  return image.decode().catch(() => {});
+                }),
+              ).then(() => true),
+              new Promise<boolean>((resolve) =>
+                setTimeout(() => resolve(false), limit),
+              ),
+            ]),
+          IMAGES_MS,
+        );
+        if (!loaded) console.warn(`${view} ${width}px: faltan imágenes`);
         const path = join(values.out, `${view}-${width}.png`);
         if (values.only) await page.locator(values.only).first().screenshot({ path });
         else await page.screenshot({ path, fullPage: true });

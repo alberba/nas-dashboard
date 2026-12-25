@@ -4,6 +4,7 @@ import {
   Activity,
   Bell,
   CircleCheck,
+  Clapperboard,
   House,
   LoaderCircle,
   LogOut,
@@ -14,8 +15,11 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
+import { interruptsPlayback } from "@/lib/jellyfin/interrupts";
 import { requiresVerificationForAction } from "@/lib/sensitive-actions";
+import { errorMessage, readJson } from "@/lib/api-response";
 import { updatePresentIncidentNotification } from "@/lib/incident-push";
+import { startVisiblePolling, type Polling } from "@/lib/visible-polling";
 import type { Alert, HostStatus, Overview } from "@/lib/types";
 import type { ActionRequest } from "./action-request";
 import {
@@ -28,11 +32,13 @@ import { readyUpdates } from "./home/attention-items";
 import { Settings } from "./settings";
 import { AlertsView, type IncidentHubAction } from "./views/alerts";
 import { CommandSearch } from "./command-search";
+import { JellyfinView, OpenJellyfin } from "./jellyfin/jellyfin-view";
+import { PlaybackWarning } from "./jellyfin/playback-warning";
 import {
   useSensitiveAction,
   type SensitiveActionOutcome,
 } from "./sensitive-action/sensitive-action";
-import { Updates } from "./views/updates";
+import { nothingSent, Updates, type SentUpdates } from "./views/updates";
 import { MaintenanceStatus } from "./views/maintenance";
 import { ResourcesView } from "./views/resources";
 import {
@@ -52,11 +58,13 @@ import { SummaryView } from "./views/summary";
 const navigation: { id: View; label: string; icon: typeof Activity }[] = [
   { id: "summary", label: "Inicio", icon: House },
   { id: "resources", label: "Recursos", icon: Activity },
+  { id: "jellyfin", label: "Jellyfin", icon: Clapperboard },
   { id: "maintenance", label: "Mantenimiento", icon: Wrench },
 ];
 const headings: Record<View, string> = {
   summary: "Inicio",
   resources: "Recursos",
+  jellyfin: "Jellyfin",
   maintenance: "Mantenimiento",
   settings: "Ajustes",
   alerts: "Actividad",
@@ -78,21 +86,35 @@ function PendingUpdates() {
   ) : null;
 }
 
-export function Dashboard({ name }: { name: string }) {
+export function Dashboard({
+  name,
+  jellyfin = false,
+}: {
+  name: string;
+  /** The hub has the address and key of Jellyfin. */
+  jellyfin?: boolean;
+}) {
   const router = useRouter();
   const [route, setRoute] = useState<Route>({
     view: "summary",
     tab: "status",
   });
-  const { view } = route;
+  const view =
+    route.view === "jellyfin" && !jellyfin ? "summary" : route.view;
+  /** Requested host the server does not know; the primary one replaces it. */
+  const [unknownHost, setUnknownHost] = useState<string | null>(null);
   /** Host the visible data belongs to; null is the hub's primary host. */
-  const scope = view === "maintenance" ? (route.host ?? null) : null;
+  const scope =
+    (view === "maintenance" || view === "alerts") &&
+    route.host !== unknownHost
+      ? (route.host ?? null)
+      : null;
   const [period, setPeriod] = useState("24h");
-  /** Only Recursos draws the history; elsewhere the cheapest period will do. */
-  const range = view === "resources" ? period : "1h";
+  /** Only Recursos draws the history; the other views read without it. */
+  const range = view === "resources" ? period : null;
   const [snapshot, setSnapshot] = useState<{
     scope: string | null;
-    range: string;
+    range: string | null;
     data: Overview;
   } | null>(null);
   /** Point lookup for a linked episode outside the 100 recent. */
@@ -107,27 +129,32 @@ export function Dashboard({ name }: { name: string }) {
     hosts: HostStatus[];
   }>({ primary: null, hosts: [] });
   const [error, setError] = useState("");
-  const [toast, setToast] = useState("");
-  const [operation, setOperation] = useState<ActionRequest | null>(null);
-  /** Host an open action goes to, fixed when its dialog opens. */
-  const [operationHost, setOperationHost] = useState<{
-    id: string | null;
-    name: string;
-  }>({ id: null, name: "" });
-  const [blocked, setBlocked] = useState(false);
-  const [phrase, setPhrase] = useState("");
-  const [actionError, setActionError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [toast, setToast] = useState<{
+    text: string;
+    tone: "gain" | "peach" | "loss";
+  } | null>(null);
+  const [incidentError, setIncidentError] = useState(false);
   const sensitive = useSensitiveAction();
+  /** Merges and deployments sent from Actualizaciones, by host. */
+  const [sentUpdates, setSentUpdates] = useState<Record<string, SentUpdates>>(
+    {},
+  );
   const tabId = useRef("");
   /** Last revision already checked against the device tray, per episode. */
   const notifiedRevisions = useRef(new Map<number, number>());
-  /** What the page wants right now; answers for anything else are dropped. */
-  const wanted = useRef({ scope, range, route });
+  const currentRoute = useRef(route);
   useEffect(() => {
-    wanted.current = { scope, range, route };
-  }, [scope, range, route]);
+    currentRoute.current = route;
+  }, [route]);
+  const overviewPolling = useRef<Polling>(null);
+  const incidentPolling = useRef<Polling>(null);
+  /** Reads what the page shows again, dropping any answer already on its way. */
+  const refresh = useCallback(async () => {
+    await Promise.all([
+      overviewPolling.current?.refresh(),
+      incidentPolling.current?.refresh(),
+    ]);
+  }, []);
 
   const go = useCallback((next: Route, scroll = true) => {
     setRoute(next);
@@ -173,48 +200,38 @@ export function Dashboard({ name }: { name: string }) {
     }
   }, []);
 
-  const refresh = useCallback(
-    async (signal?: AbortSignal) => {
-      const current = () =>
-        wanted.current.scope === scope && wanted.current.range === range;
-      try {
-        const response = await fetch(
-          withHost(`/api/overview?range=${range}`, scope),
-          { signal },
-        );
-        if (response.status === 401) {
-          signInAgain();
-          return;
-        }
-        const result = await response.json();
-        if (!current()) return;
-        if (response.status === 404 && scope) {
-          // The host left the server configuration: show the primary one.
-          go({ ...wanted.current.route, host: undefined }, false);
-          return;
-        }
-        if (!response.ok) throw new Error(result.error);
-        setSnapshot({ scope, range, data: result });
-        if (Array.isArray(result.alerts))
-          refreshPresentNotifications(result.alerts);
-        if (Array.isArray(result.hosts))
-          setDirectory((previous) => ({
-            primary:
-              previous.primary ?? (scope === null ? result.host?.id : null),
-            hosts: result.hosts,
-          }));
-        setError("");
-      } catch (err) {
-        if (
-          current() &&
-          !(err instanceof DOMException && err.name === "AbortError")
-        )
-          setError(
-            err instanceof Error
-              ? err.message
-              : "No se pudo actualizar el panel",
-          );
+  const readOverview = useCallback(
+    async (signal: AbortSignal) => {
+      const query = new URLSearchParams(range ? { range } : {});
+      const response = await fetch(
+        withHost(`/api/overview?${query}`, scope),
+        { signal },
+      );
+      if (response.status === 401) {
+        signInAgain();
+        return;
       }
+      if (response.status === 404 && scope) {
+        // The host left the server configuration: show the primary one. A
+        // linked incident keeps its link and is reported as missing.
+        setUnknownHost(scope);
+        const { view, incident } = currentRoute.current;
+        if (view !== "alerts" || incident === undefined)
+          go({ ...currentRoute.current, host: undefined }, false);
+        return;
+      }
+      const result = await readJson<Overview>(response);
+      signal.throwIfAborted();
+      setSnapshot({ scope, range, data: result });
+      if (Array.isArray(result.alerts))
+        refreshPresentNotifications(result.alerts);
+      if (Array.isArray(result.hosts))
+        setDirectory((previous) => ({
+          primary:
+            previous.primary ?? (scope === null ? result.host?.id : null),
+          hosts: result.hosts,
+        }));
+      setError("");
     },
     [range, scope, go, signInAgain, refreshPresentNotifications],
   );
@@ -270,33 +287,17 @@ export function Dashboard({ name }: { name: string }) {
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
-      await refresh(controller.signal);
-      if (!controller.signal.aborted)
-        timer = setTimeout(
-          poll,
-          document.visibilityState === "visible" ? 5000 : 30000,
-        );
-    }
-    void poll();
-    function visible() {
-      if (document.visibilityState === "visible") {
-        clearTimeout(timer);
-        void refresh(controller.signal);
-      }
-    }
-    document.addEventListener("visibilitychange", visible);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", visible);
-    };
-  }, [refresh]);
+    const polling = startVisiblePolling({
+      read: readOverview,
+      onError: (err) =>
+        setError(errorMessage(err, "No se pudo actualizar el panel")),
+    });
+    overviewPolling.current = polling;
+    return () => polling.stop();
+  }, [readOverview]);
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 8000);
+    const timer = setTimeout(() => setToast(null), 8000);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -309,50 +310,39 @@ export function Dashboard({ name }: { name: string }) {
       ? undefined
       : (route.host ?? primary ?? undefined);
   useEffect(() => {
-    const targetId = requestedIncident;
-    const targetHost = incidentHost;
-    if (targetId === undefined || !targetHost) {
+    const id = requestedIncident;
+    const host = incidentHost;
+    queueMicrotask(() => setIncidentError(false));
+    if (id === undefined || !host) {
       queueMicrotask(() => setIncidentDetail(null));
       return;
     }
-    const controller = new AbortController();
-    async function load() {
-      try {
+    const polling = startVisiblePolling({
+      read: async (signal) => {
         const response = await fetch(
-          `/api/incidents/${targetId}?host=${encodeURIComponent(targetHost!)}`,
-          { signal: controller.signal },
+          `/api/incidents/${id}?host=${encodeURIComponent(host)}`,
+          { signal },
         );
         if (response.status === 401) {
           signInAgain();
           return;
         }
-        const result = (await response.json().catch(() => null)) as {
-          incident?: Alert;
-        } | null;
-        if (controller.signal.aborted) return;
-        if (response.status === 404)
-          setIncidentDetail({
-            host: targetHost!,
-            id: targetId!,
-            data: null,
-            missing: true,
-          });
-        else if (response.ok && result?.incident) {
-          setIncidentDetail({
-            host: targetHost!,
-            id: targetId!,
-            data: result.incident,
-            missing: false,
-          });
-          refreshPresentNotifications([result.incident]);
-        }
-      } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError")
-          return;
-      }
-    }
-    void load();
-    return () => controller.abort();
+        const missing = response.status === 404;
+        const incident = missing
+          ? null
+          : (await readJson<{ incident: Alert }>(response)).incident;
+        signal.throwIfAborted();
+        setIncidentDetail({ host, id, data: incident, missing });
+        setIncidentError(false);
+        if (incident) refreshPresentNotifications([incident]);
+      },
+      onError: () => setIncidentError(true),
+    });
+    incidentPolling.current = polling;
+    return () => {
+      polling.stop();
+      incidentPolling.current = null;
+    };
   }, [
     requestedIncident,
     incidentHost,
@@ -392,7 +382,10 @@ export function Dashboard({ name }: { name: string }) {
           error?: string;
         } | null;
         if (!response.ok) {
-          setToast(result?.error ?? "No se pudo actualizar la incidencia");
+          setToast({
+            text: result?.error ?? "No se pudo actualizar la incidencia",
+            tone: "loss",
+          });
           return false;
         }
         const updated = result?.incident;
@@ -405,7 +398,7 @@ export function Dashboard({ name }: { name: string }) {
         await refresh();
         return true;
       } catch {
-        setToast("No se pudo actualizar la incidencia");
+        setToast({ text: "No se pudo actualizar la incidencia", tone: "loss" });
         return false;
       }
     },
@@ -413,10 +406,12 @@ export function Dashboard({ name }: { name: string }) {
   );
 
   const sameHost = (a: string | null, b: string | null) =>
-    a === b || (a ?? primary) === (b ?? primary);  /** Never render one host's data while another host is selected. */
+    a === b || (a ?? primary) === (b ?? primary);
+  /** Never render one host's data while another host is selected. */
   const data =
     snapshot && sameHost(snapshot.scope, scope) ? snapshot.data : null;
   const connected = Boolean(data?.connected && !error);
+  const busy = sensitive.phase === "executing";
   const shownId = data?.host?.id ?? scope ?? primary;
   const hosts = useMemo<HostStatus[]>(
     () =>
@@ -440,10 +435,12 @@ export function Dashboard({ name }: { name: string }) {
     [directory.hosts, data, shownId, connected],
   );
   const selectedId = scope ?? primary;
+  const updatesHost = selectedId ?? "";
   const selected = hosts.find((host) => host.id === shownId) ?? null;
   const hostName = selected?.name ?? "NAS-HOME";
   const canReboot = (selected?.role ?? "instance") === "instance";
 
+  const pages = navigation.filter(({ id }) => jellyfin || id !== "jellyfin");
   const hostScope = useMemo<HostScope>(
     () => ({
       hosts,
@@ -452,112 +449,72 @@ export function Dashboard({ name }: { name: string }) {
       connected,
       canMutate: connected && !busy,
       canReboot,
+      jellyfin,
       withHost: (path: string) => withHost(path, scope),
     }),
-    [hosts, selected, scope, connected, busy, canReboot],
+    [hosts, selected, scope, connected, busy, canReboot, jellyfin],
   );
 
   function navigate(next: View) {
-    go({ view: next, tab: "status", host: route.host });
+    go({
+      view: next,
+      tab: "status",
+      // Actividad opens on the host of the count next to the bell.
+      host: next === "alerts" ? (scope ?? undefined) : route.host,
+    });
   }
-  function selectHost(host: string) {
-    if (host === route.host && view === "maintenance") return;
+  function selectHost(host: string, target: "maintenance" | "alerts") {
+    if (host === route.host && view === target) return;
     setError("");
-    go({ view: "maintenance", tab: route.tab, host }, view !== "maintenance");
+    go({ view: target, tab: route.tab, host }, view !== target);
   }
   /** Completion notice for a sensitive action, same wording as the own dialog. */
   function settled(outcome: SensitiveActionOutcome, hostLabel: string) {
     if (outcome.status === "failed") return;
     setToast(
       outcome.status === "pending"
-        ? `Acción solicitada. Esperando confirmación de ${hostLabel}.`
-        : "Operación completada.",
+        ? {
+            text: `Acción solicitada. Esperando confirmación de ${hostLabel}.`,
+            tone: "peach",
+          }
+        : { text: "Operación completada.", tone: "gain" },
     );
   }
   function request(action: ActionRequest) {
-    const reboot = action.body.action === "reboot";
+    if (action.body.action === "reboot" && !canReboot) {
+      setToast({
+        text: `${hostName} no se puede reiniciar desde el hub.`,
+        tone: "loss",
+      });
+      return;
+    }
     // The server is the authority; the UI only asks for a passkey where the
     // shared manifest says the action is protected (D-07).
-    if (
-      requiresVerificationForAction(action.body.action) &&
-      !(reboot && !canReboot)
-    ) {
-      const hostLabel = hostName;
-      sensitive.request({
-        title: action.title,
-        description: hostLabel,
-        consequences: [{ tone: "warn", text: action.detail }],
-        confirmLabel: "Confirmar",
-        endpoint: withHost("/api/action", scope),
-        body: action.body,
-        ...(action.phrase
-          ? {
-              typedConfirmation: {
-                label: `Escribe ${action.phrase}`,
-                value: action.phrase,
-              },
-            }
-          : {}),
-        onSettled: (outcome) => {
-          settled(outcome, hostLabel);
-          void (async () => {
-            if (outcome.status !== "failed") await action.after?.();
-            await refresh();
-          })();
-        },
-      });
-      return;
-    }
-    setOperation(action);
-    setOperationHost({ id: scope, name: hostName });
-    setBlocked(reboot && !canReboot);
-    setPhrase("");
-    setActionError(
-      reboot && !canReboot
-        ? `${hostName} no se puede reiniciar desde el hub.`
-        : "",
+    const requiresVerification = requiresVerificationForAction(
+      action.body.action,
     );
-    dialog.current?.showModal();
-  }
-  async function execute(event: React.FormEvent) {
-    event.preventDefault();
-    if (!operation || busy || blocked) return;
-    if (!sameHost(operationHost.id, scope)) {
-      // The host changed after the dialog opened: never send it elsewhere.
-      setActionError(
-        `La acción era para ${operationHost.name}. Ábrela de nuevo en el host seleccionado.`,
-      );
-      return;
-    }
-    setBusy(true);
-    setActionError("");
-    try {
-      const response = await fetch(withHost("/api/action", operationHost.id), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": crypto.randomUUID(),
-        },
-        body: JSON.stringify(operation.body),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error);
-      dialog.current?.close();
-      setToast(
-        result.status === "pending"
-          ? `Acción solicitada. Esperando confirmación de ${operationHost.name}.`
-          : "Operación completada.",
-      );
-      await operation.after?.();
-      await refresh();
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "No se pudo completar la acción",
-      );
-      await refresh();
-    } finally {
-      setBusy(false);
-    }
+    const hostLabel = hostName;
+    sensitive.request({
+      title: action.title,
+      description: hostLabel,
+      notice: jellyfin &&
+        interruptsPlayback(
+          action.body.action,
+          data?.latest?.containers ?? [],
+          action.body.id,
+        ) && <PlaybackWarning />,
+      consequences: [
+        { tone: requiresVerification ? "warn" : "ok", text: action.detail },
+      ],
+      confirmLabel: "Confirmar",
+      requiresVerification,
+      endpoint: withHost("/api/action", scope),
+      body: action.body,
+      onSettled: (outcome) => {
+        settled(outcome, hostLabel);
+        void refresh();
+      },
+    });
   }
   const metrics = data?.latest;
   const alertCount =
@@ -583,7 +540,7 @@ export function Dashboard({ name }: { name: string }) {
               hub<span>.</span>
             </Link>
             <nav aria-label="Navegación principal">
-              {navigation.map((item) => (
+              {pages.map((item) => (
                 <button
                   key={item.id}
                   className={
@@ -618,7 +575,7 @@ export function Dashboard({ name }: { name: string }) {
                       }
                       onClick={(event) => {
                         event.preventDefault();
-                        selectHost(host.id);
+                        selectHost(host.id, "maintenance");
                       }}
                     >
                       <i
@@ -659,6 +616,7 @@ export function Dashboard({ name }: { name: string }) {
             {/* Always present, so the connection can be read while the chip is hidden. */}
             <header className="topbar" data-live={connected}>
               <h1>{headings[view]}</h1>
+              {view === "jellyfin" && <OpenJellyfin appDomain={appDomain} />}
               {!connected && (data || error) && (
                 <span className="connection-chip">
                   <i className="dot" aria-hidden="true" />
@@ -674,15 +632,16 @@ export function Dashboard({ name }: { name: string }) {
                   connected={connected}
                   containers={metrics?.containers ?? []}
                   onView={navigate}
-                  onNotice={setToast}
+                  onNotice={(text, tone) => setToast({ text, tone })}
                   onContainer={(id) => {
-                    go({ ...route, view: "maintenance", tab: "status" });
-                    window.setTimeout(
-                      () =>
-                        document
-                          .getElementById(`container-${id}`)
-                          ?.scrollIntoView({ block: "center" }),
-                      100,
+                    // The list is the shown host's, not the last one chosen.
+                    go({
+                      view: "maintenance",
+                      tab: "status",
+                      host: scope ?? undefined,
+                    });
+                    window.dispatchEvent(
+                      new CustomEvent("container-reveal", { detail: id }),
                     );
                   }}
                 />
@@ -704,31 +663,34 @@ export function Dashboard({ name }: { name: string }) {
               data-subview={view === "maintenance" ? route.tab : undefined}
               data-host={data ? (shownId ?? undefined) : undefined}
             >
-              {view === "maintenance" && (
+              {(view === "maintenance" ||
+                (view === "alerts" && hosts.length > 1)) && (
                 <div className="page-tools">
                   {hosts.length > 1 && (
                     <HostSwitcher
                       hosts={hosts}
                       selected={selectedId}
-                      onSelect={selectHost}
+                      onSelect={(host) => selectHost(host, view)}
                     />
                   )}
-                  <nav className="segmented" aria-label="Secciones">
-                    {maintenanceTabs.map((tab) => (
-                      <a
-                        key={tab.id}
-                        href={routeHref({ ...route, tab: tab.id })}
-                        data-subview-link={tab.id}
-                        aria-current={route.tab === tab.id ? "page" : undefined}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          go({ ...route, tab: tab.id });
-                        }}
-                      >
-                        {tab.label}
-                      </a>
-                    ))}
-                  </nav>
+                  {view === "maintenance" && (
+                    <nav className="segmented" aria-label="Secciones">
+                      {maintenanceTabs.map((tab) => (
+                        <a
+                          key={tab.id}
+                          href={routeHref({ ...route, tab: tab.id })}
+                          data-subview-link={tab.id}
+                          aria-current={route.tab === tab.id ? "page" : undefined}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            go({ ...route, tab: tab.id });
+                          }}
+                        >
+                          {tab.label}
+                        </a>
+                      ))}
+                    </nav>
+                  )}
                 </div>
               )}
               {error && (
@@ -772,10 +734,16 @@ export function Dashboard({ name }: { name: string }) {
                 <ResourcesView
                   data={data}
                   metrics={metrics}
-                  range={range}
-                  loading={snapshot?.range !== range}
+                  range={period}
+                  loading={snapshot?.range !== period}
                   measure={route.measure ?? "cpu"}
                   onMeasure={(measure) => go({ ...route, measure }, false)}
+                />
+              )}
+              {view === "jellyfin" && (
+                <JellyfinView
+                  containers={metrics?.containers}
+                  appDomain={appDomain}
                 />
               )}
               {metrics &&
@@ -795,11 +763,34 @@ export function Dashboard({ name }: { name: string }) {
                   />
                 )}
               {view === "maintenance" && route.tab === "deployments" && (
-                <Updates key={selectedId} />
+                <Updates
+                  key={selectedId}
+                  sent={sentUpdates[updatesHost] ?? nothingSent}
+                  onSent={(change) =>
+                    setSentUpdates((old) => ({
+                      ...old,
+                      [updatesHost]: change(old[updatesHost] ?? nothingSent),
+                    }))
+                  }
+                />
               )}
               {view === "settings" && data && (
                 <Settings value={data.settings} refresh={refresh} />
               )}
+              {view === "alerts" &&
+                data &&
+                incidentError &&
+                incidentDetail?.id !== requestedIncident &&
+                !data.alerts.some((a) => a.id === requestedIncident) && (
+                  <p
+                    className="notice error"
+                    role="alert"
+                    data-incident-error={requestedIncident}
+                  >
+                    <TriangleAlert />
+                    No se pudo leer la incidencia enlazada.
+                  </p>
+                )}
               {view === "alerts" && data && (
                 <AlertsView
                   data={data}
@@ -821,76 +812,20 @@ export function Dashboard({ name }: { name: string }) {
               )}
             </div>
           </main>
-          <dialog
-            ref={dialog}
-            className="action-dialog"
-            data-blocked={blocked}
-            onCancel={(event) => {
-              if (busy) event.preventDefault();
-            }}
-          >
-            <form onSubmit={execute} className="stack">
-              <div className="section-heading">
-                <h2>{operation?.title}</h2>
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label="Cerrar"
-                  disabled={busy}
-                  onClick={() => dialog.current?.close()}
-                >
-                  <X />
-                </button>
-              </div>
-              <p className="subtle">{operation?.detail}</p>
-              {operation?.phrase && (
-                <label>
-                  Escribe {operation.phrase}
-                  <input
-                    value={phrase}
-                    onChange={(e) => setPhrase(e.target.value)}
-                    required
-                    autoComplete="off"
-                  />
-                </label>
-              )}
-              {actionError && (
-                <p className="error" role="alert">
-                  {actionError}
-                </p>
-              )}
-              <div className="toolbar">
-                <button
-                  type="submit"
-                  className="primary"
-                  disabled={
-                    busy ||
-                    blocked ||
-                    Boolean(operation?.phrase && phrase !== operation.phrase)
-                  }
-                >
-                  {busy ? "Comprobando…" : "Confirmar"}
-                </button>
-                <button
-                  type="button"
-                  className="text-button"
-                  disabled={busy}
-                  onClick={() => dialog.current?.close()}
-                >
-                  Cancelar
-                </button>
-              </div>
-            </form>
-          </dialog>
           {sensitive.dialog}
           {toast && (
-            <div className="toast" role="status" data-toast="">
-              <CircleCheck />
-              <span>{toast}</span>
+            <div
+              className="toast"
+              role="status"
+              data-toast=""
+              data-tone={toast.tone}
+            >
+              {toast.tone === "gain" ? <CircleCheck /> : <TriangleAlert />}
+              <span>{toast.text}</span>
               <button
                 className="icon-button"
                 aria-label="Cerrar aviso"
-                onClick={() => setToast("")}
+                onClick={() => setToast(null)}
               >
                 <X />
               </button>
