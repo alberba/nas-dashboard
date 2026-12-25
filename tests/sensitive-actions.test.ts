@@ -34,6 +34,7 @@ import { DEFAULT_BODY_LIMIT } from "@/lib/request-body";
 import {
   clearVerification,
   seedVerifiedSession,
+  TEST_USER_ID,
   testSession,
   VERIFICATION_TTL_MS,
 } from "./verified-session";
@@ -168,7 +169,6 @@ async function fakeAgent(token: string): Promise<FakeAgent> {
 
 const baseUrl = testDatabaseUrl();
 const containerId = "a".repeat(64);
-const fileId = "3f1d9c2a-0000-4000-8000-000000000001";
 
 /** One valid body per action; the coverage test keeps it in sync with the schema. */
 const bodies = {
@@ -177,16 +177,6 @@ const bodies = {
   restart: { action: "restart", id: containerId },
   "update-container": { action: "update-container", id: containerId },
   reboot: { action: "reboot", confirmation: "REINICIAR NAS" },
-  move: {
-    action: "move",
-    root: "media",
-    path: "series/temporada/a.mkv",
-    destination: "series/temporada/b.mkv",
-  },
-  trash: { action: "trash", root: "media", path: "series/temporada/a.mkv" },
-  restore: { action: "restore", root: "media", id: fileId },
-  purge: { action: "purge", root: "media", id: fileId },
-  "empty-trash": { action: "empty-trash", confirmation: "VACIAR PAPELERA" },
 } satisfies Record<ActionId, unknown>;
 
 /** The shape of zod 4's introspection def this test reads. */
@@ -518,7 +508,7 @@ describe.skipIf(!baseUrl)("sensitive actions", () => {
 
     expect(ids).toEqual([...allActions].sort());
     expect(Object.keys(bodies).sort()).toEqual(ids);
-    expect(ids).toHaveLength(10);
+    expect(ids).toHaveLength(5);
     for (const [id, policy] of Object.entries(actionPolicies)) {
       expect(policy.kind, id).toMatch(/^(protected|exempt)$/);
       expect(policy.reason.trim().length, id).toBeGreaterThan(0);
@@ -531,14 +521,7 @@ describe.skipIf(!baseUrl)("sensitive actions", () => {
       .sort();
 
     expect(protectedIds).toEqual(
-      [
-        "empty-trash",
-        "purge",
-        "reboot",
-        "restart",
-        "stop",
-        "update-container",
-      ].sort(),
+      ["reboot", "restart", "stop", "update-container"],
     );
   });
 
@@ -1032,13 +1015,25 @@ describe.skipIf(!baseUrl)("sensitive actions", () => {
     });
 
     it("refuses the password route on the primary host with a forged Origin", async () => {
+      // Seeding creates the user the passkey belongs to.
+      await seedVerifiedSession(db, tables);
       await clearVerification(db, tables);
+      await db.insert(tables.passkey).values({
+        id: "registered",
+        publicKey: "x",
+        userId: TEST_USER_ID,
+        credentialID: "registered",
+        counter: 0,
+        deviceType: "singleDevice",
+        backedUp: false,
+      });
 
       const response = await api(
         "/api/verification/password",
         { password: "a long enough password" },
         forged,
       );
+      await db.delete(tables.passkey);
 
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({

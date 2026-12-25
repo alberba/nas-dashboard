@@ -5,9 +5,8 @@ import {
   type Page,
   type Request,
 } from "@playwright/test";
+import { addPasskey, newSession, password } from "./login";
 
-const email = "ci@hub.invalid",
-  password = "Ci-only-password-not-used-in-production!";
 
 // The harness page mounts the reusable confirmation exactly as a consumer
 // would, against a sensitive endpoint the tests answer through page.route.
@@ -19,32 +18,8 @@ test.describe.configure({ mode: "serial" });
 // One password sign-in for the whole file: Better Auth rate-limits sign-ins.
 let session: Cookie[] = [];
 
-test.beforeAll(async ({ request, baseURL, browser }) => {
-  test.setTimeout(90_000);
-  const state = await (await request.get("/api/setup")).json();
-  if (state.required) {
-    const response = await request.post("/api/setup", {
-      headers: { Origin: new URL(baseURL!).origin },
-      data: { token: process.env.SETUP_TOKEN, name: "Test", email, password },
-    });
-    expect(response.status()).toBe(200);
-  }
-  // Earlier spec files may have spent the sign-in budget: wait it out.
-  const context = await browser.newContext({ baseURL });
-  for (let attempt = 0; ; attempt++) {
-    const response = await context.request.post("/api/auth/sign-in/email", {
-      headers: { Origin: new URL(baseURL!).origin },
-      data: { email, password },
-    });
-    if (response.status() !== 429 || attempt === 5) {
-      expect(response.status()).toBe(200);
-      break;
-    }
-    const wait = Number(response.headers()["x-retry-after"] ?? 10);
-    await new Promise((resolve) => setTimeout(resolve, (wait + 1) * 1000));
-  }
-  session = await context.cookies();
-  await context.close();
+test.beforeAll(async ({ request }) => {
+  session = await newSession(request);
 });
 
 async function signIn(page: Page) {
@@ -90,24 +65,6 @@ test("the confirmation is a modal dialog that keeps and returns focus and closes
   await expect(trigger(page)).toBeFocused();
   expect(sent).toHaveLength(0);
 });
-
-async function addPasskey(page: Page) {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  });
-  await page.goto("/?view=settings");
-  await page.getByRole("button", { name: "Añadir", exact: true }).click();
-  await expect(page.locator(".notice.success")).toBeVisible();
-}
 
 const confirm = (page: Page) => dialog(page).locator("[data-confirm]");
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -216,6 +173,30 @@ async function recentVerification(page: Page, method: "passkey" | "password") {
     }),
   );
 }
+
+test("a passkey that cannot be verified does not show the auth library's text", async ({
+  page,
+}) => {
+  await signIn(page);
+  const sent = await answerAction(page, [{ status: 200, json: {} }]);
+  const message = "auth-library-text";
+  await page.route("**/api/verification", (route) =>
+    route.fulfill({
+      json: { method: "passkey", recent: false, reason: "missing" },
+    }),
+  );
+  await page.route("**/api/auth/passkey/generate-authenticate-options", (route) =>
+    route.fulfill({ status: 400, json: { code: "UNKNOWN", message } }),
+  );
+  await page.goto(harness);
+  await trigger(page).click();
+  await confirm(page).click();
+  const error = dialog(page).getByRole("alert");
+  await expect(error).toBeVisible();
+  await expect(error).not.toContainText(message);
+  await expect(dialog(page)).toHaveAttribute("data-phase", "ready");
+  expect(sent).toHaveLength(0);
+});
 
 test("an uncertain result stays pending and is never sent again", async ({
   page,

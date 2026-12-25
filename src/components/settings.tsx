@@ -1,8 +1,15 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Check, Trash2 } from "lucide-react";
+import {
+  authErrorMessage,
+  errorMessage,
+  readJson,
+} from "@/lib/api-response";
 import { authClient } from "@/lib/auth-client";
+import { shortDate } from "@/lib/format";
 import type { Settings as SettingsType } from "@/lib/types";
+import { useSensitiveAction } from "./sensitive-action/sensitive-action";
 import { Panel } from "./ui";
 import styles from "./settings.module.css";
 
@@ -26,6 +33,25 @@ type PasskeyItem = {
   name?: string | null;
   createdAt?: Date | null;
 };
+/** null when the list could not be read. */
+async function readKeys(): Promise<PasskeyItem[] | null> {
+  try {
+    return (await authClient.passkey.listUserPasskeys()).data ?? null;
+  } catch {
+    return null;
+  }
+}
+/** What the auth client answered, as the response the confirmation reads. */
+function passkeyResponse(
+  { error }: { error: { code?: string; status: number } | null },
+  fallback: string,
+) {
+  if (!error) return Response.json({ status: "success" });
+  return Response.json(
+    { ...error, error: authErrorMessage(error, fallback) },
+    { status: error.status >= 400 ? error.status : 500 },
+  );
+}
 export function Settings({
   value,
   refresh,
@@ -33,20 +59,25 @@ export function Settings({
   value: SettingsType;
   refresh: () => void;
 }) {
-  const [keys, setKeys] = useState<PasskeyItem[]>([]);
+  const [keys, setKeys] = useState<PasskeyItem[] | null>([]);
+  const [loadingKeys, setLoadingKeys] = useState(true);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [changed, setChanged] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
+  const sensitive = useSensitiveAction();
   async function loadKeys() {
-    const result = await authClient.passkey.listUserPasskeys();
-    if (result.data) setKeys(result.data);
+    setLoadingKeys(true);
+    setKeys(await readKeys());
+    setLoadingKeys(false);
   }
   useEffect(() => {
     let disposed = false;
-    void authClient.passkey.listUserPasskeys().then((result) => {
-      if (!disposed && result.data) setKeys(result.data);
+    void readKeys().then((result) => {
+      if (disposed) return;
+      setKeys(result);
+      setLoadingKeys(false);
     });
     void pushSubscription()
       .then((subscription) => {
@@ -66,7 +97,7 @@ export function Settings({
     try {
       await callback();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo completar");
+      setError(errorMessage(err, "No se pudo completar"));
     } finally {
       setBusy(false);
     }
@@ -88,7 +119,9 @@ export function Settings({
     await navigator.serviceWorker.register("/sw.js");
     const registration = await navigator.serviceWorker.ready;
     const response = await fetch("/api/push");
-    const { publicKey } = await response.json();
+    const { publicKey } = await readJson<{ publicKey: string | null }>(
+      response,
+    );
     if (!publicKey)
       throw new Error(
         "Las notificaciones aún no están configuradas en el servidor.",
@@ -109,7 +142,7 @@ export function Settings({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(subscription.toJSON()),
     });
-    if (!saved.ok) throw new Error((await saved.json()).error);
+    await readJson(saved);
     setSubscribed(true);
     setMessage("Notificaciones activadas en este dispositivo.");
   }
@@ -121,22 +154,33 @@ export function Settings({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ endpoint: subscription.endpoint }),
       });
-      if (!response.ok) throw new Error((await response.json()).error);
+      await readJson(response);
       await subscription.unsubscribe();
     }
     setSubscribed(false);
     setMessage("Notificaciones desactivadas en este dispositivo.");
   }
-  async function addKey() {
-    const result = await authClient.passkey.addPasskey({
-      name: "Passkey · " + new Date().toLocaleDateString("es"),
+  function addKey() {
+    setError("");
+    setMessage("");
+    sensitive.request({
+      title: "Añadir passkey",
+      confirmLabel: "Añadir",
+      consequences: [],
+      verifyFor: "passkeys",
+      send: async () =>
+        passkeyResponse(
+          await authClient.passkey.addPasskey({
+            name: "Passkey · " + shortDate(Date.now()),
+          }),
+          "No se pudo registrar la passkey",
+        ),
+      onSettled: ({ status }) => {
+        void loadKeys();
+        if (status === "succeeded")
+          setMessage("Passkey añadida. Ya puedes usarla para entrar.");
+      },
     });
-    if (result.error)
-      throw new Error(
-        result.error.message ?? "No se pudo registrar la passkey",
-      );
-    await loadKeys();
-    setMessage("Passkey añadida. Ya puedes usarla para entrar.");
   }
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -149,7 +193,7 @@ export function Settings({
           Object.fromEntries([...data].map(([k, v]) => [k, Number(v)])),
         ),
       });
-      if (!response.ok) throw new Error((await response.json()).error);
+      await readJson(response);
       setChanged(false);
       setMessage("Umbrales guardados.");
       refresh();
@@ -157,20 +201,27 @@ export function Settings({
   }
   async function sendTest() {
     const response = await fetch("/api/push/test", { method: "POST" });
-    if (!response.ok) throw new Error((await response.json()).error);
+    await readJson(response);
     setMessage("Prueba enviada a tus dispositivos con avisos activados.");
   }
-  async function removeKey(key: PasskeyItem) {
-    if (
-      !window.confirm(
-        "¿Eliminar esta passkey? Podrás seguir entrando con tu contraseña.",
-      )
-    )
-      return;
-    await task(async () => {
-      const result = await authClient.passkey.deletePasskey({ id: key.id });
-      if (result.error) throw new Error(result.error.message);
-      await loadKeys();
+  function removeKey(key: PasskeyItem) {
+    setError("");
+    setMessage("");
+    sensitive.request({
+      title: "Eliminar passkey",
+      description: key.name || undefined,
+      confirmLabel: "Eliminar",
+      destructive: true,
+      consequences: [
+        { tone: "ok", text: "Podrás seguir entrando con tu contraseña." },
+      ],
+      verifyFor: "passkeys",
+      send: async () =>
+        passkeyResponse(
+          await authClient.passkey.deletePasskey({ id: key.id }),
+          "No se pudo eliminar la passkey",
+        ),
+      onSettled: () => void loadKeys(),
     });
   }
   return (
@@ -220,7 +271,10 @@ export function Settings({
             ))}
           </Panel>
         </form>
-        <div className={styles.column}>
+        <div
+          className={styles.column}
+          data-passkeys={loadingKeys ? "loading" : keys ? keys.length : "error"}
+        >
           <Panel
             id="passkeys-title"
             title="Passkeys"
@@ -229,14 +283,30 @@ export function Settings({
                 type="button"
                 className="secondary"
                 disabled={busy}
-                onClick={() => task(addKey)}
+                onClick={addKey}
               >
                 Añadir
               </button>
             }
           >
-            {!keys.length && <p className={styles.empty}>Ninguna todavía</p>}
-            {keys.map((key) => (
+            {!loadingKeys && !keys && (
+              <div className={styles.row}>
+                <span className="error" role="alert">
+                  No se pudieron leer tus passkeys
+                </span>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => void loadKeys()}
+                >
+                  Reintentar
+                </button>
+              </div>
+            )}
+            {!loadingKeys && keys?.length === 0 && (
+              <p className={styles.empty}>Ninguna todavía</p>
+            )}
+            {keys?.map((key) => (
               <div className={styles.row} key={key.id} data-passkey={key.id}>
                 <span>{key.name || "Passkey"}</span>
                 <button
@@ -244,7 +314,7 @@ export function Settings({
                   className="row-button"
                   disabled={busy}
                   aria-label={`Eliminar ${key.name || "passkey"}`}
-                  onClick={() => void removeKey(key)}
+                  onClick={() => removeKey(key)}
                 >
                   <Trash2 />
                 </button>
@@ -284,6 +354,7 @@ export function Settings({
           </Panel>
         </div>
       </div>
+      {sensitive.dialog}
     </div>
   );
 }

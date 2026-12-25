@@ -1,16 +1,4 @@
 import { z } from "zod";
-const root = z.enum(["media", "torrents"]);
-const path = z
-  .string()
-  .min(1)
-  .max(2048)
-  .refine(
-    (v) =>
-      !v.startsWith("/") &&
-      !v.includes("\0") &&
-      !v.split("/").some((s) => s === ".." || s === ".hub-trash"),
-    "Ruta no permitida",
-  );
 export const actionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.enum(["start", "stop", "restart"]),
@@ -23,13 +11,6 @@ export const actionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("reboot"),
     confirmation: z.literal("REINICIAR NAS"),
-  }),
-  z.object({ action: z.literal("move"), root, path, destination: path }),
-  z.object({ action: z.literal("trash"), root, path }),
-  z.object({ action: z.enum(["restore", "purge"]), root, id: z.uuid() }),
-  z.object({
-    action: z.literal("empty-trash"),
-    confirmation: z.literal("VACIAR PAPELERA"),
   }),
 ]);
 /** Thresholds only: internal watch metadata is never accepted from the body. */
