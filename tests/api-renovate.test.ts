@@ -815,13 +815,38 @@ describe.skipIf(!baseUrl)("Renovate pull request API", () => {
     expect(seerr.containers.map((entry: { name: string }) => entry.name)).toEqual([
       "seerr",
     ]);
-    const nas = await (await api("/api/renovate?host=nas-home")).json();
-    const seerrOnNas = nas.prs.find(
-      (entry: { number: number }) => entry.number === 90,
-    );
-    expect(seerrOnNas.containers).toEqual([]);
+    const unattributed = apps.prs.find((entry: { number: number }) => entry.number === 94);
+    expect(unattributed.containers).toEqual([]);
     const unknown = await api("/api/renovate?host=ghost");
     expect(unknown.status).toBe(404);
+  });
+
+  describe("pull requests of another host", () => {
+    async function numbers(host: string): Promise<number[]> {
+      const payload = await (await api(`/api/renovate?host=${host}`)).json();
+      return payload.prs.map((pr: { number: number }) => pr.number);
+    }
+
+    it("offers each one where it applies and an unknown one everywhere", async () => {
+      // Nobody runs tailscale (94), so it cannot be attributed.
+      expect(await numbers("nas-home")).toEqual([88, 89, 91, 92, 93, 94]);
+      expect(await numbers("apps")).toEqual([90, 94]);
+    });
+
+    it("keeps them all on a host without a sample", async () => {
+      const { eq } = await import("drizzle-orm");
+      await db.delete(tables.samples).where(eq(tables.samples.hostId, "apps"));
+      expect(await numbers("apps")).toEqual([88, 89, 90, 91, 92, 93, 94]);
+      // Seerr runs on the host that has not answered: unknown here too.
+      expect(await numbers("nas-home")).toContain(90);
+    });
+
+    it("keeps one that also changes a file it cannot read", async () => {
+      github.fixture.files[90].push(
+        changed("stacks/jellyfin/Dockerfile", "1", "2", "@@ -1 +1 @@\n-FROM a:1\n+FROM a:2"),
+      );
+      expect(await numbers("nas-home")).toContain(90);
+    });
   });
 
   it("relates containers from samples written before the compose object", async () => {

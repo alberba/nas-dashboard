@@ -481,6 +481,13 @@ function updatesFromFiles(files: RawFile[], body: string) {
   return updates;
 }
 
+/** A Dockerfile or an image the patch does not place in a service gives no update. */
+function hasUnreadFiles(files: RawFile[], updates: RenovateUpdate[]) {
+  return files.some(
+    (file) => !updates.some((update) => update.file === file.filename),
+  );
+}
+
 async function pullRequest(
   config: GithubConfig,
   value: Candidate,
@@ -506,6 +513,7 @@ async function pullRequest(
     ci,
     type: highestType(updates),
     updates,
+    partial: hasUnreadFiles(files, updates),
     containers: [],
   };
 }
@@ -557,6 +565,27 @@ export function relatedContainers(
     }
   }
   return related;
+}
+
+/**
+ * True only when every update of a pull request runs on another host and none
+ * on this one. Without containers here, or with an update nobody runs, the
+ * scope is unknown and the pull request belongs everywhere.
+ */
+export function belongsElsewhere(
+  pr: Pick<RenovatePullRequest, "updates" | "partial">,
+  hostId: string,
+  containers: RenovateContainer[],
+): boolean {
+  const here = containers.filter((entry) => entry.hostId === hostId);
+  return (
+    here.length > 0 &&
+    !pr.partial &&
+    !relatedContainers(pr.updates, here).length &&
+    pr.updates.every(
+      (update) => relatedContainers([update], containers).length > 0,
+    )
+  );
 }
 
 export function relatePullRequests(
@@ -708,6 +737,7 @@ export async function fetchMergedRenovatePullRequests(
         ci: "none" as RenovateCi,
         type: highestType(updates),
         updates,
+        partial: hasUnreadFiles(files, updates),
         containers: [],
         merged: true as const,
         mergedAt: entry.mergedAt,

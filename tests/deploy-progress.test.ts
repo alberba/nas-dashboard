@@ -72,10 +72,14 @@ function snapshot({
   installed = "v2.4.1",
   pending = null,
   failed = null,
+  installedAt = "2026-11-13T09:00:00.000Z",
+  failedAt = "2026-11-13T10:10:00.000Z",
 }: {
   installed?: string | null;
   pending?: string | null;
   failed?: string | null;
+  installedAt?: string | null;
+  failedAt?: string | null;
 } = {}): MaintenanceSnapshot {
   return {
     timestamp: 1_763_000_000,
@@ -88,7 +92,7 @@ function snapshot({
             release: installed,
             commit: "d".repeat(40),
             bootstrap: false,
-            installedAt: "2026-11-13T09:00:00.000Z",
+            installedAt,
           }
         : null,
       pending: pending
@@ -101,7 +105,7 @@ function snapshot({
           }
         : null,
       failed: failed
-        ? { release: failed, since: "2026-11-13T10:10:00.000Z" }
+        ? { release: failed, since: failedAt }
         : null,
     },
     security: { pins: [], pending: null, review: [] },
@@ -397,6 +401,49 @@ describe("deploy progress in six steps", () => {
     });
     expect(progress.failed).toBe(false);
     expect(progress.restored).toBe(false);
+  });
+
+  it.each([
+    ["after it failed", "2026-11-13T11:00:00.000Z", "2026-11-13T10:10:00.000Z", false],
+    ["at the same time", "2026-11-13T10:10:00.000Z", "2026-11-13T10:10:00.000Z", false],
+    ["before it failed", "2026-11-13T09:00:00.000Z", "2026-11-13T10:10:00.000Z", true],
+    ["at an unknown time", null, "2026-11-13T10:10:00.000Z", true],
+    ["with an undated failure", "2026-11-13T11:00:00.000Z", null, true],
+  ])(
+    "decides on a failed release that was installed %s",
+    (_, installedAt, failedAt, failed) => {
+      const progress = deployProgressFor({
+        pullRequest: merged(),
+        mainCi: "success",
+        release,
+        snapshot: snapshot({
+          installed: "v2.5.0",
+          failed: "v2.5.0",
+          installedAt,
+          failedAt,
+        }),
+        containers: [container()],
+      });
+
+      expect(progress.failed).toBe(failed);
+      expect(states(progress).deploy).toBe(failed ? "failed" : "done");
+    },
+  );
+
+  it("does not call healthy a container without a healthcheck", () => {
+    const health = (containers: DeployContainer[]) =>
+      deployProgressFor({
+        pullRequest: merged(),
+        mainCi: "success",
+        release,
+        snapshot: snapshot({ installed: "v2.5.0" }),
+        containers,
+      }).steps.find((step) => step.id === "health");
+    const healthy = health([container()]);
+    const unchecked = health([container(), container("Up 1 hour")]);
+
+    expect(unchecked?.state).toBe("done");
+    expect(unchecked?.detail).not.toBe(healthy?.detail);
   });
 
   it("treats a newer installed release as covering the update", () => {
