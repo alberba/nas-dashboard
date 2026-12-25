@@ -581,6 +581,7 @@ export function belongsElsewhere(
   return (
     here.length > 0 &&
     !pr.partial &&
+    pr.updates.length > 0 &&
     !relatedContainers(pr.updates, here).length &&
     pr.updates.every(
       (update) => relatedContainers([update], containers).length > 0,
