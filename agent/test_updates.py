@@ -216,9 +216,35 @@ def inspection(labels, **options):
     }
 
 
+def update_docker(*others):
+    return FakeDocker(
+        {
+            ("GET", "/containers/" + "a" * 64 + "/json"): inspection(COMPOSE),
+            ("GET", "/containers/json?all=1"): [summary(COMPOSE), *others],
+        }
+    )
+
+
+def joined(network, state="running"):
+    """A container that uses the network of another one."""
+    return {
+        **summary({}, name="qbittorrent", state=state),
+        "Id": "e" * 64,
+        "HostConfig": {"NetworkMode": "container:" + network},
+    }
+
+
 class RunUpdateTest(unittest.TestCase):
+    def test_rejects_a_container_whose_network_others_use(self):
+        for other in (joined("a" * 64), joined("jellyfin", state="exited")):
+            with self.subTest(network=other["HostConfig"]["NetworkMode"]):
+                executor = FakeExecutor()
+                with self.assertRaises(ValueError):
+                    updates.run_update(update_docker(other), executor, "a" * 64)
+                self.assertEqual(executor.calls, [])
+
     def test_pulls_then_recreates_the_service(self):
-        docker = FakeDocker({("GET", "/containers/" + "a" * 64 + "/json"): inspection(COMPOSE)})
+        docker = update_docker()
         executor = FakeExecutor()
         result = updates.run_update(
             docker,
@@ -240,14 +266,14 @@ class RunUpdateTest(unittest.TestCase):
         )
 
     def test_a_failed_pull_changes_nothing_and_reports_a_rejection(self):
-        docker = FakeDocker({("GET", "/containers/" + "a" * 64 + "/json"): inspection(COMPOSE)})
+        docker = update_docker()
         executor = FakeExecutor([1, 0])
         with self.assertRaises(ValueError):
             updates.run_update(docker, executor, "a" * 64)
         self.assertEqual(len(executor.calls), 1)
 
     def test_a_failed_recreate_is_uncertain(self):
-        docker = FakeDocker({("GET", "/containers/" + "a" * 64 + "/json"): inspection(COMPOSE)})
+        docker = update_docker()
         executor = FakeExecutor([0, 1])
         with self.assertRaises(updates.CommandFailed):
             updates.run_update(docker, executor, "a" * 64)
@@ -299,6 +325,25 @@ class RegistryTest(unittest.TestCase):
             ["lscr.io/linuxserver/jellyfin@" + self.local],
         )
         self.assertFalse(result["available"])
+
+    def test_any_local_digest_of_the_repository_counts_as_up_to_date(self):
+        repository = self.reference.split(":")[0]
+        remote = "sha256:" + "d" * 64
+        docker = FakeDocker(
+            {
+                ("GET", "/distribution/" + self.reference + "/json"): {
+                    "Descriptor": {"digest": remote}
+                }
+            }
+        )
+        old, new = repository + "@" + self.local, repository + "@" + remote
+        for digests in ([old, new], [new, old]):
+            with self.subTest(digests=digests):
+                result = self.checker(docker).check(self.reference, digests)
+                self.assertIs(result["available"], False)
+        # The same digest under another repository says nothing about this one.
+        result = self.checker(docker).check(self.reference, [old, "other/app@" + remote])
+        self.assertIs(result["available"], True)
 
     def test_a_registry_error_is_unknown_not_outdated(self):
         docker = FakeDocker(
@@ -398,6 +443,26 @@ class SnapshotTest(unittest.TestCase):
         self.assertTrue(entry["canUpdate"])
         self.assertTrue(entry["updateAvailable"])
         self.assertEqual(entry["checkedAt"], 100.0)
+
+    def test_the_owner_of_a_shared_network_cannot_be_updated(self):
+        docker = FakeDocker(
+            {
+                ("GET", "/containers/json?all=1"): [
+                    summary(COMPOSE),
+                    {**joined("a" * 64), "Labels": COMPOSE},
+                ],
+                ("GET", "/images/sha256:" + "b" * 64 + "/json"): {
+                    "RepoDigests": ["lscr.io/linuxserver/jellyfin@sha256:" + "c" * 64],
+                },
+            }
+        )
+
+        items = updates.ContainerUpdates(docker).read()["items"]
+
+        self.assertEqual(
+            {item["name"]: item["canUpdate"] for item in items},
+            {"jellyfin": False, "qbittorrent": True},
+        )
 
     def test_a_docker_failure_raises_for_the_degraded_section(self):
         docker = FakeDocker(

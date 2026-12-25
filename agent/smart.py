@@ -1,12 +1,13 @@
 """Read-only SMART health for the host's physical disks through smartctl."""
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import re
 import time
 
-SCAN_TIMEOUT = 15
-READ_TIMEOUT = 15
+# Scan and reads together: the hub waits 25 seconds for the whole snapshot.
+READ_BUDGET = 15
 SATA_WARN_TEMPERATURE = 50
 SATA_FAIL_TEMPERATURE = 65
 NVME_WARN_TEMPERATURE = 75
@@ -285,24 +286,34 @@ class SmartMonitor:
         clock=time.monotonic,
     ):
         self.executor = executor
+        self.clock = clock
         self._pending = PendingHistory(clock)
         self.reallocated_threshold = reallocated_threshold
         self._previous = {}
 
     def read(self):
+        deadline = self.clock() + READ_BUDGET
         raw = self.executor.run(
-            ["smartctl", "--scan-open", "--json"], timeout=SCAN_TIMEOUT
+            ["smartctl", "--scan-open", "--json"], timeout=READ_BUDGET
         )
         devices = parse_scan(raw)
+
+        def read_disk(scan_device):
+            left = deadline - self.clock()
+            if left <= 0:
+                raise TimeoutError("Se agotó el tiempo de lectura de los discos")
+            return self.executor.run(read_command(scan_device), timeout=left)
+
+        # In parallel, so a disk that hangs does not use up the time of the others.
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=max(1, len(devices))
+        ) as pool:
+            reads = [pool.submit(read_disk, device) for device in devices]
         result = []
         previous = {}
-        for scan_device in devices:
+        for scan_device, read in zip(devices, reads):
             try:
-                payload = json.loads(
-                    self.executor.run(
-                        read_command(scan_device), timeout=READ_TIMEOUT
-                    )
-                )
+                payload = json.loads(read.result())
                 if not isinstance(payload, dict):
                     raise ValueError("smartctl no devolvió un objeto JSON")
                 entry = describe(payload, scan_device)

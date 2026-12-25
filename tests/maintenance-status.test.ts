@@ -73,6 +73,19 @@ describe("status cells", () => {
     expect(cells.docker).toMatchObject({ state: "ok", reclaimable: 2e9 });
   });
 
+  it("dates the Docker usage only when the reading is not recent", () => {
+    const docker = (measuredAt?: string) =>
+      statusCells(
+        snapshot({ docker: { ...snapshot().docker, measuredAt } }),
+      ).docker;
+    const at = (secondsAgo: number) =>
+      new Date((1_800_000_000 - secondsAgo) * 1000).toISOString();
+
+    expect(docker(at(7200))).toMatchObject({ state: "ok", staleSince: at(7200) });
+    expect(docker(at(-5))).toMatchObject({ state: "ok", staleSince: null });
+    expect(docker()).toMatchObject({ state: "ok", staleSince: null });
+  });
+
   it("degrades to absent cells when the follower files are missing", () => {
     const cells = statusCells(
       snapshot({

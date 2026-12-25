@@ -291,11 +291,15 @@ def parse_journal(raw, allowed):
             continue
         if not isinstance(record, dict):
             continue
+        # systemd itself reports a unit's failures and timeouts: the record belongs
+        # to init.scope and names the unit in UNIT. Only PID 1 is trusted to do so.
+        reported = record.get("UNIT") if record.get("_PID") == "1" else None
         entries.append(
             {
                 "at": _journal_time(record.get("__REALTIME_TIMESTAMP")),
                 "unit": _text(
-                    record.get("_SYSTEMD_UNIT")
+                    reported
+                    or record.get("_SYSTEMD_UNIT")
                     or record.get("_SYSTEMD_USER_UNIT"),
                     200,
                 ),

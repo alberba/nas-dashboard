@@ -130,10 +130,15 @@ function segments(cells: StatusCells, nowMs: number): Segment[] {
       label: "Docker",
       ...docker,
       value: docker.state === "ok" ? bytes(docker.size) : "No disponible",
+      // The age goes first: the strip cuts a long detail at the end.
       detail:
-        docker.state === "ok" && docker.reclaimable > 0
-          ? `${bytes(docker.reclaimable)} recuperables`
-          : undefined,
+        [
+          relative(docker.staleSince, nowMs),
+          docker.reclaimable > 0 &&
+            `${bytes(docker.reclaimable)} recuperables`,
+        ]
+          .filter(Boolean)
+          .join(" · ") || undefined,
     },
   ];
 }

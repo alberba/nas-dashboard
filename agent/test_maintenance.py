@@ -1,12 +1,15 @@
+import contextlib
 from datetime import datetime
 import hashlib
 import http.client
+import io
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import helper_cleanup
 import maintenance
@@ -701,6 +704,24 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(len(self.host.unit_requests), 2)
         self.assertEqual(self.docker.calls, 2)
 
+    def test_a_slow_read_is_cached_from_its_end(self):
+        class SlowSmart(FakeSmart):
+            def read(slow):
+                self.ticks[0] += 20
+                return super().read()
+
+        reader = SlowSmart()
+        self.snapshot.smart_reader = reader
+        self.snapshot.snapshot()
+
+        self.ticks[0] += 59
+        self.snapshot.snapshot()
+        self.assertEqual(reader.calls, 1)
+
+        self.ticks[0] += 2
+        self.snapshot.snapshot()
+        self.assertEqual(reader.calls, 2)
+
     def test_a_failing_host_read_degrades_only_that_section(self):
         class BrokenHost(FakeHost):
             def units_for(self, names):
@@ -880,6 +901,23 @@ logrotate.service loaded failed failed Rotate logs
         self.assertEqual(command[0], "systemctl")
         self.assertIn("--state=failed", command)
 
+    def test_failed_units_keep_escaped_names_and_every_type_that_can_fail(self):
+        names = [
+            r"systemd-fsck@dev-disk-by\x2duuid-1234.service",
+            r"mnt-usb\x2dbackup.mount",
+            "dev-sdb2.swap",
+            "mnt-usb.automount",
+            "user.slice",
+            "session-1.scope",
+        ]
+        output = "".join(f"{name} loaded failed failed Text\n" for name in names)
+
+        failed = maintenance.HostReader(
+            executor=RecordingExecutor(output + "disk.device loaded failed failed Text\n")
+        ).failed_units()
+
+        self.assertEqual([unit["name"] for unit in failed], names)
+
     def test_a_failing_systemctl_degrades_its_sections(self):
         class FailingBus:
             def run(self, argv, timeout=8):
@@ -1009,6 +1047,38 @@ class DockerUsageTest(unittest.TestCase):
         self.assertEqual(usage["reclaimable"], 31_000)
 
 
+    def test_a_failed_reading_keeps_the_last_good_one_for_a_day(self):
+        now = [1000.0]
+        socket = FakeDockerSocket()
+        reader = maintenance.DockerUsage(socket, clock=lambda: now[0])
+        good = reader.usage()
+        self.assertEqual(good["measuredAt"], "1970-01-01T00:16:40Z")
+
+        socket.call = mock.Mock(
+            side_effect=maintenance.DockerError("must-never-leak", status=500)
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            now[0] += 24 * 3600
+            self.assertEqual(reader.usage(), good)
+            self.assertEqual(socket.call.call_count, 1)
+            now[0] += 1
+            with self.assertRaises(OSError):
+                reader.usage()
+
+        self.assertIn("DockerError", output.getvalue())
+        self.assertIn("500", output.getvalue())
+        self.assertNotIn("must-never-leak", output.getvalue())
+
+    def test_a_failure_without_a_previous_reading_is_not_hidden(self):
+        socket = mock.Mock()
+        socket.call.side_effect = TimeoutError("timed out")
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(TimeoutError):
+                maintenance.DockerUsage(socket).usage()
+
+
 class AuxiliaryExecutorTest(unittest.TestCase):
     def test_run_uses_nsenter_with_the_fixed_arguments_and_cleans_up(self):
         class Socket:
@@ -1094,6 +1164,26 @@ class DiskExecutorTest(unittest.TestCase):
             ("DELETE", "/containers/" + "c" * 64 + "?v=0", None, False),
             socket.calls,
         )
+
+    def test_all_the_calls_of_one_command_share_its_timeout(self):
+        now = [0.0]
+        timeouts = {}
+
+        class SlowSocket:
+            def call(self, method, path, body=None, *, timeout=None, raw=False):
+                timeouts[method + " " + path.rsplit("/", 1)[-1]] = timeout
+                now[0] += 4
+                return b"" if raw else {"Id": "c" * 64}
+
+        with mock.patch.object(maintenance.time, "monotonic", lambda: now[0]):
+            maintenance.DiskExecutor(docker=SlowSocket(), image="hub-agent:1").run(
+                ["smartctl", "--scan-open", "--json"], timeout=15
+            )
+
+        self.assertEqual(timeouts["POST create"], 15)
+        self.assertEqual(timeouts["POST start"], 11)
+        self.assertEqual(timeouts["POST wait"], 7)
+        self.assertLessEqual(timeouts["DELETE " + "c" * 64 + "?v=0"], 5)
 
 
 class FakeNotFound(OSError):

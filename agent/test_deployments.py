@@ -628,6 +628,37 @@ class JournalReaderTest(unittest.TestCase):
             [("media-stack-merged-updates.service", "release ready")],
         )
 
+    def test_keeps_what_systemd_says_about_an_allowed_unit(self):
+        def record(pid, unit, message):
+            return json.dumps(
+                {
+                    "_PID": pid,
+                    "_SYSTEMD_UNIT": "init.scope" if pid == "1" else "other.service",
+                    "UNIT": unit,
+                    "__REALTIME_TIMESTAMP": "1763030000000000",
+                    "PRIORITY": "3",
+                    "MESSAGE": message,
+                }
+            )
+
+        allowed = "media-stack-merged-updates.service"
+        executor = FakeExecutor(
+            "\n".join(
+                [
+                    record("1", allowed, "timed out"),
+                    record("1", "other.service", "foreign"),
+                    record("900", allowed, "forged"),
+                ]
+            )
+        )
+
+        entries = deployments.JournalReader(executor).read([allowed], 25)
+
+        self.assertEqual(
+            [(entry["unit"], entry["message"]) for entry in entries],
+            [(allowed, "timed out")],
+        )
+
     def test_rejects_a_tail_outside_the_bounded_range(self):
         for value in (0, 501):
             with self.subTest(value=value), self.assertRaises(ValueError):

@@ -353,6 +353,8 @@ const dockerUsage = z.looseObject({
     count: z.number().int().nonnegative(),
     size: nonNegative,
   }),
+  // Absent on agents that never keep a previous reading.
+  measuredAt: nullableText.optional(),
   total: nonNegative,
   reclaimable: nonNegative,
 });
