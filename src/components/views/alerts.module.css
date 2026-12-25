@@ -1,9 +1,4 @@
-/* Avisos: one line per episode, its history inside. */
-.column {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
+/* Actividad: one line per episode, its history inside. */
 .calm {
   display: flex;
   align-items: center;
@@ -12,12 +7,6 @@
   font-size: 0.875rem;
   font-weight: 650;
 }
-.empty {
-  padding: 0 1.125rem 1rem;
-  color: var(--muted);
-  font-size: 0.8125rem;
-}
-
 .episode {
   border-block-start: 1px solid var(--row-line);
   font-size: 0.875rem;
@@ -170,34 +159,16 @@
 .unverified > svg {
   margin-block-start: 0.125rem;
 }
-.showMore {
-  justify-content: center;
-  color: var(--soft);
-  font-size: 0.8125rem;
-}
-
-.operation,
-.digest {
-  padding: 0.625rem 1.125rem;
-  border-block-start: 1px solid var(--row-line);
-  font-size: 0.8125rem;
-}
-.operation strong {
-  font-size: 0.875rem;
-  font-weight: 650;
-}
-.operation time,
-.digest {
-  color: var(--muted);
-}
-.digest {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 0.75rem;
-}
-.digest > p {
-  flex-basis: 100%;
+/* In the timeline the day already gives the time and the lines. */
+li > .episode {
+  border: 0;
+  summary {
+    min-block-size: 2.75rem;
+    padding-inline-start: 0;
+  }
+  .more {
+    padding-inline-start: 1.875rem;
+  }
 }
 
 @container (inline-size < 36rem) {
@@ -223,6 +194,16 @@
   }
   .state {
     align-items: baseline;
+  }
+}
+@container (inline-size < 44rem) {
+  li > .episode summary {
+    flex-wrap: nowrap;
+    & > time {
+      order: 0;
+      flex-basis: auto;
+      padding: 0;
+    }
   }
 }
 @media (hover: hover) and (pointer: fine) {

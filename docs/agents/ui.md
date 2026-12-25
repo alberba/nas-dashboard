@@ -10,7 +10,7 @@ pnpm shots                # en otra terminal: todas las vistas a 1440, 1000 y 39
 pnpm shots --views summary --only '[data-block="availability"]'
 ```
 
-`pnpm demo` inventa un mes de historial y no arranca ningún agente: lo que se lee en directo del NAS (Mantenimiento, Archivos, logs) sale sin datos. Para ver un estado concreto, cambia `scripts/demo/seed.ts`.
+`pnpm demo` inventa un mes de historial y no arranca ningún agente: lo que se lee en directo del NAS (Mantenimiento, logs) sale sin datos. Para ver un estado concreto, cambia `scripts/demo/seed.ts`.
 
 Una captura de página entera ocupa mucho contexto. Mira una completa al principio y otra al final; entre medias, recorta con `--only` al bloque que cambia.
 

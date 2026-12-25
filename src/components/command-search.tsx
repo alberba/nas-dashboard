@@ -1,34 +1,111 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
-import { Search } from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
+import {
+  Activity,
+  Bell,
+  Box,
+  House,
+  Play,
+  Search,
+  Settings2,
+  Wrench,
+} from "lucide-react";
+import {
+  applications,
+  serviceStatus,
+  type Application,
+  type ServiceStatus,
+} from "@/lib/apps";
 import type { Container } from "@/lib/types";
 import type { HostCommand } from "@/lib/host-command-contract";
 import { useHostScope } from "./host-context";
 import { sendHostCommand } from "@/lib/host-command-client";
 import { requiresVerificationForCommand } from "@/lib/sensitive-actions";
 import { useSensitiveAction } from "./sensitive-action/sensitive-action";
+import { StatusDot } from "./ui";
 import { commandConsequence, commandLabels } from "./views/maintenance-extras";
+import type { View } from "./views/routes";
 import styles from "./command-search.module.css";
+
 const shortcuts: Record<string, HostCommand> = {
   d: "deploy-now",
   h: "check-health",
   w: "reconnect-apps",
   b: "backup-now",
 };
+const keyOf = (command: HostCommand) =>
+  Object.keys(shortcuts).find((key) => shortcuts[key] === command);
+
+/** What works says nothing: only these states are named. */
+const troubles: Partial<Record<ServiceStatus, string>> = {
+  starting: "Arrancando",
+  unhealthy: "Falla",
+  stopped: "Detenida",
+};
+const pages: { view: View; label: string; icon: ReactNode }[] = [
+  { view: "summary", label: "Inicio", icon: <House /> },
+  { view: "resources", label: "Recursos", icon: <Activity /> },
+  { view: "maintenance", label: "Mantenimiento", icon: <Wrench /> },
+  { view: "alerts", label: "Actividad", icon: <Bell /> },
+  { view: "settings", label: "Ajustes", icon: <Settings2 /> },
+];
+
+/** Accents and case do not matter when searching. */
+const plain = (text: string) =>
+  text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+
+type Item = {
+  id: string;
+  label: string;
+  icon: ReactNode;
+  hint?: ReactNode;
+  disabled?: boolean;
+  href?: string;
+  run?: () => void;
+  command?: HostCommand;
+  data?: Record<`data-${string}`, string>;
+};
+
+/** Ctrl K: the applications, and everything else of the hub by its name. */
 export function CommandSearch({
+  appDomain,
+  connected,
   containers,
   onContainer,
+  onView,
   onNotice,
 }: {
+  appDomain: string;
+  /** Without connection the state of the applications is unknown. */
+  connected: boolean;
   containers: Container[];
   onContainer: (id: string) => void;
+  onView: (view: View) => void;
   onNotice?: (text: string) => void;
 }) {
   const scope = useHostScope();
   const sensitive = useSensitiveAction();
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  const listId = useId();
   const [query, setQuery] = useState("");
+  const [position, setPosition] = useState(0);
+  function open() {
+    setQuery("");
+    setPosition(0);
+    dialog.current?.showModal();
+  }
   function close() {
     dialog.current?.close();
     opener.current?.focus();
@@ -78,10 +155,7 @@ export function CommandSearch({
         if (document.querySelector("dialog[open]") && !dialog.current?.open) return;
         event.preventDefault();
         if (dialog.current?.open) close();
-        else {
-          setQuery("");
-          dialog.current?.showModal();
-        }
+        else open();
         return;
       }
       const target = event.target as HTMLElement;
@@ -111,82 +185,238 @@ export function CommandSearch({
       button?.removeAttribute("data-shortcuts");
     };
   }, []);
-  const commands = (Object.keys(commandLabels) as HostCommand[]).filter(
-    (c) =>
-      commandLabels[c].toLowerCase().includes(query.toLowerCase()) &&
-      (scope.host?.role === "instance" ||
-        !["backup-now", "reconnect-apps"].includes(c)),
-  );
+
+  const apps = applications.map((app) => {
+    const status = serviceStatus(app, connected ? containers : undefined);
+    return {
+      app,
+      status,
+      trouble: troubles[status],
+      href: `https://${app.host}.${appDomain}`,
+    };
+  });
+  const commands: Item[] = (Object.keys(commandLabels) as HostCommand[])
+    .filter(
+      (command) =>
+        scope.host?.role === "instance" ||
+        !["backup-now", "reconnect-apps"].includes(command),
+    )
+    .map((command) => ({
+      id: command,
+      label: commandLabels[command],
+      icon: <Play />,
+      hint: keyOf(command) && <kbd>{keyOf(command)!.toUpperCase()}</kbd>,
+      disabled: !scope.canMutate,
+      command,
+      data: { "data-command-option": command },
+    }));
+  const everything: Item[] = [
+    ...apps.map(({ app, href, trouble }) => ({
+      id: `app-${app.host}`,
+      label: app.name,
+      icon: <Letter app={app} className={styles.letter} />,
+      hint: trouble ? (
+        <small className="peach">
+          <StatusDot tone="peach" />
+          {trouble}
+        </small>
+      ) : (
+        <small>Abrir</small>
+      ),
+      href,
+    })),
+    ...pages.map(({ view, label, icon }) => ({
+      id: `view-${view}`,
+      label,
+      icon,
+      hint: <small>Página</small>,
+      run: () => {
+        close();
+        onView(view);
+      },
+      data: { "data-search-view": view } as const,
+    })),
+    ...commands.map((item) => ({ ...item, hint: <small>Acción</small> })),
+    ...containers.map(({ id, name }) => ({
+      id: `container-${id}`,
+      label: name,
+      icon: <Box />,
+      hint: <small>Contenedor</small>,
+      run: () => {
+        close();
+        onContainer(id);
+      },
+      data: { "data-search-container": id } as const,
+    })),
+  ];
+  const wanted = plain(query);
+  const searching = wanted !== "";
+  const items = searching
+    ? everything.filter(
+        ({ id, label, data }) =>
+          plain(label).includes(wanted) ||
+          // An action also answers to the name it has in the logs.
+          (data?.["data-command-option"] !== undefined && id.includes(wanted)),
+      )
+    : // At rest, only the actions with a shortcut; the rest, by its name.
+      commands.filter((item) => item.hint);
+  const active = searching ? Math.min(position, items.length - 1) : -1;
+  const optionId = (index: number) => `${listId}-${index}`;
+
+  function onKeyDown(event: ReactKeyboardEvent) {
+    if (!searching || event.nativeEvent.isComposing) return;
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (step) {
+      event.preventDefault();
+      const next = Math.max(0, Math.min(items.length - 1, active + step));
+      setPosition(next);
+      document.getElementById(optionId(next))?.scrollIntoView({ block: "nearest" });
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      document.getElementById(optionId(active))?.click();
+    }
+  }
   return (
     <>
       <button
         ref={opener}
         className="search-button"
-        aria-label="Buscar o ejecutar"
+        aria-label="Buscar o abrir"
         aria-keyshortcuts="Control+K Meta+K"
         data-search-toggle=""
-        onClick={() => {
-          setQuery("");
-          dialog.current?.showModal();
-        }}
+        onClick={open}
       >
         <Search />
-        <span>Buscar o ejecutar</span>
+        <span>Buscar o abrir</span>
         <kbd>Ctrl K</kbd>
       </button>
       <dialog
         ref={dialog}
         className={styles.dialog}
-        aria-label="Buscar contenedores y acciones"
-        onCancel={() => opener.current?.focus()}
+        aria-label="Buscar o abrir"
+        data-search=""
+        onClose={() => opener.current?.focus()}
+        onClick={(event) => {
+          if (event.target === dialog.current) close();
+        }}
       >
-        <div className={styles.body}>
-          <label>
-            Buscar
+        <div>
+          <div className={styles.field}>
+            <Search aria-hidden="true" />
             <input
               autoFocus
-              className={styles.input}
+              role="combobox"
+              aria-label="Buscar"
+              aria-expanded={searching}
+              aria-controls={listId}
+              aria-autocomplete="list"
+              aria-activedescendant={active >= 0 ? optionId(active) : undefined}
+              autoComplete="off"
+              placeholder="Buscar o abrir"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setPosition(0);
+              }}
+              onKeyDown={onKeyDown}
             />
-          </label>
-          <ul className={styles.list}>
-            {containers
-              .filter((c) => c.name.toLowerCase().includes(query.toLowerCase()))
-              .map((c) => (
-                <li key={c.id}>
-                  <button
-                    className={styles.button}
-                    data-search-container={c.id}
-                    onClick={() => {
-                      close();
-                      onContainer(c.id);
-                    }}
+            <button className={styles.escape} aria-label="Cerrar" onClick={close}>
+              <kbd>Esc</kbd>
+            </button>
+          </div>
+          {!searching && (
+            <ul className={styles.tiles} aria-label="Aplicaciones">
+              {apps.map(({ app, status, trouble, href }) => (
+                <li key={app.host} data-app={app.host} data-service={status}>
+                  <a
+                    href={href}
+                    title={app.description}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={close}
                   >
-                    {c.name}
-                  </button>
+                    <Letter app={app} className={styles.mark} />
+                    <span className={styles.tileName}>{app.name}</span>
+                    {trouble && (
+                      <>
+                        <StatusDot tone="peach" />
+                        <span className="sr-only">{trouble}</span>
+                      </>
+                    )}
+                  </a>
                 </li>
               ))}
-            {commands.map((c) => (
-              <li key={c}>
-                <button
-                  className={styles.button}
-                  data-search-command={c}
-                  data-command-option={c}
-                  disabled={!scope.canMutate}
-                  onClick={() => runRef.current(c)}
-                >
-                  {commandLabels[c]}
-                </button>
-              </li>
-            ))}
+            </ul>
+          )}
+          <ul
+            id={listId}
+            className={styles.list}
+            aria-label={searching ? "Resultados" : "Acciones"}
+            role={searching ? "listbox" : undefined}
+            data-results={searching ? items.length : undefined}
+          >
+            {items.map(({ id, label, icon, hint, disabled, href, run, command, data }, i) => {
+              const option = {
+                ...data,
+                id: optionId(i),
+                className: styles.row,
+                "data-active": i === active || undefined,
+                ...(searching
+                  ? { role: "option", "aria-selected": i === active }
+                  : {}),
+                onPointerMove: () => searching && setPosition(i),
+              };
+              const content = (
+                <>
+                  {icon}
+                  <span className={styles.label}>{label}</span>
+                  {hint}
+                </>
+              );
+              return (
+                <li key={id} role={searching ? "presentation" : undefined}>
+                  {href ? (
+                    <a
+                      {...option}
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={close}
+                    >
+                      {content}
+                    </a>
+                  ) : (
+                    <button
+                      {...option}
+                      disabled={disabled}
+                      onClick={() =>
+                        command ? runRef.current(command) : run?.()
+                      }
+                    >
+                      {content}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
-          <button className={styles.button} onClick={close}>
-            Cerrar
-          </button>
+          {searching && items.length === 0 && (
+            <p className={styles.none} role="status">
+              Nada con «{query.trim()}»
+            </p>
+          )}
         </div>
       </dialog>
       {sensitive.dialog}
     </>
+  );
+}
+
+function Letter({ app, className }: { app: Application; className: string }) {
+  return (
+    <span className={`${className} ${app.tone}`} aria-hidden="true">
+      {app.letter}
+    </span>
   );
 }

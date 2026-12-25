@@ -296,7 +296,7 @@ function ResourceCard({
       data-outside={isOutside(value, bands[shown] ?? null)}
     >
       <h2 className={styles.name}>
-        <button type="button" onClick={() => navigate("resources", id)}>
+        <button type="button" onClick={() => navigate("resources", { measure: id })}>
           {name}
           <ChevronRight className={styles.chevron} aria-hidden="true" />
         </button>

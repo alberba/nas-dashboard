@@ -1,6 +1,6 @@
 import type { Alert, Container } from "@/lib/types";
 import type { MaintenanceContainers } from "@/lib/maintenance";
-import type { View } from "../views/routes";
+import type { Place, View } from "../views/routes";
 
 const CONTAINER_PREFIX = "container:";
 const DAY_MS = 24 * 60 * 60_000;
@@ -20,26 +20,33 @@ export type AlertIcon =
   | "other";
 
 /** Where each audited incident key is explained, and the icon it gets. */
-const conditions: Record<string, { icon: AlertIcon; view: View }> = {
+type Target = { icon: AlertIcon; view: View; place?: Place };
+const conditions: Record<string, Target> = {
   connection: { icon: "host", view: "alerts" },
-  cpu: { icon: "resource", view: "resources" },
-  memory: { icon: "resource", view: "resources" },
-  temperature: { icon: "resource", view: "resources" },
-  disk: { icon: "disk", view: "files" },
-  "disk-health": { icon: "disk", view: "maintenance" },
-  "disk-pending-increase": { icon: "disk", view: "maintenance" },
-  "release-retained": { icon: "release", view: "maintenance" },
-  "deploy-failed": { icon: "release", view: "maintenance" },
+  cpu: { icon: "resource", view: "resources", place: { measure: "cpu" } },
+  memory: { icon: "resource", view: "resources", place: { measure: "memory" } },
+  temperature: { icon: "resource", view: "resources", place: { measure: "cpu" } },
+  disk: { icon: "disk", view: "resources" },
+  "disk-health": { icon: "disk", view: "resources" },
+  "disk-pending-increase": { icon: "disk", view: "resources" },
+  raid: { icon: "disk", view: "resources" },
+  "release-retained": {
+    icon: "release",
+    view: "maintenance",
+    place: { tab: "deployments" },
+  },
+  "deploy-failed": {
+    icon: "release",
+    view: "maintenance",
+    place: { tab: "deployments" },
+  },
   "backup-failed": { icon: "backup", view: "maintenance" },
   "reboot-pending": { icon: "restart", view: "maintenance" },
   "stack-unit-failed": { icon: "other", view: "maintenance" },
   "helper-cleanup": { icon: "other", view: "maintenance" },
 };
 
-export function alertTarget(alert: Pick<Alert, "key">): {
-  icon: AlertIcon;
-  view: View;
-} {
+export function alertTarget(alert: Pick<Alert, "key">): Target {
   if (alert.key.startsWith(CONTAINER_PREFIX))
     return { icon: "container", view: "maintenance" };
   // External notices have free keys; Avisos is the only view that shows them.

@@ -33,7 +33,7 @@ export function Storage({
                 className={styles.volume}
                 data-volume={disk.name}
                 data-level={level}
-                onClick={() => navigate("files")}
+                onClick={() => navigate("resources")}
               >
                 <span className={styles.name}>{disk.name}</span>
                 <strong

@@ -2,8 +2,6 @@ export const views = [
   "summary",
   "resources",
   "maintenance",
-  "files",
-  "apps",
   "settings",
   "alerts",
 ] as const;
@@ -27,9 +25,16 @@ export type Route = {
   /** Measure chosen in Recursos; CPU when missing. */
   measure?: MeasureId;
 };
-export type Navigate = (view: View, measure?: MeasureId) => void;
+/** Where in a view to land: the measure of Recursos or the tab of Mantenimiento. */
+export type Place = Pick<Route, "measure"> & { tab?: MaintenanceTab };
+export type Navigate = (view: View, place?: Place) => void;
 
-const aliases: Record<string, View> = { containers: "maintenance" };
+/** Views of older links, kept so that a bookmark or a notice still opens. */
+const aliases: Record<string, View> = {
+  containers: "maintenance",
+  files: "resources",
+  apps: "summary",
+};
 /** Same shape as the server's host identifiers (`src/lib/hosts.ts`). */
 const hostIdPattern = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const incidentIdPattern = /^[1-9]\d{0,9}$/;
@@ -48,7 +53,7 @@ export function readRoute(search: string): Route {
   const params = new URLSearchParams(search);
   const requested = params.get("view") ?? "summary";
   const view =
-    aliases[requested] ??
+    (Object.hasOwn(aliases, requested) ? aliases[requested] : undefined) ??
     (views.includes(requested as View) ? (requested as View) : "summary");
   const tab = params.get("tab");
   const host = params.get("host");

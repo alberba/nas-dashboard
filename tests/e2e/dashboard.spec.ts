@@ -46,13 +46,10 @@ test("login, navigation, origin checks and mobile layout", async ({ page }) => {
     data: { id: "3f9bde9b-a17f-40d3-85d7-5b6b0ca0d2c6", visible: true },
   });
   expect(forbidden.status()).toBe(403);
-  await page.getByRole("button", { name: "Aplicaciones", exact: true }).click();
-  await expect(page.locator('[data-view="apps"]')).toBeVisible();
-  await expect(page.getByRole("link", { name: /Jellyfin/ })).toHaveAttribute(
-    "href",
-    /https:\/\/jellyfin\./,
-  );
-  await page.getByRole("button", { name: "Ajustes", exact: true }).click();
+  await expect(page.locator("[data-nav]")).toHaveCount(3);
+  const profile = page.getByRole("button", { name: /^Ajustes/ });
+  await profile.click();
+  await expect(profile).toHaveAttribute("aria-current", "page");
   await expect(page.locator('[data-view="settings"]')).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(
@@ -108,7 +105,7 @@ test("registers a passkey and signs in with it", async ({ page }) => {
   await page.getByLabel("Contraseña", { exact: true }).fill(password);
   await submitLogin(page);
   await expect(page.locator('[data-view="summary"]')).toBeVisible();
-  await page.getByRole("button", { name: "Ajustes", exact: true }).click();
+  await page.getByRole("button", { name: /^Ajustes/ }).click();
   await page.getByRole("button", { name: "Añadir", exact: true }).click();
   await expect(page.locator(".notice.success")).toBeVisible();
   await page

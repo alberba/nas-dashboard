@@ -1,7 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
 import { useMaintenanceSnapshot } from "./use-maintenance-snapshot";
-import type { TodayEvents } from "@/lib/events";
 import type {
   HostCommand,
   HostCommandResult,
@@ -14,7 +13,6 @@ import { requiresVerificationForCommand } from "@/lib/sensitive-actions";
 import { useHostScope } from "../host-context";
 import { useSensitiveAction } from "../sensitive-action/sensitive-action";
 import { Disclosure, Panel, StatusDot, hasDot } from "../ui";
-import { useHostRead } from "./use-host-read";
 import styles from "./maintenance-extra.module.css";
 export const commandLabels: Record<HostCommand, string> = {
   "deploy-now": "Desplegar ahora",
@@ -26,16 +24,17 @@ export const commandLabels: Record<HostCommand, string> = {
   "check-health": "Comprobar salud",
   "reconnect-apps": "Reconectar apps",
 };
-/** Everyday actions only. The rarer unit commands stay in the Ctrl K search. */
+/**
+ * Everyday actions only. Deploying lives in Actualizaciones and the rarer unit
+ * commands stay in the Ctrl K search.
+ */
 const statusCommands: HostCommand[] = [
-  "deploy-now",
   "check-health",
   "reconnect-apps",
   "backup-now",
   "clean-images",
 ];
 const commandShortcuts: Partial<Record<HostCommand, string>> = {
-  "deploy-now": "D",
   "check-health": "H",
   "reconnect-apps": "W",
   "backup-now": "B",
@@ -278,69 +277,6 @@ export function DisksPanel({ raid = [] }: { raid?: RaidArray[] }) {
               </Disclosure>
             );
           })
-        )}
-      </div>
-    </Panel>
-  );
-}
-export function EventsPanel() {
-  const { data, error } = useHostRead<TodayEvents>("/api/events");
-  const labels = {
-    deploy: "Despliegue",
-    health: "Salud",
-    retention: "Release retenida",
-    backup: "Copia",
-    security: "Seguridad",
-  };
-  return (
-    <Panel title="Eventos de hoy" id="today-events">
-      <div data-events="">
-        {error && (
-          <p className={styles.line} role="status">
-            {error}
-          </p>
-        )}
-        {data?.degraded.length ? (
-          <p className={styles.line}>Registro parcial</p>
-        ) : null}
-        <ul className={styles.list}>
-          {data?.events.map((e) => (
-            <li
-              key={e.id}
-              className={styles.event}
-              data-event={e.kind}
-              data-state={e.status}
-            >
-              <time>
-                {new Date(e.at).toLocaleTimeString("es", {
-                  timeZone: "Europe/Madrid",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-              </time>
-              <span
-                className={
-                  e.status === "failed"
-                    ? "loss"
-                    : e.status === "ok"
-                      ? undefined
-                      : "peach"
-                }
-              >
-                {labels[e.kind]}
-                {e.kind === "health" && e.status === "ok" ? " correcta" : ""}
-                {e.release && e.release !== "—" ? ` ${e.release}` : ""}
-                {e.status === "failed"
-                  ? " · falló"
-                  : e.status === "pending"
-                    ? " · pendiente"
-                    : ""}
-              </span>
-            </li>
-          ))}
-        </ul>
-        {data && !data.events.length && (
-          <p className={styles.line}>Ninguno</p>
         )}
       </div>
     </Panel>

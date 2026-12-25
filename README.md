@@ -9,9 +9,9 @@ Dashboard personal para supervisar y administrar un NAS desde otro servidor. Int
 - Recogida cada 5 segundos con alguna pestaña visible y cada 30 segundos en segundo plano; historial de 30 días.
 - Cuenta personal con Better Auth: correo/contraseña y passkeys. Registro público cerrado después del alta inicial.
 - Inicio, parada y reinicio de contenedores; enlace a la página de cada servicio, versión de su imagen y actualización con aviso previo; reinicio del NAS con confirmación explícita.
-- Explorador limitado a dos carpetas: renombrar, mover, enviar a papelera, restaurar y vaciar. Caducidad de 7 días.
+- Aviso crítico si el RAID pierde un disco.
 - Avisos internos y Web Push al móvil, con notificación de recuperación y umbrales editables.
-- Accesos a servicios y registro de las acciones realizadas.
+- Buscador para abrir aplicaciones, páginas y contenedores o lanzar acciones, y registro de lo que ha pasado por días.
 
 ## Stack
 
@@ -232,7 +232,9 @@ Las claves VAPID se generan con la configuración inicial. La PWA no almacena p�
 
 ## Archivos y operaciones
 
-La papelera se guarda dentro de cada raíz autorizada, en `.hub-trash`, para evitar transferir archivos entre servidores. Su contenido sigue ocupando espacio. El agente elimina los elementos caducados cada hora y al arrancar. Nunca sobrescribe un destino al mover o restaurar, y bloquea rutas absolutas, escapes con `..` y enlaces simbólicos. El agente del Servidor de apps se configura con `FILES_ENABLED=false`: Mantenimiento muestra sus contenedores y recursos, pero Archivos sigue usando el NAS.
+El hub no tiene página de archivos: se usa Filebrowser. El agente conserva las rutas de archivos y de papelera, limitadas a las carpetas autorizadas.
+
+La papelera se guarda dentro de cada raíz autorizada, en `.hub-trash`, para evitar transferir archivos entre servidores. Su contenido sigue ocupando espacio. El agente elimina los elementos caducados cada hora y al arrancar. Nunca sobrescribe un destino al mover o restaurar, y bloquea rutas absolutas, escapes con `..` y enlaces simbólicos. El agente del Servidor de apps se configura con `FILES_ENABLED=false`: sus contenedores y recursos se ven igual.
 
 Los movimientos se realizan dentro de la raíz seleccionada. No se permiten transferencias entre las dos raíces, subidas ni comandos arbitrarios. NPM, Tailscale y los agentes están protegidos frente a paradas desde la interfaz. Añade nombres de contenedores a `PROTECTED_CONTAINERS` si quieres bloquear otros servicios.
 

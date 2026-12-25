@@ -1,8 +1,4 @@
-import type { ComponentProps } from "react";
-import {
-  useMaintenanceSnapshot,
-  MaintenanceSnapshotProvider,
-} from "./use-maintenance-snapshot";
+import { useMaintenanceSnapshot } from "./use-maintenance-snapshot";
 import { Fragment, useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -24,7 +20,7 @@ import {
   type ContainerHealth,
 } from "@/lib/containers";
 import type { Container, ContainerWatchPending, Metrics } from "@/lib/types";
-import type { ActionRequest } from "../file-browser";
+import type { ActionRequest } from "../action-request";
 import { useHostScope } from "../host-context";
 import {
   useSensitiveAction,
@@ -34,8 +30,6 @@ import { FilterChips, Panel, RowHint, StatusDot, type Tone } from "../ui";
 import { MaintenanceSnapshotStatus } from "./maintenance-status";
 import {
   HostCommands,
-  DisksPanel,
-  EventsPanel,
 } from "./maintenance-extras";
 import {
   RemoveContainerButton,
@@ -89,16 +83,7 @@ function emptySectionMessage(
     : "Ningún contenedor detenido en este filtro";
 }
 
-export function MaintenanceStatus(
-  props: ComponentProps<typeof MaintenanceContent>,
-) {
-  return (
-    <MaintenanceSnapshotProvider>
-      <MaintenanceContent {...props} />
-    </MaintenanceSnapshotProvider>
-  );
-}
-function MaintenanceContent({
+export function MaintenanceStatus({
   metrics,
   expected,
   watchPending = [],
@@ -293,8 +278,6 @@ function MaintenanceContent({
               Reiniciar NAS
             </button>
           </HostCommands>
-          <EventsPanel />
-          <DisksPanel />
         </div>
       </div>
       {sensitive.dialog}

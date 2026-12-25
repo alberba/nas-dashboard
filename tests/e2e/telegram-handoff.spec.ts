@@ -234,7 +234,7 @@ test("HANDOFF-02 stays idle and calls nothing when the URL has no fragment", asy
 
   await page.goto(`/?view=alerts&host=${host}`);
   await expect(page.locator('[data-view="alerts"]')).toBeVisible();
-  await expect(page.locator("[data-digest-panel]")).toBeVisible();
+  await expect(page.locator("[data-timeline]")).toBeVisible();
 
   await expect(panel(page)).toHaveCount(0);
   expect(inspected).toHaveLength(0);
@@ -452,7 +452,7 @@ test("HANDOFF-11 ignores a malformed fragment and leaves Avisos working", async 
   await page.goto(`/?view=alerts&host=${host}#intent=${"A".repeat(40)}`);
 
   await expect(page.locator('[data-view="alerts"]')).toBeVisible();
-  await expect(page.locator("[data-digest-panel]")).toBeVisible();
+  await expect(page.locator("[data-timeline]")).toBeVisible();
   await expect(panel(page)).toHaveCount(0);
   expect(await stored(page)).toBeNull();
   expect(inspected).toHaveLength(0);

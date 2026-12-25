@@ -34,7 +34,6 @@ function container(overrides: Partial<Container> = {}): Container {
 const apps: Application[] = [
   {
     name: "Jellyfin",
-    category: "Tu biblioteca",
     host: "jellyfin",
     container: "jellyfin",
     description: "",
@@ -43,7 +42,6 @@ const apps: Application[] = [
   },
   {
     name: "Peticiones",
-    category: "Tu biblioteca",
     host: "request",
     container: "seerr",
     description: "",

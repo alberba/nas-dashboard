@@ -4,7 +4,6 @@ import styles from "./overview.module.css";
 import { ResourceExplorer } from "./resource-explorer";
 import { VolumesPanel } from "./resource-panels";
 import type { MeasureId } from "./routes";
-import { MaintenanceSnapshotProvider } from "./use-maintenance-snapshot";
 
 /** Recursos: how the host is going, who uses it and how its storage is. */
 export function ResourcesView({
@@ -37,9 +36,7 @@ export function ResourcesView({
           <VolumesPanel metrics={metrics} settings={data.settings} />
         </div>
         <div className="side-column">
-          <MaintenanceSnapshotProvider>
-            <DisksPanel raid={metrics.raid} />
-          </MaintenanceSnapshotProvider>
+          <DisksPanel raid={metrics.raid} />
         </div>
       </div>
     </div>

@@ -1,7 +1,7 @@
 "use client";
 import type { Alert, Metrics, Overview } from "@/lib/types";
 import type { HomeOverview } from "@/lib/home-types";
-import type { ActionRequest } from "../file-browser";
+import type { ActionRequest } from "../action-request";
 import { Attention } from "../home/attention";
 import { Availability } from "../home/availability";
 import { ResourceCards } from "../home/resource-cards";
