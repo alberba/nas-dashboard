@@ -535,6 +535,26 @@ test("the resources chart is read with the keyboard, the mouse and a finger", as
   await expect(explorer).toHaveAttribute("data-at", "now");
 });
 
+test("a past reading uses the memory the host had then", async ({ page }) => {
+  await open(page, "/?view=resources&measure=memory", {
+    ...overview,
+    history: history.map((point, i) => ({
+      ...point,
+      memoryTotal: i === 0 ? null : 8 * GB,
+    })),
+  });
+  const explorer = page.locator("[data-explorer]");
+  const total = explorer.locator("[data-memory-total]");
+  await expect(total).toHaveAttribute("data-memory-total", String(16 * GB));
+  await explorer.getByRole("slider").focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(total).toHaveAttribute("data-memory-total", String(8 * GB));
+  // Stored before the hub kept it: the size is not made up.
+  await page.keyboard.press("Home");
+  await expect(explorer).toHaveAttribute("data-at", "0");
+  await expect(total).toHaveCount(0);
+});
+
 for (const connected of [true, false]) {
   test(`the figures of Recursos do not wait for the history (connected: ${connected})`, async ({
     page,

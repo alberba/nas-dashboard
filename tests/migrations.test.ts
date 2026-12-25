@@ -1773,8 +1773,8 @@ describe.skipIf(!baseUrl)("history rollups migration 0010", () => {
       expect(await rollupsPresent(client)).toEqual(rollupTables);
 
       // The tables, their columns, nullability and indexes match the snapshot.
-      const current = snapshot("0011_storage_history");
-      expect(current.prevId).toBe(snapshot("0010_history_rollups").id);
+      const current = snapshot("0014_memory_total_history");
+      expect(current.prevId).toBe(snapshot("0013_jellyfin_library").id);
       for (const table of rollupTables) {
         const expected = current.tables[`public.${table}`];
         expect(expected).toBeDefined();
@@ -2144,5 +2144,30 @@ describe.skipIf(!baseUrl)("Jellyfin library migration 0013", () => {
     );
     await client.query("ROLLBACK");
     expect(await liveColumns(client, "jellyfin_library")).toHaveLength(5);
+  });
+});
+
+describe.skipIf(!baseUrl)("memory total migration 0014", () => {
+  it("rehearses 0014 → rollback → 0014 and keeps the rollup rows", async () => {
+    const context = await createTestDatabase(baseUrl!);
+    const client = new Client({ connectionString: context.url });
+    await client.connect();
+    const total = async () =>
+      (await client.query(`SELECT n, to_jsonb(r)->'memoryTotal' AS total FROM sample_rollups r`)).rows;
+    try {
+      await migrateThrough(client, 14);
+      await client.query(
+        `INSERT INTO sample_rollups ("hostId", bucket, n, "memoryTotal") VALUES ('nas-home', '2026-01-01', 3, 8)`,
+      );
+      expect(await total()).toEqual([{ n: 3, total: 8 }]);
+      await client.query(readFileSync("scripts/rollback/0014_memory_total_history.sql", "utf8"));
+      expect(await liveColumns(client, "sample_rollups")).toHaveLength(17);
+      await migrateThrough(client, 14);
+      expect(await liveColumns(client, "sample_rollups")).toHaveLength(18);
+      expect(await total()).toEqual([{ n: 3, total: null }]);
+    } finally {
+      await client.end();
+      await dropTestDatabase(context);
+    }
   });
 });

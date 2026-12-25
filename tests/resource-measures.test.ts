@@ -43,6 +43,27 @@ describe("condense", () => {
   });
 });
 
+describe("the memory a host had", () => {
+  it("is never an average of before and after an upgrade", () => {
+    const points = condense(
+      pointsEvery(2, 721, () => 10).map((point, i) => ({
+        ...point,
+        memoryTotal: i < 2 ? null : i < 13 ? 8 : 16,
+      })),
+    );
+    // The upgrade falls inside the third group of five.
+    expect(points.slice(0, 4).map((point) => point.memoryTotal)).toEqual([8, 8, 16, 16]);
+  });
+
+  it("is the live one only in the present", () => {
+    const metrics = metricsSnapshot();
+    const history = pointsEvery(1, 3, () => 5).map((point) => ({ ...point, memoryTotal: 8 }));
+    expect(withPresent(history, metrics).map((point) => point.memoryTotal)).toEqual([
+      8, 8, metrics.memory.total,
+    ]);
+  });
+});
+
 describe("withPresent", () => {
   it("ends the history on the live reading and keeps what the host does not report", () => {
     const metrics = { ...metricsSnapshot(), cpu: 42, load: null };
