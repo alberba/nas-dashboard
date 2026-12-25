@@ -64,6 +64,8 @@ export type DispatchResult = {
   kind?: string;
   channel?: string;
   reason?: string;
+  /** The request never left this machine. */
+  unsent?: boolean;
 };
 
 export type DispatcherOptions = {
@@ -584,6 +586,7 @@ async function recordTelegramUnsent(
     kind: job.kind,
     channel: job.channel,
     reason,
+    unsent: true,
   };
 }
 

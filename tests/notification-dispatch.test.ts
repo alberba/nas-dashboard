@@ -3549,6 +3549,25 @@ describe("worker health", () => {
     expect(renewals).toEqual([1, 2, 3, 4]);
   });
 
+  it("goes back to the collection when a request could not leave the machine", async () => {
+    const health = { renew: async () => true } as unknown as WorkerHealthLike;
+    for (const lane of ["dispatch", "digest"]) {
+      const calls = { dispatch: 0, digest: 0 };
+      const run = (name: "dispatch" | "digest") => async () => {
+        calls[name] += 1;
+        return { action: "retry", unsent: name === lane };
+      };
+      await loopModule.drainWorker({
+        health,
+        runDispatch: run("dispatch"),
+        runDigest: run("digest"),
+        stopping: () => false,
+      });
+      // The digest still gets its opportunity in that turn.
+      expect(calls).toEqual({ dispatch: 1, digest: 1 });
+    }
+  });
+
   it("does not extend health when a delivery turn throws", async () => {
     let renewals = 0;
     const healthFake = {

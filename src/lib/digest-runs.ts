@@ -74,6 +74,8 @@ export type DigestTickResult = {
   action: DigestTickAction;
   date?: string;
   reason?: string;
+  /** The request never left this machine. */
+  unsent?: boolean;
 };
 
 export type DigestOptions = {
@@ -795,7 +797,7 @@ async function recordDigestUnsent(
       at.toISOString(),
     ],
   );
-  return { action: "retry", date: run.date, reason };
+  return { action: "retry", date: run.date, reason, unsent: true };
 }
 
 /** Terminal expiry that only the live owner of the claim may record. */
