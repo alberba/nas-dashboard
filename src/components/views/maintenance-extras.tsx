@@ -7,11 +7,13 @@ import type {
   HostCommandResult,
 } from "@/lib/host-command-contract";
 import { sendHostCommand } from "@/lib/host-command-client";
+import { raidFault } from "@/lib/raid";
+import type { RaidArray } from "@/lib/types";
 import { commandResult } from "@/lib/maintenance-ui";
 import { requiresVerificationForCommand } from "@/lib/sensitive-actions";
 import { useHostScope } from "../host-context";
 import { useSensitiveAction } from "../sensitive-action/sensitive-action";
-import { Disclosure, Panel, hasDot } from "../ui";
+import { Disclosure, Panel, StatusDot, hasDot } from "../ui";
 import { useHostRead } from "./use-host-read";
 import styles from "./maintenance-extra.module.css";
 export const commandLabels: Record<HostCommand, string> = {
@@ -199,7 +201,8 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
     </div>
   );
 }
-export function DisksPanel() {
+/** SMART state of each disk. RAID takes a row only while an array fails. */
+export function DisksPanel({ raid = [] }: { raid?: RaidArray[] }) {
   const { snapshot, stale, phase } = useMaintenanceSnapshot();
   const error = stale || phase === "error" ? "Sin actualizar" : "";
   const disks = snapshot?.disks;
@@ -223,6 +226,21 @@ export function DisksPanel() {
             {error}
           </p>
         )}
+        {raid.map((array) => {
+          const fault = raidFault(array);
+          return (
+            fault && (
+              <p
+                key={array.name}
+                className={`${styles.line} ${styles.fault}`}
+                data-raid={array.name}
+              >
+                <StatusDot tone="loss" />
+                RAID {array.name}: {fault}
+              </p>
+            )
+          );
+        })}
         {!disks?.available ? (
           <p className={styles.line}>Sin datos SMART</p>
         ) : (

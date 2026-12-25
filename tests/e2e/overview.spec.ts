@@ -469,77 +469,50 @@ test("the summary fits a phone without scrolling sideways", async ({ page }) => 
   ).toBe(true);
 });
 
-test("resources shows each measure with its described chart and opens the hardware detail", async ({
+test("resources draws the chosen measure, its views and who uses it", async ({
   page,
 }) => {
-  const ranges = await open(page, "/?view=resources");
+  await open(page, "/?view=resources");
   const view = page.locator('[data-view="resources"]');
-  for (const measure of [
-    "cpu",
-    "memory",
-    "network",
-    "io",
-    "load",
-    "latency",
-    "storage",
-  ])
-    await expect(view.locator(`[data-measure="${measure}"]`)).toBeVisible();
-
-  const charts = view.locator("[data-measure] [data-chart]");
-  await expect(charts).toHaveCount(7);
-  const descriptions = new Set<string | null>();
-  for (const chart of await charts.all()) {
-    const image = chart.getByRole("img");
-    await expect(image).toHaveAttribute("aria-label", /\S/);
-    await expect(chart).toHaveAttribute("data-points", String(history.length));
-    descriptions.add(await image.getAttribute("aria-label"));
-  }
-  // Each description is built from its own series, so no two are alike.
-  expect(descriptions.size).toBe(7);
-
-  // The hardware waits closed: each row opens its own detail.
-  const hardware = view.locator("[data-hardware]");
-  await expect(hardware).toHaveCount(6);
-  await expect(view.locator("[data-cpu-breakdown]")).toBeHidden();
-  for (const row of await hardware.all()) await row.locator("summary").click();
-  await expect(view.locator("[data-cpu-core]")).toHaveCount(8);
-  await expect(view.locator("[data-cpu-breakdown]")).toBeVisible();
-  await expect(view.locator('[data-memory="swap"]')).toBeVisible();
-  await expect(view.locator('[data-interface="eth0"]')).toBeVisible();
-  await expect(view.locator('[data-latency="nvme0n1"]')).toBeVisible();
-  await expect(view.locator('[data-raid="md1"]')).toBeVisible();
-  await expect(view.locator("[data-system]")).toBeVisible();
-  await expect(view.locator("[data-container-history]")).toBeVisible();
-  await expect(view.locator("[data-container-filter]")).toBeVisible();
-  await expect(
-    view.locator("[data-container-history] [data-chart]"),
-  ).toHaveCount(2);
-  const dockerCpu = view.locator('[data-chart="containers-cpu"]');
-  await expect(dockerCpu).toBeVisible();
-  await expect(dockerCpu).toHaveAttribute("data-series", "3");
-  await expect(dockerCpu).toHaveAttribute("data-stacked", "true");
-  await expect(view.locator('[data-chart="containers-memory"]')).toBeVisible();
-  await view.locator("[data-container-filter]").fill("jelly");
-  await expect(dockerCpu).toHaveAttribute("data-series", "1");
-  await view.locator("[data-container-filter]").fill("");
-  await expect(dockerCpu).toHaveAttribute("data-series", "3");
-
-
-
-  await range(page, "7d").click();
-  await expect.poll(() => ranges.at(-1)).toBe("7d");
-
-  await expect(view.locator('[data-sensor="CPU"]')).toHaveAttribute(
+  const explorer = view.locator("[data-explorer]");
+  await expect(explorer).toHaveAttribute("data-explorer", "cpu");
+  await expect(view.locator("[data-measure]")).toHaveCount(4);
+  const chart = view.getByRole("slider");
+  await expect(chart).toHaveAttribute("data-points", String(history.length));
+  // The sensor is over its threshold.
+  await expect(view.locator("[data-temperature]")).toHaveAttribute(
     "data-level",
     "high",
   );
-  await expect(view.locator('[data-sensor="Disco 1"]')).toHaveAttribute(
-    "data-level",
-    "normal",
+
+  // qbittorrent weighs more than jellyfin on CPU; the stopped one has no row.
+  const who = view.locator("[data-who]");
+  await expect(who.locator('[data-container="qbittorrent"]')).toHaveAttribute(
+    "data-place",
+    "0",
   );
-  await expect(
-    view.locator('[data-measure="io"] [data-measure-series]'),
-  ).toHaveCount(2);
+  await expect(who.locator('[data-container="tdarr"]')).toHaveCount(0);
+  await expect(who).toHaveAttribute("data-who", "5");
+  await who.locator("button[aria-expanded]").click();
+  await expect(who).toHaveAttribute("data-who", "6");
+  const jellyfin = who.locator('[data-container="jellyfin"] button');
+  await jellyfin.click();
+  await expect(jellyfin).toHaveAttribute("aria-pressed", "true");
+  await expect(view.locator('[data-lit="jellyfin"]')).toBeVisible();
+
+  // Disks have no containers behind them, but they have three views.
+  await view.locator('[data-measure="disks"]').click();
+  await expect(explorer).toHaveAttribute("data-explorer", "disks");
+  expect(new URL(page.url()).searchParams.get("measure")).toBe("disks");
+  await expect(view.locator("[data-drives]")).toBeVisible();
+  await expect(view.locator('[data-latency="nvme0n1"]')).toBeVisible();
+  const views = view.getByRole("group", { name: "Qué ver" }).getByRole("button");
+  await expect(views).toHaveCount(3);
+  await views.nth(1).click();
+  await expect(explorer).toHaveAttribute("data-lens", "wait");
+  await page.reload();
+  await expect(explorer).toHaveAttribute("data-explorer", "disks");
+
   await expect(view.locator('[data-volume="Biblioteca"]')).toHaveAttribute(
     "data-level",
     "high",
@@ -547,7 +520,63 @@ test("resources shows each measure with its described chart and opens the hardwa
   await expect(
     view.locator('[data-volume="Datos"]').getByRole("meter"),
   ).toHaveAttribute("aria-valuenow", "25");
+  await expect(view.locator("[data-smart-disks]")).toBeVisible();
+  await expect(view.locator("[data-raid]")).toHaveCount(0);
+});
 
+test("the resources chart is read with the keyboard, the mouse and a finger", async ({
+  page,
+}) => {
+  await open(page, "/?view=resources");
+  const explorer = page.locator("[data-explorer]");
+  const chart = explorer.getByRole("slider");
+  const last = history.length - 1;
+  await expect(explorer).toHaveAttribute("data-at", "now");
+  await chart.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(explorer).toHaveAttribute("data-at", String(last - 1));
+  await page.keyboard.press("Home");
+  await expect(chart).toHaveAttribute("aria-valuenow", "0");
+  await page.keyboard.press("Escape");
+  await expect(explorer).toHaveAttribute("data-at", "now");
+
+  const box = (await chart.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + 60);
+  await expect(explorer).not.toHaveAttribute("data-at", "now");
+  await page.mouse.move(box.x, box.y - 200);
+  await expect(explorer).toHaveAttribute("data-at", "now");
+
+  // After a tap the reading stays until the next touch elsewhere.
+  const touch = { pointerType: "touch", bubbles: true, clientX: box.x + box.width / 3, clientY: box.y + 60 };
+  await chart.dispatchEvent("pointerdown", touch);
+  await chart.dispatchEvent("pointerleave", touch);
+  await expect(explorer).not.toHaveAttribute("data-at", "now");
+  await page.locator("h1").dispatchEvent("pointerdown", touch);
+  await expect(explorer).toHaveAttribute("data-at", "now");
+});
+
+test("resources names the array that lost a disk", async ({ page }) => {
+  await open(page, "/?view=resources", {
+    ...overview,
+    latest: {
+      ...overview.latest,
+      raid: [
+        { ...overview.latest.raid[0] },
+        { ...overview.latest.raid[1], degraded: 1 },
+      ],
+    },
+  });
+  await expect(page.locator("[data-raid]")).toHaveCount(1);
+  await expect(page.locator('[data-raid="md2"]')).toBeVisible();
+});
+
+test("Inicio opens Recursos on the measure of the card", async ({ page }) => {
+  await open(page);
+  await page.locator('[data-resource="memory"] h2 button').click();
+  await expect(page.locator("[data-explorer]")).toHaveAttribute(
+    "data-explorer",
+    "memory",
+  );
 });
 
 test("on a phone the period picker has equal columns and the tables become compact rows", async ({

@@ -1722,3 +1722,27 @@ details[open] > summary > svg:last-child {
     transition: rotate 150ms ease-out;
   }
 }
+
+/* The period shares the line of the title and drops to its own when it does not fit. */
+.topbar-range {
+  margin-inline-start: 0.75rem;
+}
+@container (inline-size <= 70rem) {
+  .topbar-range {
+    order: 1;
+    flex-basis: 100%;
+    margin: 0.25rem 0 0;
+  }
+  .topbar:has(.topbar-range) {
+    margin-block-end: 1rem;
+  }
+}
+@container (inline-size <= 36rem) {
+  /* Segmented controls take the whole width in equal columns. */
+  .topbar-range > .segmented {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    inline-size: 100%;
+  }
+}

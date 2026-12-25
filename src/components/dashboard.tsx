@@ -45,6 +45,7 @@ import {
   type Route,
   type View,
 } from "./views/routes";
+import { Range } from "./views/shared";
 import { SummaryView } from "./views/summary";
 
 const navigation: { id: View; label: string; icon: typeof Activity }[] = [
@@ -78,9 +79,12 @@ export function Dashboard({ name }: { name: string }) {
   const { view } = route;
   /** Host the visible data belongs to; null is the hub's primary host. */
   const scope = view === "maintenance" ? (route.host ?? null) : null;
-  const [range, setRange] = useState("1h");
+  const [period, setPeriod] = useState("24h");
+  /** Only Recursos draws the history; elsewhere the cheapest period will do. */
+  const range = view === "resources" ? period : "1h";
   const [snapshot, setSnapshot] = useState<{
     scope: string | null;
+    range: string;
     data: Overview;
   } | null>(null);
   /** Point lookup for a linked episode outside the 100 recent. */
@@ -200,7 +204,7 @@ export function Dashboard({ name }: { name: string }) {
           return;
         }
         if (!response.ok) throw new Error(result.error);
-        setSnapshot({ scope, data: result });
+        setSnapshot({ scope, range, data: result });
         if (Array.isArray(result.alerts))
           refreshPresentNotifications(result.alerts);
         if (Array.isArray(result.hosts))
@@ -685,6 +689,9 @@ export function Dashboard({ name }: { name: string }) {
                   Sin conexión
                 </span>
               )}
+              {view === "resources" && (
+                <Range value={period} set={setPeriod} />
+              )}
               <div className="topbar-tools">
                 <CommandSearch
                   containers={metrics?.containers ?? []}
@@ -775,7 +782,9 @@ export function Dashboard({ name }: { name: string }) {
                   onIncident={runIncidentAction}
                   // Inicio is always about the primary host, never the last one
                   // chosen in Mantenimiento.
-                  navigate={(next) => go({ view: next, tab: "status" })}
+                  navigate={(next, measure) =>
+                    go({ view: next, tab: "status", measure })
+                  }
                 />
               )}
               {metrics && data && view === "resources" && (
@@ -783,7 +792,9 @@ export function Dashboard({ name }: { name: string }) {
                   data={data}
                   metrics={metrics}
                   range={range}
-                  setRange={setRange}
+                  loading={snapshot?.range !== range}
+                  measure={route.measure ?? "cpu"}
+                  onMeasure={(measure) => go({ ...route, measure }, false)}
                 />
               )}
               {metrics &&

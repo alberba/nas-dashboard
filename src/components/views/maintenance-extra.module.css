@@ -11,6 +11,14 @@
   color: var(--muted);
   font-size: 0.8125rem;
 }
+.line.fault {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--loss);
+  font-size: 0.875rem;
+  font-weight: 650;
+}
 .containerTable {
   min-inline-size: 32rem;
 }

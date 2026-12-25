@@ -9,6 +9,9 @@ export const views = [
 ] as const;
 export type View = (typeof views)[number];
 export const maintenanceTabs = ["status", "deployments"] as const;
+export const measureIds = ["cpu", "memory", "network", "disks"] as const;
+/** What Recursos draws large. */
+export type MeasureId = (typeof measureIds)[number];
 export type MaintenanceTab = (typeof maintenanceTabs)[number];
 /**
  * `host` is the host chosen in Mantenimiento. It is kept while the Operador
@@ -21,8 +24,10 @@ export type Route = {
   host?: string;
   /** Episode selected in Avisos, when the link points at one. */
   incident?: number;
+  /** Measure chosen in Recursos; CPU when missing. */
+  measure?: MeasureId;
 };
-export type Navigate = (view: View) => void;
+export type Navigate = (view: View, measure?: MeasureId) => void;
 
 const aliases: Record<string, View> = { containers: "maintenance" };
 /** Same shape as the server's host identifiers (`src/lib/hosts.ts`). */
@@ -47,6 +52,7 @@ export function readRoute(search: string): Route {
     (views.includes(requested as View) ? (requested as View) : "summary");
   const tab = params.get("tab");
   const host = params.get("host");
+  const measure = params.get("measure");
   const incident = params.get("incident");
   const parsedIncident = incident ? incidentIdFrom(incident) : null;
   return {
@@ -56,11 +62,16 @@ export function readRoute(search: string): Route {
       : "status",
     ...(host && hostIdPattern.test(host) ? { host } : {}),
     ...(parsedIncident !== null ? { incident: parsedIncident } : {}),
+    ...(measureIds.includes(measure as MeasureId)
+      ? { measure: measure as MeasureId }
+      : {}),
   };
 }
 
-export function routeHref({ view, tab, host, incident }: Route) {
+export function routeHref({ view, tab, host, incident, measure }: Route) {
   if (view === "summary") return "/";
+  if (view === "resources")
+    return `/?view=resources${measure ? `&measure=${measure}` : ""}`;
   if (view === "maintenance")
     return `/?view=maintenance&tab=${tab}${host ? `&host=${encodeURIComponent(host)}` : ""}`;
   if (view === "alerts") {
