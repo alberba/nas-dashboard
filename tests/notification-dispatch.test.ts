@@ -782,6 +782,97 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
     }
   });
 
+  it("keeps retrying a closing edit that never left the machine", async () => {
+    await openCritical();
+    let online = true;
+    const provider = fakeProvider(() =>
+      online ? json({ ok: true, result: { message_id: 77 } }) : unreachable(),
+    );
+    const owner = await lockOwner();
+    const tick = (at: number) =>
+      dispatch.runDispatchOnce({
+        client: owner,
+        config,
+        now: () => at,
+        fetchImpl: provider.transport,
+      });
+    try {
+      expect((await tick(START + 1_000)).action).toBe("sent");
+      await store.recordIncidentObservation({
+        hostId: "nas-home",
+        key: "connection",
+        failing: false,
+        now: START + 2_000,
+      });
+
+      online = false;
+      const failures = dispatch.MAX_CONFIRMED_ATTEMPTS + 2;
+      let at = START;
+      for (let index = 0; index < failures; index += 1) {
+        at += 60_000;
+        expect((await tick(at)).action).toBe("retry");
+        // It waits before the next request instead of repeating it hot.
+        expect((await tick(at + 1_000)).action).toBe("idle");
+      }
+
+      online = true;
+      expect((await tick(at + 60_000)).action).toBe("edited");
+      expect(provider.calls).toHaveLength(failures + 2);
+      const [edit] = await db
+        .select()
+        .from(tables.notificationOutbox)
+        .where(eq(tables.notificationOutbox.kind, "incident-edit"));
+      expect(edit).toMatchObject({ status: "sent", attempts: 1 });
+    } finally {
+      await safeEnd(owner);
+    }
+  });
+
+  it.each(["retried opening", "exhausted opening", "edit"])(
+    "counts the pause of a 429 from its reception for a slow %s",
+    async (delivery) => {
+      await openCritical();
+      let clock = START + 1_000;
+      const owner = await lockOwner();
+      const tick = (transport: TelegramTransport) =>
+        dispatch.runDispatchOnce({
+          client: owner,
+          config,
+          now: () => clock,
+          fetchImpl: transport,
+          maxAttempts: delivery === "exhausted opening" ? 1 : undefined,
+        });
+      try {
+        if (delivery === "edit") {
+          await tick(fakeProvider().transport);
+          await store.recordIncidentObservation({
+            hostId: "nas-home",
+            key: "connection",
+            failing: false,
+            now: clock,
+          });
+        }
+        const limited = fakeProvider(() => {
+          clock += 8_000;
+          return json({ ok: false, parameters: { retry_after: 5 } }, 429);
+        });
+        await tick(limited.transport);
+        expect(limited.calls).toHaveLength(1);
+        const [cooldown] = await db.select().from(tables.telegramCooldown);
+        expect(cooldown.until.getTime()).toBe(clock + 5_000);
+        if (delivery !== "exhausted opening") {
+          const [waiting] = await db
+            .select()
+            .from(tables.notificationOutbox)
+            .where(eq(tables.notificationOutbox.status, "pending"));
+          expect(waiting.nextAttemptAt.getTime()).toBe(clock + 5_000);
+        }
+      } finally {
+        await safeEnd(owner);
+      }
+    },
+  );
+
   it("grows the wait of an unsent request between its bounds", () => {
     expect(dispatch.unsentBackoffMs(0)).toBe(5_000);
     expect(dispatch.unsentBackoffMs(20_000)).toBe(20_000);
@@ -2560,6 +2651,77 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
     }
   });
 
+  it.each([
+    // The day before was lost or may be: its period is covered again.
+    ["expired", "2026-11-24T07:00:00.000Z"],
+    ["failed", "2026-11-24T07:00:00.000Z"],
+    ["uncertain", "2026-11-24T07:00:00.000Z"],
+    ["sent", "2026-11-25T07:00:00.000Z"],
+    ["empty", "2026-11-25T07:00:00.000Z"],
+  ])("starts the period after a %s digest at %s", async (status, start) => {
+    const day = (date: string, previous: string, state: string) => ({
+      date,
+      targetAt: new Date(`${date}T07:00:00.000Z`),
+      periodStartAt: new Date(`${previous}T07:00:00.000Z`),
+      dueAt: new Date(`${date}T09:00:00.000Z`),
+      status: state,
+    });
+    await db
+      .insert(tables.digestRuns)
+      .values([
+        day("2026-11-24", "2026-11-23", "sent"),
+        day("2026-11-25", "2026-11-24", status),
+      ]);
+    // Opened and closed inside the period of the 25th.
+    await digestEpisode({ key: "disk", at: Date.parse("2026-11-24T12:00:00.000Z") });
+    await resolveEpisode("disk", Date.parse("2026-11-24T13:00:00.000Z"));
+    const owner = await lockOwner();
+    const provider = fakeProvider();
+    try {
+      await digest.runDigestOnce({
+        client: owner,
+        config: digestConfig(),
+        now: () => DIGEST_TARGET + 60_000,
+        fetchImpl: provider.transport,
+      });
+      const [run] = await db
+        .select()
+        .from(tables.digestRuns)
+        .where(eq(tables.digestRuns.date, DIGEST_DAY));
+      expect(run.periodStartAt.toISOString()).toBe(start);
+      const covered = start.startsWith("2026-11-24");
+      expect(run.status).toBe(covered ? "sent" : "empty");
+      expect(provider.calls).toHaveLength(covered ? 1 : 0);
+    } finally {
+      await safeEnd(owner);
+    }
+  });
+
+  it("bounds the period when no digest was delivered for a long time", async () => {
+    await db.insert(tables.digestRuns).values({
+      date: "2026-10-01",
+      targetAt: new Date("2026-10-01T06:00:00.000Z"),
+      periodStartAt: new Date("2026-09-30T06:00:00.000Z"),
+      dueAt: new Date("2026-10-01T08:00:00.000Z"),
+      status: "failed",
+    });
+    const owner = await lockOwner();
+    try {
+      await digest.prepareDigestRuns({
+        client: owner,
+        config: digestConfig(),
+        now: () => DIGEST_TARGET + 60_000,
+      });
+      const [run] = await db
+        .select()
+        .from(tables.digestRuns)
+        .where(eq(tables.digestRuns.date, DIGEST_DAY));
+      expect(run.periodStartAt.toISOString()).toBe("2026-11-19T07:00:00.000Z");
+    } finally {
+      await safeEnd(owner);
+    }
+  });
+
   it("records one omission after a long stop instead of replaying days", async () => {
     await db.insert(tables.digestRuns).values({
       date: "2026-11-23",
@@ -2803,6 +2965,30 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
         status: "prepared",
         attempts: 0,
       });
+    } finally {
+      await safeEnd(owner);
+    }
+  });
+
+  it("counts the pause of a slow digest 429 from its reception", async () => {
+    await openDigestWarning();
+    const owner = await lockOwner();
+    let clock = DIGEST_TARGET + 60_000;
+    const limited = fakeProvider(() => {
+      clock += 8_000;
+      return json({ ok: false, parameters: { retry_after: 5 } }, 429);
+    });
+    try {
+      await digest.runDigestOnce({
+        client: owner,
+        config: digestConfig(),
+        now: () => clock,
+        fetchImpl: limited.transport,
+      });
+      expect(limited.calls).toHaveLength(1);
+      const [cooldown] = await db.select().from(tables.telegramCooldown);
+      expect(cooldown.until.getTime()).toBe(clock + 5_000);
+      expect((await digestRun()).nextAttemptAt.getTime()).toBe(clock + 5_000);
     } finally {
       await safeEnd(owner);
     }
@@ -3361,6 +3547,25 @@ describe("worker health", () => {
     expect(dispatched).toBe(2);
     expect(digested).toBe(2);
     expect(renewals).toEqual([1, 2, 3, 4]);
+  });
+
+  it("goes back to the collection when a request could not leave the machine", async () => {
+    const health = { renew: async () => true } as unknown as WorkerHealthLike;
+    for (const lane of ["dispatch", "digest"]) {
+      const calls = { dispatch: 0, digest: 0 };
+      const run = (name: "dispatch" | "digest") => async () => {
+        calls[name] += 1;
+        return { action: "retry", unsent: name === lane };
+      };
+      await loopModule.drainWorker({
+        health,
+        runDispatch: run("dispatch"),
+        runDigest: run("digest"),
+        stopping: () => false,
+      });
+      // The digest still gets its opportunity in that turn.
+      expect(calls).toEqual({ dispatch: 1, digest: 1 });
+    }
   });
 
   it("does not extend health when a delivery turn throws", async () => {

@@ -13,7 +13,11 @@
 
 export const TELEGRAM_ORIGIN = "https://api.telegram.org";
 export const TELEGRAM_TEXT_LIMIT = 4096;
-export const TELEGRAM_REQUEST_TIMEOUT_MS = 10_000;
+/**
+ * Longer than the 10 s `fetch` gives a connection (up to 10.5 s in practice):
+ * its connect timeout proves that nothing was sent, while this one cannot tell.
+ */
+export const TELEGRAM_REQUEST_TIMEOUT_MS = 12_000;
 /** `answerCallbackQuery` rejects longer texts; the toast is always brief. */
 export const TELEGRAM_ANSWER_TEXT_LIMIT = 200;
 /**
@@ -49,8 +53,8 @@ export type TelegramSendResult =
   | { state: "sent"; chatId: string; messageId: string }
   | { state: "retry"; retryAfterMs: number | null; status: number; reason: "rate_limited" }
   | { state: "rejected"; status: number; reason: TelegramFailureReason }
-  /** No connection was ever opened: the provider cannot have seen the request. */
-  | { state: "unsent"; reason: "network" }
+  /** The request was never written: the provider cannot have seen it. */
+  | { state: "unsent"; reason: BotRequestFailureReason }
   | { state: "uncertain"; reason: TelegramFailureReason };
 
 export type TelegramEditResult = TelegramSendResult;
@@ -209,25 +213,39 @@ type BotRequestResult =
   | { state: "response"; status: number; envelope: TelegramEnvelope | null };
 
 /**
- * Failures that prove no connection was opened, with the system call that must
- * report them: an established socket can also fail with `EHOSTUNREACH`, but on
- * `read` or `write`, when the provider may already have the request.
+ * Failures of `fetch` before it writes the request: its own connect timeout,
+ * which also covers DNS and the TLS handshake, and a certificate it rejected.
+ * Other TLS codes are left out because an open session can fail with them too.
  */
-const UNSENT_SYSCALLS = new Map([
-  ["ENOTFOUND", "getaddrinfo"],
-  ["EAI_AGAIN", "getaddrinfo"],
-  ["ECONNREFUSED", "connect"],
-  ["ENETUNREACH", "connect"],
-  ["EHOSTUNREACH", "connect"],
+const UNSENT_CODES = new Set([
+  "UND_ERR_CONNECT_TIMEOUT",
+  "CERT_HAS_EXPIRED",
+  "CERT_NOT_YET_VALID",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
 ]);
 
+/** Node reports a close during the handshake as a bare `ECONNRESET`. */
+const CLOSED_IN_HANDSHAKE = /before secure TLS connection was established/;
+
 /** With several addresses, every one of them must have failed to connect. */
-function neverConnected(cause: unknown): boolean {
+function neverSent(cause: unknown): boolean {
   if (cause instanceof AggregateError)
-    return cause.errors.length > 0 && cause.errors.every(neverConnected);
+    return cause.errors.length > 0 && cause.errors.every(neverSent);
   if (!(cause instanceof Error)) return false;
   const { code, syscall } = cause as NodeJS.ErrnoException;
-  return code !== undefined && UNSENT_SYSCALLS.get(code) === syscall;
+  // An established socket fails on `read` or `write`, or without a system call
+  // when the other side closes it: the provider may already have the request.
+  return (
+    syscall === "getaddrinfo" ||
+    syscall === "connect" ||
+    (code !== undefined && UNSENT_CODES.has(code)) ||
+    (code === "ECONNRESET" && CLOSED_IN_HANDSHAKE.test(cause.message))
+  );
 }
 
 /**
@@ -238,6 +256,8 @@ function neverConnected(cause: unknown): boolean {
 async function botRequest(context: BotRequestContext): Promise<BotRequestResult> {
   if (!BOT_TOKEN_PATTERN.test(context.botToken))
     return { state: "failed", reason: "invalid_response" };
+  if (context.signal?.aborted)
+    return { state: "failed", reason: "aborted", unsent: true };
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), context.timeoutMs);
@@ -269,7 +289,7 @@ async function botRequest(context: BotRequestContext): Promise<BotRequestResult>
     return {
       state: "failed",
       reason: "network",
-      unsent: error instanceof Error && neverConnected(error.cause),
+      unsent: error instanceof Error && neverSent(error.cause),
     };
   }
 
@@ -297,9 +317,10 @@ type RequestContext = BotRequestContext & {
 async function post(context: RequestContext): Promise<TelegramSendResult> {
   const request = await botRequest(context);
   if (request.state === "failed")
-    return request.unsent
-      ? { state: "unsent", reason: "network" }
-      : { state: "uncertain", reason: request.reason };
+    return {
+      state: request.unsent ? "unsent" : "uncertain",
+      reason: request.reason,
+    };
 
   const { status, envelope } = request;
 

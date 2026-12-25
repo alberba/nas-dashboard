@@ -25,16 +25,18 @@ export const WORKER_UPDATES_MAX_WAIT_SECONDS = 3;
 
 export type WorkerDrainDeps = {
   health: WorkerHealth;
-  runDispatch: () => Promise<{ action: string }>;
-  runDigest: () => Promise<{ action: string }>;
+  runDispatch: () => Promise<{ action: string; unsent?: boolean }>;
+  runDigest: () => Promise<{ action: string; unsent?: boolean }>;
   stopping: () => boolean;
   maxTurns?: number;
 };
 
 /**
  * Drains a bounded batch so delivery never starves collection. Every completed
- * lane renews the mark: with a 10 s provider timeout, one renewal per batch
- * would be too old. Once both lanes answer idle the turn ends.
+ * lane renews the mark: with a 12 s provider timeout, one renewal per batch
+ * would be too old. Once both lanes answer idle the turn ends. It also ends
+ * when a request could not leave this machine: without network every job waits
+ * for its whole timeout, and the hosts must still be collected.
  */
 export async function drainWorker(deps: WorkerDrainDeps): Promise<void> {
   const turns = deps.maxTurns ?? WORKER_DRAIN_TURNS;
@@ -44,6 +46,7 @@ export async function drainWorker(deps: WorkerDrainDeps): Promise<void> {
     const digest = await deps.runDigest();
     await deps.health.renew();
     if (dispatched.action === "idle" && digest.action === "idle") return;
+    if (dispatched.unsent || digest.unsent) return;
   }
 }
 
