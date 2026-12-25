@@ -15,7 +15,6 @@ import stat
 import sys
 import threading
 import time
-import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, urlencode
 
@@ -67,6 +66,14 @@ PROC = Path(os.getenv("HOST_PROC", "/host/proc"))
 SYS = Path(os.getenv("HOST_SYS", "/host/sys"))
 HOST_ROOT = Path(os.getenv("HOST_ROOT", "/host/root"))
 TOKEN = os.getenv("AGENT_TOKEN", "")
+# Agent token values published in the .env examples of the agent and the hub.
+EXAMPLE_TOKENS = frozenset(
+    {
+        "replace-with-a-random-secret-of-at-least-32-characters",
+        "replace-with-another-random-secret-of-at-least-32-characters",
+        "the-same-secret-as-the-nas-agent",
+    }
+)
 ALLOWED_NETWORKS = allowed_networks(os.getenv("ALLOWED_IPS", "127.0.0.1"))
 PROTECTED = updates.protected_names(os.getenv("PROTECTED_CONTAINERS", ""))
 ALLOW_REBOOT = os.getenv("ALLOW_REBOOT", "true").strip().lower() not in (
@@ -85,15 +92,29 @@ ACTIONS = maintenance_actions.MaintenanceActions.from_env()
 DEPLOYMENTS = deployments.Deployments.from_env()
 ENV_SETTINGS = env_settings.EnvSettings(DEPLOYMENTS)
 LOCK = threading.RLock()
+# Serialises Docker and host actions, which can take a minute, without making
+# metrics, logs and the health mark wait for LOCK. Taken before LOCK.
+ACTION_LOCK = threading.Lock()
+# The hub gives up on an answer after 45 s: an action that queued for longer
+# would run once the user was told that it could not be confirmed.
+ACTION_WAIT_SECONDS = 5
 UPDATE_LOCK = threading.Lock()
+# (Compose project, service) being updated. Compose recreates every container of
+# the service, so the mark is not one id. Set while holding ACTION_LOCK.
+updating_service = None
+
+
+class ActionConflict(ValueError):
+    """The action was rejected, before sending anything, by one in progress."""
+
 
 # Progress mark of the serve loop. It lives in the container tmpfs and only the
 # probe of this same container reads it; the Docker healthcheck never reaches
 # the network, the Docker socket or the host.
 #
 # Tolerance: the image probes every 30 s with 3 retries, so 90 s covers three
-# missed probes and ordinary protected operations (15 s host commands, bounded
-# metrics and logs). Writes are rate-limited to one per 2 s.
+# missed probes and ordinary protected operations (bounded metrics and logs).
+# Writes are rate-limited to one per 2 s.
 HEALTH_FILE = Path(os.getenv("AGENT_HEALTH_FILE", "/tmp/hub-agent-health.json"))
 HEALTH_STALE_SECONDS = 90
 HEALTH_WRITE_SECONDS = 2
@@ -298,12 +319,12 @@ HELPER_REAPER = helper_cleanup.HelperReaper(
 class UnixHTTP(http.client.HTTPConnection):
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(8)
+        self.sock.settimeout(self.timeout)
         self.sock.connect("/var/run/docker.sock")
 
 
-def docker(method, path, body=None):
-    with contextlib.closing(UnixHTTP("localhost", timeout=8)) as conn:
+def docker(method, path, body=None, timeout=8):
+    with contextlib.closing(UnixHTTP("localhost", timeout=timeout)) as conn:
         conn.request(method, "/v1.45" + path, json.dumps(body) if body is not None else None,
                      {"Content-Type": "application/json"})
         response = conn.getresponse()
@@ -334,193 +355,50 @@ def container_logs(ident, lines, since):
         raise ValueError("Contenedor no válido")
     limit = logs.parse_line_count(lines)
     mark = logs.parse_since(since)
-    payload = docker_logs(ident, mark.raw if mark else "", limit)
+    # Docker's tail keeps the newest lines: after a mark it would drop the ones
+    # that follow it, so format_lines applies the limit going forward instead.
+    payload = docker_logs(ident, mark.unix if mark else "",
+                          logs.MAX_LINES if mark else limit)
     entries, truncated, cursor = logs.format_lines(payload, mark, limit)
     return {"id": ident, "lines": entries, "truncated": truncated,
             "cursor": cursor or (since or None)}
 
 
-def checked_path(root, relative, allow_root=False):
-    if root not in ROOTS or not isinstance(relative, str):
-        raise ValueError("Carpeta no permitida")
-    parts = Path(relative).parts
-    if relative.startswith("/") or any(p in ("..", ".hub-trash") for p in parts) or "\x00" in relative:
-        raise ValueError("Ruta no permitida")
-    base = ROOTS[root].resolve(strict=True)
-    current = base
-    for part in parts:
-        current = current / part
-        if current.is_symlink():
-            raise ValueError("No se permiten enlaces simbólicos")
-    if not current.is_relative_to(base) or (current == base and not allow_root):
-        raise ValueError("Ruta no permitida")
-    return current
-
-
-@contextlib.contextmanager
-def parent_fd(path, base):
-    """Walk with O_NOFOLLOW; directory swaps cannot redirect a mutation outside the root."""
-    fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def trash_expired(box):
+    """An unusable record never expires: its content is kept."""
     try:
-        for part in path.parent.relative_to(base).parts:
-            new_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            os.close(fd)
-            fd = new_fd
-        yield fd
-    finally:
-        os.close(fd)
+        return json.loads((box / "record.json").read_text())["expiresAt"] <= time.time()
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
-def move_file(root, source, destination):
-    src, dst = checked_path(root, source), checked_path(root, destination)
-    base = ROOTS[root].resolve()
-    if src == dst or src.is_dir() and dst.is_relative_to(src):
-        raise ValueError("Destino no válido")
-    with parent_fd(src, base) as sfd, parent_fd(dst, base) as dfd:
-        # link/rename cannot overwrite an existing target, including dangling symlinks.
-        if os.path.lexists(dst):
-            raise ValueError("El destino ya existe")
-        if src.is_symlink():
-            raise ValueError("No se permiten enlaces")
-        # Linux renameat2 gives atomic no-replace semantics for files and directories.
-        import ctypes
-        libc = ctypes.CDLL(None, use_errno=True)
-        if libc.renameat2(sfd, os.fsencode(src.name), dfd, os.fsencode(dst.name), 1) != 0:
-            err = ctypes.get_errno()
-            raise OSError(err, os.strerror(err))
-
-
-def trash_base(root):
-    base = ROOTS[root] / ".hub-trash"
-    if base.is_symlink():
-        raise ValueError("Papelera no válida")
-    base.mkdir(mode=0o700, exist_ok=True)
-    return base
-
-
-def trash_item(root, relative):
-    source = checked_path(root, relative)
-    ident = str(uuid.uuid4())
-    box = trash_base(root) / ident
-    box.mkdir(mode=0o700)
-    record = {"id": ident, "root": root, "path": relative, "name": source.name,
-              "deletedAt": time.time(), "expiresAt": time.time() + 7 * 86400}
-    try:
-        (box / "record.json").write_text(json.dumps(record))
-        with parent_fd(source, ROOTS[root].resolve()) as fd:
-            os.rename(source.name, box / "data", src_dir_fd=fd)
-    except Exception:
-        shutil.rmtree(box)
-        raise
-    return record
-
-
-def trash_records():
-    records = []
-    for root in ROOTS:
-        base = ROOTS[root] / ".hub-trash"
-        if not base.exists():
-            continue
-        if base.is_symlink():
-            continue
-        for box in base.iterdir():
-            if box.is_symlink() or not re.fullmatch(r"[a-f0-9-]{36}", box.name):
-                continue
-            try:
-                record = json.loads((box / "record.json").read_text())
-                if (box / "data").exists():
-                    records.append(record)
-            except (OSError, ValueError):
-                continue
-    return sorted(records, key=lambda x: x["deletedAt"], reverse=True)
-
-
-# A box keeps its identity while it waits, and takes this suffix when it is
-# being deleted. The rename is the claim: the box disappears from trash_records
-# and no request can restore or purge it while the recursive delete runs.
-PURGE_SUFFIX = ".purge"
-
-
-def claim_expired_box(root, ident):
-    """Renames one expired box out of the trash; the caller deletes it outside LOCK."""
-    with LOCK:
-        base = trash_base(root)
-        box = base / ident
-        if box.is_symlink() or not box.is_dir():
-            return None
-        claimed = base / (ident + PURGE_SUFFIX)
-        os.rename(box, claimed)
-        return claimed
-
-
-def discard_orphaned_purges():
-    """Finishes deletes left by an interrupted sweep; never holds LOCK."""
-    for root in ROOTS:
-        base = ROOTS[root] / ".hub-trash"
-        if not base.is_dir() or base.is_symlink():
-            continue
-        for box in base.iterdir():
-            if box.is_symlink() or not re.fullmatch(
-                r"[a-f0-9-]{36}%s" % re.escape(PURGE_SUFFIX), box.name
-            ):
-                continue
-            shutil.rmtree(box, ignore_errors=True)
-
-
+# Nothing enters the trash any more: remove this purge, and the write access of its mounts, once no .hub-trash is left.
 def purge_expired_trash():
-    """One reaping pass.
+    """One pass, without LOCK: a large delete can take hours.
 
-    Only the rename runs under LOCK: the recursive delete of a large payload
-    can take minutes or hours, and while it holds the lock the serve loop
-    cannot publish its health mark (``service_actions`` publishes only when
-    ``LOCK.acquire(blocking=False)`` succeeds), so a healthy agent would be
-    probed as stale. The atomic claim keeps a concurrent restore or purge of
-    the same record from racing with the delete.
+    The record goes last, so an interrupted delete is retried. Earlier agents
+    renamed a box to ``<id>.purge`` before deleting it: those are finished too.
     """
-    for record in trash_records():
-        if record["expiresAt"] > time.time():
+    for root in ROOTS.values():
+        base = root / ".hub-trash"
+        if base.is_symlink() or not base.is_dir():
             continue
-        claimed = claim_expired_box(record["root"], record["id"])
-        if claimed is not None:
-            shutil.rmtree(claimed, ignore_errors=True)
-    discard_orphaned_purges()
-
-
-def trash_action(root, ident, restore):
-    if root not in ROOTS or not re.fullmatch(r"[a-f0-9-]{36}", ident):
-        raise ValueError("Elemento de papelera no válido")
-    box = trash_base(root) / ident
-    if box.is_symlink():
-        raise ValueError("Elemento no válido")
-    record = json.loads((box / "record.json").read_text())
-    if restore:
-        target = checked_path(root, record["path"])
-        if os.path.lexists(target):
-            raise ValueError("Ya existe un archivo en el destino original")
-        with parent_fd(target, ROOTS[root].resolve()) as fd:
-            import ctypes
-            libc = ctypes.CDLL(None, use_errno=True)
-            if libc.renameat2(-100, os.fsencode(box / "data"), fd, os.fsencode(target.name), 1) != 0:
-                err = ctypes.get_errno()
-                raise OSError(err, os.strerror(err))
-    shutil.rmtree(box)
-
-
-def files(root, relative):
-    path = checked_path(root, relative, True)
-    if not path.is_dir():
-        raise ValueError("No es una carpeta")
-    entries = []
-    with parent_fd(path / "__list__", ROOTS[root].resolve()) as fd:
-        for name in os.listdir(fd):
-            if name == ".hub-trash":
+        for box in list(base.iterdir()):
+            if box.is_symlink() or not re.fullmatch(r"[a-f0-9-]{36}(\.purge)?", box.name):
                 continue
-            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            import stat
-            entries.append({"name": name, "path": str(Path(relative) / name),
-                            "directory": stat.S_ISDIR(info.st_mode), "symlink": stat.S_ISLNK(info.st_mode),
-                            "size": info.st_size, "modified": info.st_mtime})
-    return sorted(entries, key=lambda x: (not x["directory"], x["name"].lower()))
+            if box.suffix != ".purge" and not trash_expired(box):
+                continue
+            data = box / "data"
+            try:
+                if data.is_dir() and not data.is_symlink():
+                    shutil.rmtree(data, ignore_errors=True)
+                else:
+                    data.unlink(missing_ok=True)
+                if os.path.lexists(data):
+                    raise OSError("No se pudo borrar todo el contenido")
+                shutil.rmtree(box)
+            except OSError:
+                print("No se pudo borrar un elemento de la papelera", flush=True)
 
 
 HOST = host_metrics.HostSampler()
@@ -632,15 +510,26 @@ def metrics():
     return result
 
 
+def forget_containers():
+    """Waits for a sample in progress, so it cannot store a list older than the action."""
+    global container_cache
+    with LOCK:
+        container_cache = (0, [])
+
+
 def update_container(body):
     """One Compose pull+up, outside the short request lock, never in parallel."""
-    global container_cache
+    global updating_service
     ident = body.get("id", "")
     if not lifecycle.valid_id(ident):
         raise ValueError("Contenedor no válido")
     if not UPDATE_LOCK.acquire(blocking=False):
         raise ValueError("Ya hay una actualización en curso en este host")
     try:
+        # The slot lets an action already sent finish: run_update() then sees its result.
+        with action_slot():
+            item = docker("GET", "/containers/" + ident + "/json")
+            updating_service = (lifecycle.project_of(item), lifecycle.service_of(item))
         result = updates.run_update(
             UPDATE_DOCKER,
             UPDATE_EXECUTOR,
@@ -650,14 +539,31 @@ def update_container(body):
             protected=PROTECTED,
         )
     finally:
+        updating_service = None
         UPDATE_LOCK.release()
-    container_cache = (0, [])
+    forget_containers()
     MAINTENANCE.invalidate_container(result.get("image"))
     return result
 
 
+@contextlib.contextmanager
+def action_slot():
+    """Holds ACTION_LOCK, or rejects the action before anything was sent."""
+    if not ACTION_LOCK.acquire(timeout=ACTION_WAIT_SECONDS):
+        raise ValueError("Hay otra operación en curso en este host")
+    try:
+        yield
+    finally:
+        ACTION_LOCK.release()
+
+
+def reject_while_updating(item):
+    service = lifecycle.service_of(item)
+    if service and (lifecycle.project_of(item), service) == updating_service:
+        raise ActionConflict("El contenedor se está actualizando; espera a que termine")
+
+
 def execute(body):
-    global container_cache
     action = body.get("action")
     if action in ("start", "stop", "restart"):
         ident = body.get("id", "")
@@ -666,8 +572,11 @@ def execute(body):
         item = docker("GET", "/containers/" + ident + "/json")
         if item["Name"].lstrip("/") in PROTECTED:
             raise ValueError("Servicio de infraestructura protegido")
-        docker("POST", "/containers/" + ident + "/" + action + "?t=15")
-        container_cache = (0, [])
+        reject_while_updating(item)
+        # Docker waits up to t before killing the service: outlast it, within
+        # the 45 s that the hub allows for an action.
+        docker("POST", "/containers/" + ident + "/" + action + "?t=15", timeout=25)
+        forget_containers()
         state = docker("GET", "/containers/" + ident + "/json")["State"]["Status"]
         if (action == "stop" and state == "running") or (action != "stop" and state != "running"):
             raise ValueError("La operación no alcanzó el estado esperado")
@@ -677,12 +586,13 @@ def execute(body):
         if not lifecycle.valid_id(ident):
             raise ValueError("Contenedor no válido")
         item = docker("GET", "/containers/" + ident + "/json")
+        reject_while_updating(item)
         name = lifecycle.require_removable(item, body.get("confirmation"), PROTECTED)
         items = docker("GET", "/containers/json?all=true")
         result = lifecycle.removal_result(item, items, PROTECTED, name)
         # Never pass v=1: named and anonymous volumes stay on the host.
         docker("DELETE", "/containers/" + ident + "?v=0")
-        container_cache = (0, [])
+        forget_containers()
         return result
     if action == "reboot":
         if not ALLOW_REBOOT:
@@ -703,23 +613,15 @@ def execute(body):
         # The command is running. Keep it out of the reaper: AutoRemove owns it.
         HELPERS.protect(ident)
         return {"state": "requested"}
-    if action == "move":
-        move_file(body["root"], body["path"], body["destination"])
-    elif action == "trash":
-        return trash_item(body["root"], body["path"])
-    elif action in ("restore", "purge"):
-        trash_action(body["root"], body["id"], action == "restore")
-    elif action == "empty-trash":
-        for record in trash_records():
-            trash_action(record["root"], record["id"], False)
-    else:
-        raise ValueError("Acción no permitida")
-    return {"ok": True}
+    raise ValueError("Acción no permitida")
 
 
 class Handler(BaseHTTPRequestHandler):
+    # Socket inactivity limit: a peer that vanished must not keep its thread.
+    timeout = 30
+
     def log_message(self, fmt, *args):
-        # Never log query strings containing file names or bearer credentials.
+        # Never log query strings or bearer credentials.
         pass
 
     def respond(self, status, data):
@@ -729,6 +631,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+
+    def read_json(self, limit):
+        """Reads the request body; never call it while holding a lock."""
+        size = int(self.headers.get("Content-Length", 0))
+        if not 0 < size <= limit:
+            raise ValueError("Solicitud no válida")
+        try:
+            raw = self.rfile.read(size)
+        except TimeoutError:
+            raise ValueError("Solicitud incompleta") from None
+        return json.loads(raw)
 
     def handle_request(self):
         if not allowed(self.client_address[0]) or not TOKEN or not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + TOKEN):
@@ -751,62 +664,56 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(200, DEPLOYMENTS.snapshot(lines))
                 return
             if self.command == "POST" and route.path == "/deployments/settings":
-                size = int(self.headers.get("Content-Length", 0))
-                if not 0 < size <= env_settings.MAX_REQUEST_BYTES:
-                    raise ValueError("Solicitud no válida")
-                body = json.loads(self.rfile.read(size))
+                body = self.read_json(env_settings.MAX_REQUEST_BYTES)
                 self.respond(200, ENV_SETTINGS.save(body))
                 return
             if self.command == "POST" and route.path == "/action":
-                size = int(self.headers.get("Content-Length", 0))
-                if not 0 < size <= 8192:
-                    raise ValueError("Solicitud no válida")
-                body = json.loads(self.rfile.read(size))
+                body = self.read_json(8192)
                 if not isinstance(body, dict):
                     raise ValueError("Solicitud no válida")
                 if body.get("action") == "update-container":
                     # Pulling can take minutes: keep /metrics and /logs free.
                     self.respond(200, update_container(body))
                     return
-                with LOCK:
-                    self.respond(200, execute(body))
+                with action_slot():
+                    result = execute(body)
+                self.respond(200, result)
+                return
+            if self.command == "POST" and route.path == "/command":
+                body = self.read_json(2048)
+                if not isinstance(body, dict) or set(body) != {"command"}:
+                    raise ValueError("Solicitud no válida")
+                try:
+                    command = body["command"]
+                    if not isinstance(command, str):
+                        raise ValueError("Comando de host no permitido")
+                    if command in host_commands.COMMAND_NAMES:
+                        with action_slot():
+                            result = COMMANDS.execute(command)
+                    elif command in maintenance_actions.COMMAND_NAMES:
+                        with action_slot():
+                            result = ACTIONS.execute(command)
+                    else:
+                        raise ValueError("Comando de host no permitido")
+                finally:
+                    # It waits for a snapshot in progress, so it runs unlocked.
+                    MAINTENANCE.invalidate()
+                self.respond(200, result)
                 return
             with LOCK:
                 if self.command == "GET" and route.path == "/metrics":
                     result = metrics()
-                elif self.command == "GET" and route.path == "/files":
-                    query = parse_qs(route.query)
-                    result = files(query.get("root", ["media"])[0], query.get("path", [""])[0])
-                elif self.command == "GET" and route.path == "/trash":
-                    result = trash_records()
                 elif self.command == "GET" and route.path == "/logs":
                     query = parse_qs(route.query)
                     result = container_logs(query.get("id", [""])[0],
                                             query.get("lines", [str(logs.DEFAULT_LINES)])[0],
                                             query.get("since", [""])[0])
-                elif self.command == "POST" and route.path == "/command":
-                    size = int(self.headers.get("Content-Length", 0))
-                    if not 0 < size <= 2048:
-                        raise ValueError("Solicitud no válida")
-                    body = json.loads(self.rfile.read(size))
-                    if not isinstance(body, dict) or set(body) != {"command"}:
-                        raise ValueError("Solicitud no válida")
-                    try:
-                        command = body["command"]
-                        if not isinstance(command, str):
-                            raise ValueError("Comando de host no permitido")
-                        if command in host_commands.COMMAND_NAMES:
-                            result = COMMANDS.execute(command)
-                        elif command in maintenance_actions.COMMAND_NAMES:
-                            result = ACTIONS.execute(command)
-                        else:
-                            raise ValueError("Comando de host no permitido")
-                    finally:
-                        MAINTENANCE.invalidate()
                 else:
                     self.respond(404, {"error": "No encontrado"})
                     return
             self.respond(200, result)
+        except ActionConflict as exc:
+            self.respond(409, {"error": str(exc)})
         except (ValueError, KeyError) as exc:
             self.respond(400, {"error": str(exc) if isinstance(exc, ValueError) else "Solicitud no válida"})
         except (OSError, http.client.HTTPException):
@@ -841,6 +748,8 @@ if __name__ == "__main__":
         raise SystemExit(run_health_check())
     if len(TOKEN) < 32:
         raise SystemExit("AGENT_TOKEN debe tener al menos 32 caracteres")
+    if TOKEN in EXAMPLE_TOKENS:
+        raise SystemExit("AGENT_TOKEN conserva el valor de ejemplo; genera uno propio")
     # A mark left by a previous process in the same tmpfs never means health.
     HEALTH.invalidate()
     threading.Thread(target=cleanup_loop, daemon=True).start()

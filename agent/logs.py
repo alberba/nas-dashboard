@@ -33,7 +33,11 @@ class Since(NamedTuple):
 
     ns: int
     skip: int
-    raw: str
+
+    @property
+    def unix(self):
+        """The only ``since`` format the Docker API accepts."""
+        return "%d.%09d" % divmod(self.ns, 1_000_000_000)
 
 
 def parse_line_count(value):
@@ -83,7 +87,7 @@ def parse_since(value):
         nanos = int(whole) * 1_000_000_000 + int((fraction or "").ljust(9, "0"))
     if nanos is None:
         raise ValueError("Marca de tiempo no válida")
-    return Since(nanos, skip, text)
+    return Since(nanos, skip)
 
 
 def split_timestamp(text):
@@ -139,17 +143,28 @@ def decode(payload):
 def format_lines(payload, since, limit):
     result = []
     skip = since.skip if since else 0
-    for stream, raw in decode(payload):
+    entries = decode(payload)
+    reached_mark = False
+    for stream, raw in entries:
         text = raw.decode("utf-8", "replace").rstrip("\r")
         at, message = split_timestamp(text)
         nanos = timestamp_ns(at) if at else None
         if since and nanos is not None:
+            reached_mark = reached_mark or nanos <= since.ns
             if nanos < since.ns:
                 continue
             if nanos == since.ns and skip:
                 skip -= 1
                 continue
         result.append({"stream": STREAM_NAMES[stream], "at": at, "message": message})
+    if since and since.skip and limit > 1 and entries and not reached_mark:
+        # ``since`` is inclusive, so the lines already delivered should be here:
+        # Docker's own tail cut them. It counts 16 KB pieces, not whole lines,
+        # so the number of entries does not tell. The note has no timestamp, so
+        # it never becomes part of a cursor.
+        result.insert(0, {"stream": "stderr", "at": None,
+                          "message": "[Hub] Puede faltar parte del registro: "
+                                     "hubo demasiadas líneas nuevas entre lecturas"})
     truncated = len(result) > limit
     if truncated:
         # A first read keeps the most recent tail; an incremental read starts

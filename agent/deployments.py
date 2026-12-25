@@ -60,6 +60,14 @@ class GitError(RuntimeError):
     """A bounded Git read could not be completed."""
 
 
+class GitUnavailable(GitError, ValueError):
+    """Git did not run to the end, so its answer is unknown, not negative.
+
+    Also a ValueError so the settings route rejects the request: nothing was
+    written yet.
+    """
+
+
 def _iso(epoch):
     if epoch is None:
         return None
@@ -343,7 +351,7 @@ class GitReader:
                 timeout=self.timeout,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise GitError("No se pudo leer el checkout") from error
+            raise GitUnavailable("No se pudo leer el checkout") from error
         if result.returncode:
             raise GitError("La lectura de Git no se completó")
         return result.stdout
@@ -396,6 +404,8 @@ class GitReader:
             raise GitError("Ruta de Git no válida")
         try:
             return self.run("show", revision + ":" + path)
+        except GitUnavailable:
+            raise
         except GitError:
             return None
 
@@ -412,6 +422,8 @@ class GitReader:
         try:
             self.run("rev-parse", "--verify", self._revision(revision))
             return True
+        except GitUnavailable:
+            raise
         except GitError:
             return False
 
@@ -424,6 +436,8 @@ class GitReader:
                 self._revision(descendant),
             )
             return True
+        except GitUnavailable:
+            raise
         except GitError:
             return False
 
@@ -746,7 +760,9 @@ class JournalReader:
         ]
         for unit in units:
             command.append("--unit=" + unit)
-        raw = self.executor.run(command, timeout=10)
+        status, raw = self.executor.run_status(command, timeout=10)
+        if status != 0:
+            raise OSError("journalctl no pudo leer el registro")
         return parse_journal(raw, set(units))
 
 

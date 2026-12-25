@@ -256,16 +256,25 @@ def run_update(
         raise CommandFailed(
             "La imagen se descargó, pero el contenedor no se pudo recrear"
         )
+    # In an inspection "Image" is the image ID; the reference is in Config.
+    config = item.get("Config") if isinstance(item.get("Config"), dict) else {}
+    image = config.get("Image")
     return {
         "state": "updated",
         "name": name,
         "service": service,
-        "image": item.get("Image") if isinstance(item.get("Image"), str) else None,
+        "image": image if isinstance(image, str) else None,
     }
 
 
 class RegistryChecker:
-    """Compares the local image digest with the registry manifest, with a TTL."""
+    """Compares the local image digest with the registry manifest.
+
+    Answers are cached per reference and local digest: a new local image asks
+    again, because it can also be newer than the cached registry digest.
+    """
+
+    FAILURE_TTL = 300.0
 
     def __init__(self, docker, clock=time.time, ttl=3 * 3600, timeout=3):
         self.docker = docker
@@ -283,7 +292,8 @@ class RegistryChecker:
             if reference is None:
                 self._cache.clear()
             else:
-                self._cache.pop(reference, None)
+                for key in [key for key in self._cache if key[0] == reference]:
+                    del self._cache[key]
 
     def _local_digest(self, reference, digests):
         _, _, pinned = split_reference(reference)
@@ -308,25 +318,35 @@ class RegistryChecker:
         if pinned:
             return {"available": False, "checkedAt": self.clock()}
         now = self.clock()
-        with self._lock:
-            cached = self._cache.get(reference)
-        if cached and now - cached["at"] < self.ttl:
-            return {"available": cached["available"], "checkedAt": cached["at"]}
         local = self._local_digest(reference, digests)
-        available = None
+        key = (reference, local)
+        with self._lock:
+            cached = self._cache.get(key)
+        ttl = self.ttl
+        if cached and cached["remote"] is None:
+            ttl = min(ttl, self.FAILURE_TTL)
+        if not cached or now - cached["at"] >= ttl:
+            cached = {"remote": self._remote_digest(reference), "at": now}
+            with self._lock:
+                self._cache[key] = cached
+        remote = cached["remote"]
+        return {
+            "available": remote != local if local and remote else None,
+            "checkedAt": cached["at"],
+        }
+
+    def _remote_digest(self, reference):
         try:
             manifest = self.docker.call(
                 "GET", "/distribution/" + reference + "/json", timeout=self.timeout
             )
             descriptor = manifest.get("Descriptor") if isinstance(manifest, dict) else None
             remote = descriptor.get("digest") if isinstance(descriptor, dict) else None
-            if local and isinstance(remote, str) and DIGEST.fullmatch(remote):
-                available = remote != local
+            if isinstance(remote, str) and DIGEST.fullmatch(remote):
+                return remote
         except (OSError, ValueError, http.client.HTTPException):
-            available = None
-        with self._lock:
-            self._cache[reference] = {"available": available, "at": now}
-        return {"available": available, "checkedAt": now}
+            pass
+        return None
 
 
 class ContainerUpdates:

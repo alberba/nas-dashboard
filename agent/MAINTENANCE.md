@@ -219,8 +219,9 @@ aplicaciones; el agente no inventa subdominios.
 etiquetas de Compose y una imagen con `RepoDigests`. `updateAvailable` compara el digest
 local con el manifiesto del registro (`GET /distribution/{name}/json`); `true` significa
 que hay otro digest, `false` que coinciden y `null` que no se pudo comprobar. Las
-consultas al registro se cachean una hora por referencia y se descartan tras una
-actualización. `checkedAt` es la hora Unix de la última comprobación.
+consultas al registro se cachean tres horas por referencia y digest local (cinco minutos
+si fallan) y se descartan tras una actualización. Una imagen local nueva se comprueba de
+nuevo en la siguiente lectura. `checkedAt` es la hora Unix de la última comprobación.
 
 La actualización es la acción `POST /action` con
 `{ "action": "update-container", "id": "<64 hex>" }`. El agente valida el contenedor y
@@ -229,6 +230,12 @@ su plan de Compose, ejecuta `docker compose … pull <servicio>` y después
 ni opciones del cliente: salen de las etiquetas del propio contenedor. Un fallo al
 descargar responde 400 sin tocar nada; un fallo al recrear responde 502 porque el
 servicio puede haber quedado a medias. Nunca se reintenta solo.
+
+Mientras dura, `start`, `stop`, `restart` y `remove-container` sobre cualquier contenedor
+de ese mismo servicio de Compose responden 409 sin enviar nada a Docker; los demás
+contenedores siguen aceptándolas. El bloqueo termina con la actualización, también si
+falla o caduca. Si al empezar hay otra acción en curso, la actualización la espera cinco
+segundos y, si no acaba, responde 400.
 
 ### Franja de Mantenimiento · Estado
 
@@ -495,7 +502,8 @@ distinta de cero responde `502` y deja la operación pendiente de verificar.
 - Las lecturas de systemd, Docker, SMART y del estado se hacen en paralelo. La
   revisión de seguridad espera al inventario de contenedores. Si esa lectura falla,
   los avisos siguen pendientes. Cuando falla una sección, se publica su valor vacío
-  y su nombre aparece en `degraded`. Un fallo de lectura SMART de un solo disco se
+  y su nombre aparece en `degraded`; también si `systemctl` termina con error o no
+  devuelve ninguna unidad. Un fallo de lectura SMART de un solo disco se
   limita a ese disco.
 - Los informes del escáner identifican los contenedores por nombre. Si un
   contenedor cambia de nombre, el aviso anterior queda pendiente.
@@ -556,7 +564,8 @@ la sección final «Ajustes de una release retenida (#24)».
 
 La instantánea se cachea `DEPLOYMENTS_CACHE_SECONDS` (30 s por defecto), porque cada
 petición ejecuta Git y lee el journal. Un fallo aislado deja su sección vacía y añade
-el nombre a `degraded`; no oculta el resto.
+el nombre a `degraded`; no oculta el resto. Un tiempo agotado de Git añade `git` y no
+inventa un motivo de retención; un `journalctl` con error añade `journal`.
 
 ### Respuesta
 

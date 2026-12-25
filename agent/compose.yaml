@@ -24,6 +24,7 @@ services:
       # Solo para statvfs del volumen raíz (Sistema); no se recorre.
       - /:/host/root:ro
       - /var/run/docker.sock:/var/run/docker.sock
+      # Writable only so the agent can purge the expired .hub-trash items.
       - ${NAS_MEDIA_PATH:?Set NAS_MEDIA_PATH}:/nas/media
       - ${NAS_TORRENTS_PATH:?Set NAS_TORRENTS_PATH}:/nas/torrents
       - ${MEDIA_STACK_CHECKOUT_PATH:?Set MEDIA_STACK_CHECKOUT_PATH}:/media-stack:ro

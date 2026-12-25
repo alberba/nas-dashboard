@@ -53,6 +53,14 @@ def _read_optional(path):
         return ""
 
 
+def _net_dev(proc):
+    # /proc/net follows the reader's network namespace: in a bridged agent it
+    # shows the container interfaces. PID 1 of the mounted /proc is the host's.
+    return _read_optional(proc / "1" / "net" / "dev") or (
+        proc / "net" / "dev"
+    ).read_text()
+
+
 def _int(value, default=0):
     try:
         return int(value)
@@ -82,9 +90,7 @@ class HostSampler:
 
         memory = _memory(proc / "meminfo")
         load = _load(proc / "loadavg")
-        network = self._network_values(
-            now, proc / "net" / "dev"
-        )
+        network = self._network_values(now, _net_dev(proc))
         io = self._disk_values(now, proc / "diskstats")
         filesystems, disks = _filesystems(roots, extra_filesystems)
 
@@ -147,10 +153,10 @@ class HostSampler:
         }
         return value, core_values, breakdown
 
-    def _network_values(self, now, path):
+    def _network_values(self, now, text):
         rx = tx = 0
         interfaces = {}
-        for line in path.read_text().splitlines()[2:]:
+        for line in text.splitlines()[2:]:
             if ":" not in line:
                 continue
             name, data = line.split(":", 1)

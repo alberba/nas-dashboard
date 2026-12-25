@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import host_commands
 import maintenance
@@ -345,6 +346,54 @@ class HostCommandRouteTest(unittest.TestCase):
         self.assertEqual(body["wiring"], {"started": True})
         self.assertEqual(self.actions.commands, ["reconnect-apps"])
         self.assertEqual(self.executor.calls, [])
+
+    def logs_answer_during(self, inside, release, command):
+        """Reads /logs, which needs the request lock, with the command blocked."""
+        answers = []
+        worker = threading.Thread(
+            target=lambda: answers.append(
+                self.request("POST", "/command", {"command": command})
+            ),
+            daemon=True,
+        )
+        worker.start()
+        try:
+            self.assertTrue(inside.wait(3))
+            with mock.patch.object(server, "container_logs", return_value=[]):
+                self.assertEqual(self.request("GET", "/logs"), (200, []))
+            self.assertEqual(answers, [])
+        finally:
+            release.set()
+            worker.join(5)
+        self.assertEqual(answers[0][0], 200)
+
+    def test_other_requests_answer_while_a_slow_action_runs(self):
+        inside, release = threading.Event(), threading.Event()
+
+        def execute(command):
+            inside.set()
+            release.wait(4)
+            return {"command": command}
+
+        for target, command in (
+            (server.ACTIONS, "clean-images"),
+            (server.COMMANDS, "deploy-now"),
+        ):
+            with self.subTest(command=command):
+                inside.clear()
+                release.clear()
+                with mock.patch.object(target, "execute", execute):
+                    self.logs_answer_during(inside, release, command)
+
+    def test_other_requests_answer_while_the_snapshot_is_invalidated(self):
+        inside, release = threading.Event(), threading.Event()
+
+        def invalidate():
+            inside.set()
+            release.wait(4)
+
+        with mock.patch.object(server.MAINTENANCE, "invalidate", invalidate):
+            self.logs_answer_during(inside, release, "deploy-now")
 
     def test_rejects_unknown_commands_without_calling_the_helper(self):
         status, body = self.request(

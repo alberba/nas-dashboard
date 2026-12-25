@@ -758,13 +758,17 @@ class SnapshotTest(unittest.TestCase):
 
 
 class RecordingExecutor:
-    def __init__(self, *outputs):
+    def __init__(self, *outputs, status=0):
         self.outputs = list(outputs)
+        self.status = status
         self.calls = []
 
     def run(self, argv, timeout=8):
+        return self.run_status(argv, timeout=timeout)[1]
+
+    def run_status(self, argv, timeout=8):
         self.calls.append((argv, timeout))
-        return self.outputs.pop(0)
+        return self.status, self.outputs.pop(0)
 
 
 class HostReaderTest(unittest.TestCase):
@@ -875,6 +879,36 @@ logrotate.service loaded failed failed Rotate logs
         command, _ = executor.calls[0]
         self.assertEqual(command[0], "systemctl")
         self.assertIn("--state=failed", command)
+
+    def test_a_failing_systemctl_degrades_its_sections(self):
+        class FailingBus:
+            def run(self, argv, timeout=8):
+                return self.run_status(argv, timeout=timeout)[1]
+
+            def run_status(self, argv, timeout=8):
+                return 1, "Failed to connect to bus: Connection refused\n"
+
+        with tempfile.TemporaryDirectory() as folder:
+            snapshot = maintenance.Maintenance(
+                appdata=folder,
+                host_reader=maintenance.HostReader(executor=FailingBus()),
+                docker_reader=FakeDocker(),
+            ).snapshot()
+
+        self.assertIn("units", snapshot["degraded"])
+        self.assertIn("failedUnits", snapshot["degraded"])
+
+    def test_units_described_by_a_failing_show_are_still_used(self):
+        executor = RecordingExecutor(
+            "Id=media-stack-backup.service\nLoadState=loaded\nActiveState=active\n",
+            status=1,
+        )
+
+        units = maintenance.HostReader(executor=executor).units_for(
+            ["media-stack-backup"]
+        )
+
+        self.assertEqual([unit["name"] for unit in units], ["media-stack-backup"])
 
     def test_reboot_markers_are_fixed_and_distinguish_unavailable(self):
         cases = {
@@ -1620,6 +1654,22 @@ class HelperCleanupTest(unittest.TestCase):
         self.assertEqual(
             self.registry.section(self.ticks[0])["status"], "clean"
         )
+
+    def test_an_own_helper_created_after_the_timeout_is_collected_after_the_grace(self):
+        # Docker created it, but the agent never received its ID.
+        ident = self.docker.add_helper(
+            owner=self.registry.owner,
+            instance=self.registry.instance,
+            state="created",
+            created=self.ticks[0],
+        )
+
+        self.assertEqual(self._reaper().sweep()["deleted"], 0)
+        self.assertIn(ident, self.docker.containers)
+
+        self.ticks[0] += helper_cleanup.MIN_AGE_SECONDS
+        self.assertEqual(self._reaper().sweep()["deleted"], 1)
+        self.assertNotIn(ident, self.docker.containers)
 
     def test_a_too_recent_orphan_is_preserved(self):
         self.docker.add_helper(
