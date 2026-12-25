@@ -1,6 +1,6 @@
-import { bytes, percent } from "@/lib/format";
+import { bytes, percent, uptime } from "@/lib/format";
 import type { Metrics, Overview } from "@/lib/types";
-import { Panel, StatusDot } from "../ui";
+import { Disclosure, Panel, StatusDot } from "../ui";
 import styles from "./overview.module.css";
 import {
   Meter,
@@ -12,15 +12,9 @@ import {
   type Level,
 } from "./shared";
 
-const temperatureWords: Record<Level, string> = {
-  normal: "normal",
+const temperatureWords: Partial<Record<Level, string>> = {
   watch: "vigilar",
   high: "alta",
-};
-const volumeWords: Record<Level, string> = {
-  normal: "con espacio",
-  watch: "vigilar",
-  high: "casi lleno",
 };
 const breakdownWords: [keyof NonNullable<Metrics["cpuBreakdown"]>, string][] = [
   ["user", "usuario"],
@@ -47,312 +41,294 @@ export function volumesOf(metrics: Metrics) {
   return metrics.disks;
 }
 
-export function CpuPanel({ metrics }: { metrics: Metrics }) {
-  const cores = metrics.cpuCores ?? [];
+function Cores({ metrics }: { metrics: Metrics }) {
   const breakdown = metrics.cpuBreakdown;
   return (
-    <Panel
-      id="cpu-title"
-      title="CPU"
-      count={cores.length ? `${cores.length} hilos` : undefined}
-    >
-      {cores.length ? (
-        <div className={styles.cores} data-cpu-cores="">
-          {cores.map((value, index) => (
-            <div className={styles.core} key={index} data-cpu-core={index}>
-              <span className={styles.coreValue}>{percent(value)}</span>
-              <span className={styles.coreBar}>
-                <i
-                  style={{
-                    blockSize: `${Math.min(100, Math.max(0, value ?? 0))}%`,
-                  }}
-                />
-              </span>
-              <span className={styles.coreName}>{index}</span>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className={styles.emptyNote}>Sin datos por núcleo.</p>
-      )}
+    <>
+      <div className={styles.cores} data-cpu-cores="">
+        {metrics.cpuCores?.map((value, index) => (
+          <div className={styles.core} key={index} data-cpu-core={index}>
+            <span className={styles.coreValue}>{percent(value)}</span>
+            <span className={styles.coreBar}>
+              <i
+                style={{
+                  blockSize: `${Math.min(100, Math.max(0, value ?? 0))}%`,
+                }}
+              />
+            </span>
+          </div>
+        ))}
+      </div>
       {breakdown && (
-        <div className={styles.chips} data-cpu-breakdown="">
+        <p className={styles.legend} data-cpu-breakdown="">
           {breakdownWords.map(([key, label]) => (
-            <span className={styles.chip} key={key}>
+            <span key={key}>
               {label} <b>{percent(breakdown[key])}</b>
             </span>
           ))}
-        </div>
+        </p>
       )}
-      {metrics.load && (
-        <div className={styles.chips} data-load="">
-          <span className={styles.chip}>
-            carga{" "}
-            <b>
-              {metrics.load
-                .map((value) =>
-                  value.toLocaleString("es", { maximumFractionDigits: 2 }),
-                )
-                .join(" · ")}
-            </b>
+    </>
+  );
+}
+
+function MemoryParts({ memory }: { memory: Metrics["memory"] }) {
+  const cache = memory.cache ?? 0;
+  const free = Math.max(0, memory.total - memory.used - cache);
+  const parts = [
+    { id: "used", label: "En uso", value: memory.used, color: "var(--lilac)" },
+    ...(memory.cache === undefined
+      ? []
+      : [{ id: "cache", label: "Caché", value: cache, color: "var(--peach)" }]),
+    { id: "free", label: "Libre", value: free, color: "var(--ctrl-line)" },
+  ];
+  return (
+    <>
+      <div className={styles.stack} aria-hidden="true">
+        {parts.map((part) => (
+          <i
+            key={part.id}
+            style={{
+              inlineSize: `${(part.value / memory.total) * 100}%`,
+              background: part.color,
+            }}
+          />
+        ))}
+      </div>
+      <p className={styles.legend}>
+        {parts.map((part) => (
+          <span key={part.id} data-memory={part.id}>
+            <i className="dot" style={{ color: part.color }} aria-hidden="true" />
+            {part.label} <b>{bytes(part.value)}</b>
           </span>
-        </div>
-      )}
-    </Panel>
-  );
-}
-
-export function MemoryPanel({ metrics }: { metrics: Metrics }) {
-  const memory = metrics.memory;
-  const cache = memory.cache;
-  const swap = memory.swap;
-  const used = (memory.used / memory.total) * 100;
-  const cachePct =
-    cache === undefined ? 0 : (cache / memory.total) * 100;
-  const freePct = Math.max(0, 100 - used - cachePct);
-  return (
-    <Panel id="memory-title" title="Memoria" count={percent(used)}>
-      <div className={styles.metricGrid}>
-        <div data-memory="used">
-          <span className={styles.metricLabel}>En uso</span>
-          <span className={styles.metricValue}>{bytes(memory.used)}</span>
-          <span className={styles.metricNote}>
-            {percent(used)} de {bytes(memory.total)}
+        ))}
+        {memory.swap && (
+          <span data-memory="swap">
+            Swap <b>{bytes(memory.swap.used)}</b> de {bytes(memory.swap.total)}
           </span>
-        </div>
-        {cache !== undefined && (
-          <div data-memory="cache">
-            <span className={styles.metricLabel}>Caché</span>
-            <span className={styles.metricValue}>{bytes(cache)}</span>
-            <span className={styles.metricNote}>buffers y caché reclamable</span>
-          </div>
         )}
-        {swap && (
-          <div data-memory="swap">
-            <span className={styles.metricLabel}>Swap</span>
-            <span className={styles.metricValue}>{bytes(swap.used)}</span>
-            <span className={styles.metricNote}>
-              de {bytes(swap.total)} ·{" "}
-              {percent(swap.total ? (swap.used / swap.total) * 100 : 0)}
-            </span>
-          </div>
-        )}
-      </div>
-      {cache !== undefined && (
-        <>
-          <div
-            className={styles.stack}
-            role="img"
-            aria-label={`Memoria: ${bytes(memory.used)} en uso, ${bytes(cache)} en caché y ${percent(freePct)} libre`}
-          >
-            <i style={{ inlineSize: `${used}%`, background: "var(--lilac)" }} />
-            <i style={{ inlineSize: `${cachePct}%`, background: "var(--peach)" }} />
-            <i style={{ inlineSize: `${freePct}%`, background: "var(--panel2)" }} />
-          </div>
-          <div className={styles.legend}>
-            <span>
-              <i className="dot" style={{ color: "var(--lilac)" }} />
-              usada <b>{bytes(memory.used)}</b>
-            </span>
-            <span>
-              <i className="dot" style={{ color: "var(--peach)" }} />
-              caché <b>{bytes(cache)}</b>
-            </span>
-            <span>
-              <i className="dot" style={{ color: "var(--panel2)" }} />
-              libre <b>{percent(freePct)}</b>
-            </span>
-          </div>
-        </>
-      )}
-    </Panel>
+      </p>
+    </>
   );
 }
 
-export function NetworkPanel({ metrics }: { metrics: Metrics }) {
-  const interfaces = metrics.network.interfaces ?? [];
+function Interfaces({
+  interfaces,
+}: {
+  interfaces: NonNullable<Metrics["network"]["interfaces"]>;
+}) {
   return (
-    <Panel
-      id="network-title"
-      title="Red por interfaz"
-      count={interfaces.length || undefined}
-    >
-      <div className="table-scroll">
-        <table className={`data-table ${styles.table}`} data-network-table="">
-          <thead>
-            <tr>
-              <th scope="col">Interfaz</th>
-              <th scope="col" className="numeric">
-                Entrada
-              </th>
-              <th scope="col" className="numeric">
-                Salida
-              </th>
-              <th scope="col" className="numeric">
-                Total
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {interfaces.map((network) => (
-              <tr key={network.name} data-interface={network.name}>
-                <td className="name-cell">
-                  <span className="row-title">
-                    <StatusDot tone={network.rx ? "gain" : "muted"} />
-                    <strong>{network.name}</strong>
-                  </span>
-                  <span className="row-meta">
-                    {bytes(network.rx, true)} de entrada
-                  </span>
-                </td>
-                <td className="numeric">{bytes(network.rx, true)}</td>
-                <td className="numeric">{bytes(network.tx, true)}</td>
-                <td className="numeric mono soft">
-                  {bytes(network.rxTotal + network.txTotal)}
-                </td>
-              </tr>
-            ))}
-            {!interfaces.length && (
-              <tr className="empty-row">
-                <td colSpan={4}>Sin interfaces</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </Panel>
-  );
-}
-
-export function LatencyPanel({ metrics }: { metrics: Metrics }) {
-  const latency = metrics.io.latency;
-  const devices = latency?.devices ?? [];
-  return (
-    <Panel
-      id="latency-title"
-      title="Latencia de discos"
-      count={latency ? percent(latency.utilization) : undefined}
-    >
-      <div className="table-scroll">
-        <table className={`data-table ${styles.table}`} data-latency-table="">
-          <thead>
-            <tr>
-              <th scope="col">Disco</th>
-              <th scope="col" className="numeric">
-                Lectura
-              </th>
-              <th scope="col" className="numeric">
-                Escritura
-              </th>
-              <th scope="col" className="numeric">
-                Uso
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {devices.map((device) => (
-              <tr key={device.name} data-latency={device.name}>
-                <td className="name-cell">
-                  <span className="row-title">
-                    <StatusDot
-                      tone={
-                        device.utilization && device.utilization > 80
-                          ? "loss"
-                          : "gain"
-                      }
-                    />
-                    <strong>{device.name}</strong>
-                  </span>
-                </td>
-                <td className="numeric">{milliseconds(device.readMs)}</td>
-                <td className="numeric">{milliseconds(device.writeMs)}</td>
-                <td className="numeric">
-                  {percent(device.utilization)}
-                </td>
-              </tr>
-            ))}
-            {!devices.length && (
-              <tr className="empty-row">
-                <td colSpan={4}>Sin datos de latencia</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </Panel>
-  );
-}
-
-export function RaidPanel({ metrics }: { metrics: Metrics }) {
-  const raid = metrics.raid ?? [];
-  return (
-    <Panel id="raid-title" title="RAID" count={raid.length || undefined}>
-      <div className={styles.raidList}>
-        {raid.map((array) => {
-          const healthy = ["clean", "active"].includes(
-            (array.state ?? "").toLowerCase(),
-          );
-          return (
-            <div className={styles.raidRow} key={array.name} data-raid={array.name}>
-              <div>
-                <span className={styles.raidName}>
-                  <StatusDot tone={healthy ? "gain" : "peach"} />
-                  {array.name}
+    <div className="table-scroll">
+      <table className={`data-table ${styles.table}`} data-network-table="">
+        <thead>
+          <tr>
+            <th scope="col">Interfaz</th>
+            <th scope="col" className="numeric">
+              Entrada
+            </th>
+            <th scope="col" className="numeric">
+              Salida
+            </th>
+            <th scope="col" className="numeric">
+              Total
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {interfaces.map((network) => (
+            <tr key={network.name} data-interface={network.name}>
+              <td className="name-cell">
+                <strong>{network.name}</strong>
+                <span className="row-meta">
+                  {bytes(network.rx, true)} de entrada
                 </span>
-                <span className={styles.raidMeta}>
-                  {[array.level, bytes(array.capacity)]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              </div>
-              <span className={healthy ? "gain" : "warn"}>
-                {array.state ?? "—"} · {array.disks ?? "—"} discos
-              </span>
-            </div>
-          );
-        })}
-        {!raid.length && (
-          <p className={styles.emptyNote}>Sin arrays.</p>
-        )}
-      </div>
-    </Panel>
+              </td>
+              <td className="numeric">{bytes(network.rx, true)}</td>
+              <td className="numeric">{bytes(network.tx, true)}</td>
+              <td className={`numeric muted ${styles.compactValue}`}>
+                {bytes(network.rxTotal + network.txTotal)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
-export function SystemPanel({ metrics }: { metrics: Metrics }) {
-  const system = metrics.system;
+type Latency = NonNullable<Metrics["io"]["latency"]>;
+
+function Latencies({ devices }: { devices: Latency["devices"] }) {
   return (
-    <Panel id="system-title" title="Sistema">
-      {system ? (
-        <div className={styles.systemList} data-system="">
-          <div data-system-field="cpu">
-            <span className={styles.metricLabel}>Procesador</span>
-            <span className={styles.systemValue}>{system.cpuModel ?? "—"}</span>
-            <span className={styles.metricNote}>
-              {[
-                system.cores && `${system.cores} núcleos`,
-                system.threads && `${system.threads} hilos`,
-                system.sockets && `${system.sockets} socket`,
-              ]
+    <div className="table-scroll">
+      <table className={`data-table ${styles.table}`} data-latency-table="">
+        <thead>
+          <tr>
+            <th scope="col">Disco</th>
+            <th scope="col" className="numeric">
+              Lectura
+            </th>
+            <th scope="col" className="numeric">
+              Escritura
+            </th>
+            <th scope="col" className="numeric">
+              Uso
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {devices.map((device) => (
+            <tr key={device.name} data-latency={device.name}>
+              <td className="name-cell">
+                <strong>{device.name}</strong>
+                <span className="row-meta">
+                  {milliseconds(device.readMs)} · {milliseconds(device.writeMs)}
+                </span>
+              </td>
+              <td className="numeric">{milliseconds(device.readMs)}</td>
+              <td className="numeric">{milliseconds(device.writeMs)}</td>
+              <td
+                className={`numeric ${styles.compactValue} ${busy(device.utilization) ? "peach" : ""}`}
+              >
+                {percent(device.utilization)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const busy = (utilization: number | null | undefined) =>
+  (utilization ?? 0) > 80;
+const healthyArray = (state: string | null | undefined) =>
+  ["clean", "active"].includes((state ?? "").toLowerCase());
+
+function Arrays({ raid }: { raid: NonNullable<Metrics["raid"]> }) {
+  return (
+    <ul className={styles.facts}>
+      {raid.map((array) => {
+        const healthy = healthyArray(array.state);
+        return (
+          <li key={array.name} data-raid={array.name}>
+            <strong>{array.name}</strong>
+            <span>
+              {[array.level, bytes(array.capacity), `${array.disks ?? "—"} discos`]
                 .filter(Boolean)
                 .join(" · ")}
             </span>
-          </div>
-          <div data-system-field="kernel">
-            <span className={styles.metricLabel}>Kernel</span>
-            <span className={styles.systemValue}>{system.kernel ?? "—"}</span>
-            <span className={styles.metricNote}>{system.arch ?? "—"}</span>
-          </div>
-          <div data-system-field="os">
-            <span className={styles.metricLabel}>Sistema operativo</span>
-            <span className={styles.systemValue}>{system.osName ?? "—"}</span>
-            <span className={styles.metricNote}>
-              {bytes(system.memoryTotal)} de RAM
+            <span className={`${styles.factState} ${healthy ? "" : "peach"}`}>
+              <StatusDot tone={healthy ? "gain" : "peach"} />
+              {array.state ?? "—"}
             </span>
-          </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function SystemFacts({ system }: { system: NonNullable<Metrics["system"]> }) {
+  const facts = [
+    ["cpu", "Procesador", system.cpuModel],
+    [
+      "cores",
+      "Núcleos",
+      system.cores && `${system.cores}, ${system.threads ?? "—"} hilos`,
+    ],
+    ["memory", "RAM", bytes(system.memoryTotal)],
+    ["os", "Sistema operativo", system.osName],
+    [
+      "kernel",
+      "Kernel",
+      [system.kernel, system.arch].filter(Boolean).join(" · "),
+    ],
+  ] as const;
+  return (
+    <dl className={styles.facts} data-system="">
+      {facts.map(([id, label, value]) => (
+        <div key={id} data-system-field={id}>
+          <dt>{label}</dt>
+          <dd>{value || "—"}</dd>
         </div>
-      ) : (
-        <p className={styles.emptyNote}>Sin datos del sistema.</p>
+      ))}
+    </dl>
+  );
+}
+
+/** What the host is made of: one line each, the detail inside. */
+export function HardwarePanel({ metrics }: { metrics: Metrics }) {
+  const { memory, system } = metrics;
+  const cores = metrics.cpuCores ?? [];
+  const interfaces = metrics.network.interfaces ?? [];
+  const latency = metrics.io.latency;
+  const raid = metrics.raid ?? [];
+  const failing = raid.filter((array) => !healthyArray(array.state));
+  const busiest = Math.max(0, ...cores.map((value) => value ?? 0));
+  return (
+    <Panel id="hardware-title" title="Hardware">
+      {cores.length > 0 && (
+        <Disclosure
+          title="Procesador"
+          value={`el hilo más cargado, al ${percent(busiest)}`}
+          data-hardware="cpu"
+        >
+          <Cores metrics={metrics} />
+        </Disclosure>
+      )}
+      <Disclosure
+        title="Memoria"
+        value={`${bytes(Math.max(0, memory.total - memory.used))} disponibles`}
+        data-hardware="memory"
+      >
+        <MemoryParts memory={memory} />
+      </Disclosure>
+      {interfaces.length > 0 && (
+        <Disclosure
+          title="Red"
+          value={`${interfaces.length} ${interfaces.length === 1 ? "interfaz" : "interfaces"}`}
+          data-hardware="network"
+        >
+          <Interfaces interfaces={interfaces} />
+        </Disclosure>
+      )}
+      {latency && latency.devices.length > 0 && (
+        <Disclosure
+          title="Discos"
+          value={`uso ${percent(latency.utilization)}`}
+          tone={
+            latency.devices.some((device) => busy(device.utilization))
+              ? "peach"
+              : undefined
+          }
+          data-hardware="disks"
+        >
+          <Latencies devices={latency.devices} />
+        </Disclosure>
+      )}
+      {raid.length > 0 && (
+        <Disclosure
+          title="RAID"
+          value={
+            failing.length
+              ? failing.map((array) => `${array.name}: ${array.state ?? "—"}`).join(", ")
+              : "correcto"
+          }
+          tone={failing.length ? "peach" : undefined}
+          data-hardware="raid"
+        >
+          <Arrays raid={raid} />
+        </Disclosure>
+      )}
+      {system && (
+        <Disclosure
+          title="Sistema"
+          value={`${uptime(metrics.uptime)} en marcha`}
+          data-hardware="system"
+        >
+          <SystemFacts system={system} />
+        </Disclosure>
       )}
     </Panel>
   );
@@ -367,21 +343,13 @@ export function VolumesPanel({
 }) {
   const volumes = volumesOf(metrics);
   return (
-    <Panel id="volumes-title" title="Volúmenes" count={volumes.length}>
+    <Panel id="volumes-title" title="Volúmenes">
       <div className="table-scroll">
         <table className={`data-table ${styles.table}`} data-volume-table="">
           <thead>
             <tr>
               <th scope="col">Volumen</th>
-              <th scope="col" className="numeric">
-                Ocupado
-              </th>
-              <th scope="col" className="numeric">
-                Libre
-              </th>
-              <th scope="col" className="numeric">
-                Capacidad
-              </th>
+              <th scope="col">Libre</th>
               <th scope="col">Uso</th>
             </tr>
           </thead>
@@ -397,18 +365,15 @@ export function VolumesPanel({
                   data-level={level}
                 >
                   <td className="name-cell">
-                    <span className="row-title">
-                      <StatusDot tone={tone} />
-                      <strong>{volume.name}</strong>
-                    </span>
-                    <span className={`row-meta ${tone}`}>
-                      {volumeWords[level]} · {bytes(volume.free)} libres de{" "}
-                      {bytes(volume.total)}
+                    <strong>{volume.name}</strong>
+                    <span className="row-meta">
+                      {bytes(volume.free)} libres
                     </span>
                   </td>
-                  <td className="numeric">{bytes(volume.used)}</td>
-                  <td className="numeric">{bytes(volume.free)}</td>
-                  <td className="numeric">{bytes(volume.total)}</td>
+                  <td>
+                    {bytes(volume.free)}{" "}
+                    <span className="muted">de {bytes(volume.total)}</span>
+                  </td>
                   <td className={styles.compactValue}>
                     <span className={styles.usage}>
                       <Meter
@@ -416,7 +381,9 @@ export function VolumesPanel({
                         value={used}
                         tone={tone}
                       />
-                      <span className={tone}>{percent(Math.round(used))}</span>
+                      <span className={level === "normal" ? "" : tone}>
+                        {percent(Math.round(used))}
+                      </span>
                     </span>
                   </td>
                 </tr>
@@ -424,7 +391,7 @@ export function VolumesPanel({
             })}
             {!volumes.length && (
               <tr className="empty-row">
-                <td colSpan={5}>Sin volúmenes</td>
+                <td colSpan={3}>Sin volúmenes</td>
               </tr>
             )}
           </tbody>
@@ -445,93 +412,30 @@ export function TemperaturesPanel({
     <Panel
       id="temperatures-title"
       title="Temperaturas"
-      count={metrics.temperatures.length}
     >
-      <div className="table-scroll">
-        <table className={`data-table ${styles.table}`} data-sensor-table="">
-          <thead>
-            <tr>
-              <th scope="col">Sensor</th>
-              <th scope="col" className="numeric">
-                Valor
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {metrics.temperatures.map((sensor) => {
-              const level = temperatureLevel(
-                sensor.value,
-                settings.temperature,
-              );
-              return (
-                <tr
-                  key={sensor.name}
-                  data-sensor={sensor.name}
-                  data-level={level}
-                >
-                  <td className="name-cell">
-                    <span className="row-title">
-                      <StatusDot tone={levelTone[level]} />
-                      <strong>{sensor.name}</strong>
-                    </span>
-                    <span className={`row-meta ${levelTone[level]}`}>
-                      {temperatureWords[level]}
-                    </span>
-                  </td>
-                  <td className={`numeric ${styles.compactValue}`}>
-                    {celsius(sensor.value)}
-                  </td>
-                </tr>
-              );
-            })}
-            {!metrics.temperatures.length && (
-              <tr className="empty-row">
-                <td colSpan={2}>Sin sensores</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      <ul className={styles.facts} data-sensor-table="">
+        {metrics.temperatures.map((sensor) => {
+          const level = temperatureLevel(sensor.value, settings.temperature);
+          const tone = level === "normal" ? "" : levelTone[level];
+          return (
+            <li key={sensor.name} data-sensor={sensor.name} data-level={level}>
+              <strong>{sensor.name}</strong>
+              <span className={`${styles.factState} ${tone}`}>
+                {level !== "normal" && (
+                  <>
+                    <StatusDot tone={levelTone[level]} />
+                    {temperatureWords[level]} ·{" "}
+                  </>
+                )}
+                {celsius(sensor.value)}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {!metrics.temperatures.length && (
+        <p className={styles.emptyNote}>Sin sensores</p>
+      )}
     </Panel>
   );
 }
-
-export function IoPanel({ metrics }: { metrics: Metrics }) {
-  return (
-    <Panel id="io-title" title="Actividad de discos">
-      <div className="table-scroll">
-        <table className={`data-table ${styles.table}`} data-io-table="">
-          <thead>
-            <tr>
-              <th scope="col">Medida</th>
-              <th scope="col" className="numeric">
-                Ahora
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {(
-              [
-                ["read", "Lectura", metrics.io.read],
-                ["write", "Escritura", metrics.io.write],
-              ] as const
-            ).map(([id, label, value]) => (
-              <tr key={id} data-io={id}>
-                <td className="name-cell">
-                  <span className="row-title">
-                    <StatusDot tone={value ? "accent" : "muted"} />
-                    <strong>{label}</strong>
-                  </span>
-                </td>
-                <td className={`numeric ${styles.compactValue}`}>
-                  {bytes(value, true)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Panel>
-  );
-}
-

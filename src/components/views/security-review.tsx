@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import type { MaintenanceReview } from "@/lib/maintenance";
 import type { SnapshotState } from "@/lib/maintenance-polling";
 import { maintenanceDate, securityPinReason, securityReviewReason, securityReviewRows } from "@/lib/security-review";
+import { ChevronDown } from "lucide-react";
 import { Panel } from "../ui";
 import { useHostScope } from "../host-context";
 import { useMaintenanceSnapshot } from "./use-maintenance-snapshot";
@@ -72,16 +73,19 @@ function CandidateDetail({ id, name, review }: { id: string; name: string; revie
       <h3>{name}</h3>
       <p className="mono soft">{review.from ?? "Desconocida"} → {review.to ?? "Desconocida"}</p>
       <ul className={styles.metrics}>
-        <li data-cves-fixed={review.cves}>{review.cves} CVE graves {review.cves === 1 ? "corregida" : "corregidas"}</li>
+        <li data-cves-fixed={review.cves}>{review.cves} CVE {review.cves === 1 ? "grave corregida" : "graves corregidas"}</li>
         <li className={review.newSevere ? "peach" : "soft"} data-cves-new={review.newSevere}>
-          {review.newSevere} CVE graves {review.newSevere === 1 ? "nueva o agravada" : "nuevas o agravadas"}
+          {review.newSevere} CVE {review.newSevere === 1 ? "grave nueva o agravada" : "graves nuevas o agravadas"}
         </li>
       </ul>
       {reason.label && <strong>{reason.label}</strong>}
       <p>{reason.next}</p>
       {(review.verifiedAt || review.reason) && (
         <details className={styles.technical} data-review-analysis="">
-          <summary>Detalles del análisis</summary>
+          <summary>
+            Detalles del análisis
+            <ChevronDown className="chevron-down" aria-hidden="true" />
+          </summary>
           {review.verifiedAt && <p className={styles.note}>{maintenanceDate(review.verifiedAt)}</p>}
           {review.reason && <p>{review.reason}</p>}
         </details>
@@ -92,14 +96,19 @@ function CandidateDetail({ id, name, review }: { id: string; name: string; revie
 
 export function SecurityPins() {
   const { snapshot, stale, phase } = useMaintenanceSnapshot();
-  return <details className={styles.disclosure} data-security-pins="">
-    <summary>Versiones fijadas por seguridad · {snapshot ? snapshot.security.pins.length : "Sin datos"}</summary>
-    <div className={styles.body}>
+  return <details className={`data-panel ${styles.disclosure}`} data-security-pins="">
+    <summary className="panel-head">
+      <h2>
+        Versiones fijadas
+        <span className="panel-count">{snapshot ? snapshot.security.pins.length : "Sin datos"}</span>
+      </h2>
+      <ChevronDown className="chevron-down" aria-hidden="true" />
+    </summary>
+    <div className={styles.pins}>
       {stale && <p role="status">Sin actualizar · datos anteriores.</p>}
       {!snapshot ? <p>{phase === "loading" ? "Cargando…" : "No se pudieron obtener las versiones fijadas."}</p> : <>
-        <p>Estas imágenes sustituyen a las de la Plantilla. Su presencia no significa que haya una revisión pendiente ni confirma qué imagen está ejecutándose.</p>
         {snapshot.degraded.includes("security") && <p role="status">Datos de seguridad incompletos.</p>}
-        <ul className={styles.list}>{snapshot.security.pins.map((pin) => <li className={styles.pin} key={pin.service} data-security-pin={pin.service}><strong>{pin.service}</strong><span className="mono">{pin.version ?? pin.image}</span><p className={styles.pinReason} data-pin-reason={pin.reason ? "recorded" : "unrecorded"}>{securityPinReason(pin.reason)}</p><details className={styles.technical}><summary>Referencia de imagen</summary><p className="mono">{pin.image}</p></details></li>)}</ul>
+        <ul className={styles.list}>{snapshot.security.pins.map((pin) => <li className={styles.pin} key={pin.service} data-security-pin={pin.service}><strong>{pin.service}</strong><span className="soft">{pin.version ?? pin.image}</span><p className={styles.pinReason} data-pin-reason={pin.reason ? "recorded" : "unrecorded"}>{securityPinReason(pin.reason)}</p><p className={`mono ${styles.pinReason}`}>{pin.image}</p></li>)}</ul>
         {!snapshot.security.pins.length && <p>No hay versiones fijadas en los datos recibidos.</p>}
       </>}
     </div>

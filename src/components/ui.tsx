@@ -1,9 +1,15 @@
-import type { ReactNode } from "react";
+import { ChevronDown, Ellipsis } from "lucide-react";
+import type { ComponentProps, ReactNode } from "react";
 
 export type Tone = "gain" | "loss" | "peach" | "lilac" | "accent" | "muted";
 
 export function StatusDot({ tone }: { tone: Tone }) {
   return <i className={`dot ${tone}`} aria-hidden="true" />;
+}
+
+/** In a strip only what is not fine carries a dot. */
+export function hasDot(tone: Tone | undefined): tone is Tone {
+  return tone !== undefined && tone !== "gain" && tone !== "muted";
 }
 
 export type StripSegment = {
@@ -31,7 +37,7 @@ export function StatusStrip({
         >
           <span className="strip-label">{segment.label}</span>
           <span className="strip-value">
-            {segment.tone && <StatusDot tone={segment.tone} />}
+            {hasDot(segment.tone) && <StatusDot tone={segment.tone} />}
             {segment.value}
           </span>
           {segment.detail && (
@@ -70,6 +76,40 @@ export function Panel({
       {children}
     </section>
   );
+}
+
+/** One line with its value that opens into the detail. */
+export function Disclosure({
+  title,
+  value,
+  tone,
+  children,
+  ...details
+}: {
+  title: ReactNode;
+  value?: ReactNode;
+  /** Only for a state that needs attention. */
+  tone?: Tone;
+  children: ReactNode;
+} & Omit<ComponentProps<"details">, "title" | "children">) {
+  return (
+    <details {...details} className="disclosure">
+      <summary>
+        <span className="disclosure-title">{title}</span>
+        <span className={`disclosure-value ${tone ?? "muted"}`}>
+          {tone && <StatusDot tone={tone} />}
+          {value}
+        </span>
+        <ChevronDown aria-hidden="true" />
+      </summary>
+      {children}
+    </details>
+  );
+}
+
+/** Mark of a row whose actions appear when it is hovered or focused. */
+export function RowHint() {
+  return <Ellipsis className="row-hint" aria-hidden="true" />;
 }
 
 export function Segmented<T extends string>({

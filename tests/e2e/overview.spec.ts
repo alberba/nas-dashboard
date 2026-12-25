@@ -469,19 +469,23 @@ test("the summary fits a phone without scrolling sideways", async ({ page }) => 
   ).toBe(true);
 });
 
-test("resources shows current values, seven described charts and the hardware tables", async ({
+test("resources shows each measure with its described chart and opens the hardware detail", async ({
   page,
 }) => {
   const ranges = await open(page, "/?view=resources");
   const view = page.locator('[data-view="resources"]');
-  for (const segment of ["cpu", "memory", "network", "io", "uptime"])
-    await expect(
-      view.locator(`.status-strip [data-segment="${segment}"]`),
-    ).toBeVisible();
+  for (const measure of [
+    "cpu",
+    "memory",
+    "network",
+    "io",
+    "load",
+    "latency",
+    "storage",
+  ])
+    await expect(view.locator(`[data-measure="${measure}"]`)).toBeVisible();
 
-  const charts = view.locator(
-    'section[aria-labelledby="history-title"] [data-chart]',
-  );
+  const charts = view.locator("[data-measure] [data-chart]");
   await expect(charts).toHaveCount(7);
   const descriptions = new Set<string | null>();
   for (const chart of await charts.all()) {
@@ -493,9 +497,13 @@ test("resources shows current values, seven described charts and the hardware ta
   // Each description is built from its own series, so no two are alike.
   expect(descriptions.size).toBe(7);
 
+  // The hardware waits closed: each row opens its own detail.
+  const hardware = view.locator("[data-hardware]");
+  await expect(hardware).toHaveCount(6);
+  await expect(view.locator("[data-cpu-breakdown]")).toBeHidden();
+  for (const row of await hardware.all()) await row.locator("summary").click();
   await expect(view.locator("[data-cpu-core]")).toHaveCount(8);
   await expect(view.locator("[data-cpu-breakdown]")).toBeVisible();
-  await expect(view.locator("[data-load]")).toBeVisible();
   await expect(view.locator('[data-memory="swap"]')).toBeVisible();
   await expect(view.locator('[data-interface="eth0"]')).toBeVisible();
   await expect(view.locator('[data-latency="nvme0n1"]')).toBeVisible();
@@ -529,7 +537,9 @@ test("resources shows current values, seven described charts and the hardware ta
     "data-level",
     "normal",
   );
-  await expect(view.locator("[data-io]")).toHaveCount(2);
+  await expect(
+    view.locator('[data-measure="io"] [data-measure-series]'),
+  ).toHaveCount(2);
   await expect(view.locator('[data-volume="Biblioteca"]')).toHaveAttribute(
     "data-level",
     "high",
@@ -540,7 +550,7 @@ test("resources shows current values, seven described charts and the hardware ta
 
 });
 
-test("on a phone the strips use two columns and the tables become compact rows", async ({
+test("on a phone the period picker has equal columns and the tables become compact rows", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -548,13 +558,7 @@ test("on a phone the strips use two columns and the tables become compact rows",
     ["/?view=resources", "[data-volume-table]"],
   ]) {
     await open(page, path);
-    const strip = page.locator(".status-strip");
-    await expect(strip).toBeVisible();
-    expect(
-      await strip.evaluate(
-        (el) => getComputedStyle(el).gridTemplateColumns.split(" ").length,
-      ),
-    ).toBe(2);
+    await expect(page.locator(table)).toBeVisible();
     await expect(page.locator(`${table} thead`)).toBeHidden();
     // The period picker spans the panel in equal columns.
     const picker = page.locator('[role="group"]:has([data-range])');

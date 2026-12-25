@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import type { FileEntry, TrashEntry } from "@/lib/types";
 import { bytes } from "@/lib/format";
-import { Panel, StatusDot } from "./ui";
+import { Panel, RowHint, StatusDot } from "./ui";
 import styles from "./files-apps.module.css";
 
 export type ActionRequest = {
@@ -151,38 +151,41 @@ export function FileBrowser({
       data-active-root={root}
       data-path={path}
     >
-      <div className="columns">
-        <Panel
-          id="folder-title"
-          title={rootLabel}
-          count={busy ? undefined : visible.length}
-          className="main-column"
-          tools={
-            <div className="segmented" role="group" aria-label="Carpeta raíz">
-              {roots.map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  data-root={option.id}
-                  aria-pressed={option.id === root}
-                  onClick={() => option.id !== root && open("", option.id)}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          }
-        >
-          <div className={styles.bar}>
+      <div className={`page-tools ${styles.roots}`}>
+        <div className="segmented" role="group" aria-label="Carpeta raíz">
+          {roots.map((option) => (
             <button
+              key={option.id}
               type="button"
-              className="row-button"
-              aria-label="Subir a la carpeta superior"
-              disabled={!path || busy}
-              onClick={() => open(parts.slice(0, -1).join("/"))}
+              data-root={option.id}
+              aria-pressed={option.id === root}
+              onClick={() => option.id !== root && open("", option.id)}
             >
-              <ArrowUp />
+              {option.label}
             </button>
+          ))}
+        </div>
+      </div>
+      <div className="columns">
+        <section
+          className="data-panel main-column"
+          aria-labelledby="folder-title"
+        >
+          <h2 id="folder-title" className="sr-only">
+            {parts.at(-1) ?? rootLabel}
+          </h2>
+          <div className={styles.bar}>
+            {path && (
+              <button
+                type="button"
+                className="row-button"
+                aria-label="Subir a la carpeta superior"
+                disabled={busy}
+                onClick={() => open(parts.slice(0, -1).join("/"))}
+              >
+                <ArrowUp />
+              </button>
+            )}
             <nav className={styles.crumbs} aria-label="Ruta">
               <ol>
                 <li>
@@ -192,7 +195,7 @@ export function FileBrowser({
                     aria-current={path ? undefined : "location"}
                     onClick={() => open("")}
                   >
-                    {root}
+                    {rootLabel}
                   </button>
                 </li>
                 {parts.map((part, index) => {
@@ -223,7 +226,7 @@ export function FileBrowser({
                   setSearch(e.target.value);
                   setLimit(page);
                 }}
-                placeholder="Buscar en esta carpeta"
+                placeholder="Buscar"
                 type="search"
               />
             </label>
@@ -266,7 +269,7 @@ export function FileBrowser({
                     : item.directory
                       ? Folder
                       : File;
-                  const size = item.directory ? "Carpeta" : bytes(item.size);
+                  const size = item.directory ? "—" : bytes(item.size);
                   return (
                     <tr key={item.path} data-entry={item.path} data-kind={kind}>
                       <td className="name-cell">
@@ -293,7 +296,9 @@ export function FileBrowser({
                         <span className="row-meta muted">
                           {item.symlink
                             ? "Enlace · acceso desactivado"
-                            : `${size} · ${date(item.modified)}`}
+                            : item.directory
+                              ? date(item.modified)
+                              : `${size} · ${date(item.modified)}`}
                         </span>
                       </td>
                       <td className="muted">
@@ -301,11 +306,12 @@ export function FileBrowser({
                           ? "Enlace · acceso desactivado"
                           : date(item.modified)}
                       </td>
-                      <td className="numeric soft">
+                      <td className={`numeric ${item.directory ? "muted" : "soft"}`}>
                         {item.symlink ? "—" : size}
                       </td>
                       <td className="numeric actions-cell">
                         <div className="row-actions">
+                          <RowHint />
                           <button
                             type="button"
                             className="row-button"
@@ -399,18 +405,19 @@ export function FileBrowser({
               {error || "Leyendo el NAS…"}
             </p>
           )}
-        </Panel>
+        </section>
         <div className="side-column">
           <Panel
             id="trash-title"
             title="Papelera"
-            count={trash.length}
+            count={trash.length || undefined}
             tools={
               <button
                 type="button"
-                className={`secondary danger-text ${styles.smallButton}`}
+                className="text-button"
                 aria-label="Vaciar la papelera"
-                disabled={!connected || !trash.length}
+                hidden={!trash.length}
+                disabled={!connected}
                 onClick={() =>
                   request({
                     body: {
@@ -441,13 +448,13 @@ export function FileBrowser({
                   >
                     <div className={styles.trashText}>
                       <strong>{item.name}</strong>
-                      <span className={`mono muted ${styles.trashOrigin}`}>
+                      <span className={`muted ${styles.trashOrigin}`}>
                         {item.root}/{item.path}
                       </span>
                       <span
                         className={`${styles.trashExpiry} ${expiring ? "peach" : "muted"}`}
                       >
-                        <StatusDot tone={expiring ? "peach" : "muted"} />
+                        {expiring && <StatusDot tone="peach" />}
                         {expiry(item.expiresAt, now)}
                       </span>
                     </div>
@@ -498,18 +505,13 @@ export function FileBrowser({
               })}
               {!trash.length && !trashError && (
                 <li className={`muted ${styles.trashEmpty}`}>
-                  La papelera está vacía
+                  Vacía
                 </li>
               )}
             </ul>
-            {trashError ? (
+            {trashError && (
               <p className={`error ${styles.status}`} role="alert">
                 {trashError}
-              </p>
-            ) : (
-              <p className={`muted ${styles.trashNote}`}>
-                Cada elemento se elimina solo a los 7 días. Restaurar nunca
-                sobrescribe.
               </p>
             )}
           </Panel>

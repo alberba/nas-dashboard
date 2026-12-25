@@ -1,8 +1,15 @@
 .body {
-  padding: 18px;
+  padding: 0.25rem 1.125rem 1rem;
   display: grid;
-  gap: 12px;
+  gap: 0.75rem;
   min-inline-size: 0;
+  font-size: 0.875rem;
+}
+/* A short state in the place of the rows. */
+.line {
+  padding: 0 1.125rem 1rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
 }
 .containerTable {
   min-inline-size: 32rem;
@@ -10,7 +17,7 @@
 .mainStack {
   display: flex;
   flex-direction: column;
-  gap: 1.125rem;
+  gap: 1rem;
 }
 .stoppedPanel summary {
   cursor: pointer;
@@ -34,8 +41,7 @@
   align-items: center;
   gap: 0.35rem;
   color: var(--peach);
-  font-size: 0.75rem;
-  font-weight: 800;
+  font-size: 0.8125rem;
   white-space: nowrap;
 }
 .stoppedProblems svg {
@@ -58,9 +64,9 @@
     transition: none;
   }
 }
-.stateText {
-  font-weight: 700;
-  white-space: nowrap;
+.aside {
+  color: var(--muted);
+  font-size: 0.8125rem;
 }
 .nameLink {
   display: inline-flex;
@@ -92,13 +98,11 @@
   display: inline-flex;
   align-items: center;
   padding: 0.125rem 0.5rem;
-  border: 1px solid currentColor;
-  border-radius: 999px;
+  border-radius: 0.375rem;
   color: var(--accent);
   background: color-mix(in oklch, var(--accent) 12%, transparent);
-  font-family: var(--font-sans);
-  font-size: 0.6875rem;
-  font-weight: 750;
+  font-size: 0.75rem;
+  font-weight: 650;
   line-height: 1.4;
   white-space: nowrap;
 }
@@ -106,19 +110,22 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
-  margin-block-start: 0.35rem;
+  justify-content: end;
+  gap: 0.25rem 0.75rem;
 }
 .merge label {
-  display: inline-flex;
   flex-direction: row;
   align-items: center;
-  gap: 0.4rem;
-  min-block-size: 2.75rem;
+  gap: 0.5rem;
+  min-block-size: 2.25rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
 }
 .merge input[type="checkbox"] {
-  inline-size: 1.1rem;
-  block-size: 1.1rem;
+  inline-size: 1rem;
+  block-size: 1rem;
+  min-block-size: 0;
   flex: none;
 }
 .list {
@@ -126,56 +133,90 @@
   padding: 0;
   list-style: none;
 }
-.row {
+.event {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.625rem 1.125rem;
+  border-block-start: 1px solid var(--row-line);
+  font-size: 0.875rem;
+}
+.event time {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+/* Opened inside a row: the row already gives the margins. */
+.releaseTable .body {
+  justify-items: start;
+  max-inline-size: 28rem;
+  padding: 0 0 1rem;
+}
+.releaseTable .body .body {
+  inline-size: 100%;
+  padding: 0;
+}
+.releaseTable .body label:not(:has(input[type="checkbox"])) {
+  inline-size: 100%;
+}
+.disks > :global(.disclosure):first-child {
+  border-block-start: 1px solid var(--row-line);
+}
+.facts {
+  margin: 0;
+  padding: 0 1.125rem 0.75rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block: 0.125rem;
+}
+.facts dd {
+  margin: 0;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+}
+.progress {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding-block: 12px;
-  border-block-end: 1px solid var(--row-line);
-}
-.row > strong {
-  flex: 1 1 140px;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  padding: 0.75rem 1.125rem;
+  border-block-start: 1px solid var(--row-line);
+  font-size: 0.875rem;
 }
 .note {
-  color: var(--soft);
-  font-size: 12px;
+  color: var(--muted);
+  font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }
-.input {
-  inline-size: 100%;
-  min-block-size: 44px;
-  padding: 10px;
-  border: 1px solid var(--ctrl-line);
-  border-radius: 10px;
-  background: var(--bg);
-  color: var(--text);
+.filter {
+  inline-size: 12rem;
+  min-block-size: 2.25rem;
+  padding-block: 0;
+  padding-inline: 0.75rem;
+  border-color: transparent;
+  border-radius: 0.5625rem;
+  font-size: 0.875rem;
 }
-.button {
-  min-block-size: 44px;
-  padding-inline: 16px;
-  border-radius: 22px;
-  border: 1px solid var(--ctrl-line);
-  background: var(--panel2);
-  color: var(--text);
-  cursor: pointer;
+.release {
+  justify-content: start;
+  gap: 0.375rem;
+  min-block-size: 2.75rem;
+  padding: 0;
+  font-weight: 650;
 }
-.button:disabled {
-  opacity: 0.5;
-  cursor: default;
+.release > svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+  color: var(--muted);
 }
-.button:active {
-  background: var(--panel);
-}
-.button:focus-visible,
-.input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-@media (hover: hover) and (pointer: fine) {
-  .button:hover:enabled {
-    background: var(--row-hover);
-  }
+.release[aria-expanded="true"] > svg {
+  rotate: 180deg;
 }
 .log {
   padding: 14px;
@@ -188,51 +229,19 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.steps {
-  display: inline-flex;
-  gap: 3px;
-  margin-inline-end: 8px;
-}
-.steps i {
-  display: block;
-  inline-size: 14px;
-  block-size: 5px;
-  background: var(--line);
-  border-radius: 2px;
-}
-.steps i[data-state="done"] {
-  background: var(--gain);
-}
-.steps i[data-state="current"] {
-  background: var(--accent);
-}
-.steps i[data-state="failed"] {
-  background: var(--loss);
-}
 .pill {
   display: inline-flex;
   align-items: center;
-  min-block-size: 44px;
-  border: 1px solid var(--accent);
-  border-radius: 22px;
-  padding-inline: 10px;
+  padding: 0.125rem 0.5rem;
+  border-radius: 0.375rem;
   color: var(--accent);
-  font-size: 11px;
+  background: color-mix(in oklch, var(--accent) 12%, transparent);
+  font-size: 0.75rem;
+  font-weight: 650;
 }
 .expanded {
   background: color-mix(in oklch, var(--peach) 5%, var(--panel));
 }
-.dialog {
-  color: var(--text);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  inline-size: min(560px, 90vw);
-}
-.dialog::backdrop {
-  background: color-mix(in oklch, var(--bg) 80%, transparent);
-}
-
 @container (width < 36rem) {
   .containerTable {
     min-inline-size: 0;
@@ -240,10 +249,17 @@
   .pill {
     display: none;
   }
+  .releaseTable:global(.data-table) tr {
+    padding-inline: 1.125rem;
+  }
   .releaseTable:global(.data-table) td {
     display: block;
-    min-inline-size: 0;
+    padding: 0;
     overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .releaseTable:global(.data-table) td:nth-child(even) {
+    text-align: end;
   }
   .releaseTable:global(.data-table) td[colspan] {
     grid-column: 1 / -1;
@@ -268,28 +284,50 @@
   flex: 0 0 auto;
 }
 
-.activity {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  overflow: clip;
-}
+/* Everything that already happened: a line that opens into its own panels. */
 .activity > summary {
-  padding: 16px 18px;
-  min-block-size: 56px;
   cursor: pointer;
-  font-weight: 800;
+  list-style: none;
+}
+.activity > summary::-webkit-details-marker {
+  display: none;
 }
 .activity > summary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -3px;
+  outline-offset: -2px;
 }
-.activity > summary:active { background: var(--panel2); }
+.activityBody {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin-block-start: 1rem;
+}
 @media (hover: hover) and (pointer: fine) {
-  .activity > summary:hover { background: var(--row-hover); }
+  .activity > summary:hover {
+    background: var(--row-hover);
+  }
 }
-.namedSteps { display: flex; flex-wrap: wrap; gap: 6px; margin-block-end: 8px; }
-.namedSteps > span { padding: 4px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; color: var(--soft); }
-.namedSteps > span[data-state="done"] { color: var(--gain); }
-.namedSteps > span[data-state="current"] { color: var(--accent); }
-.namedSteps > span[data-state="failed"] { color: var(--loss); }
+.namedSteps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.namedSteps > span[data-state="done"] {
+  color: var(--soft);
+}
+.namedSteps > span[data-state="current"] {
+  color: var(--accent);
+}
+.namedSteps > span[data-state="failed"] {
+  color: var(--loss);
+}
+@media (pointer: coarse) {
+  .merge label,
+  .filter {
+    min-block-size: 2.75rem;
+  }
+  .filter {
+    font-size: 1rem;
+  }
+}

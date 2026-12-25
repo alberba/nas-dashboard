@@ -33,8 +33,8 @@ function stackedDescription(points: ReturnType<typeof pivotContainers>, series: 
 }
 
 const dockerCharts = [
-  { id: "containers-cpu", metric: "cpu", title: "Uso de CPU de Docker" },
-  { id: "containers-memory", metric: "memory", title: "Uso de memoria de Docker" },
+  { id: "containers-cpu", metric: "cpu", title: "CPU" },
+  { id: "containers-memory", metric: "memory", title: "Memoria" },
 ] as const;
 
 function stackedSeries(
@@ -118,9 +118,7 @@ export function ContainerHistoryPanel({
                 data-container-chart={chart.metric}
                 key={chart.id}
               >
-                <div>
-                  <h3 className={styles.chartTitle}>{chart.title}</h3>
-                </div>
+                <h3 className={styles.chartTitle}>{chart.title}</h3>
                 <Chart
                   id={chart.id}
                   history={points}

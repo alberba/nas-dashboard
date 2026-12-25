@@ -1,3 +1,4 @@
+import { bytes } from "../src/lib/format";
 import { describe, expect, it } from "vitest";
 import {
   containerColor,
@@ -31,6 +32,15 @@ describe("niceScale", () => {
     const step = scale.ticks[1] - scale.ticks[0];
     expect(step / 1024 ** 3).toBe(2);
     expect(scale.max).toBe(6 * 1024 ** 3);
+  });
+
+  it("keeps few ticks for every size between two binary units", () => {
+    for (const kind of ["bytes", "rate"] as const)
+      for (let value = 1; value < 1024 ** 4; value *= 1.37) {
+        const { max, ticks } = niceScale(value, kind);
+        expect(max).toBeGreaterThanOrEqual(value);
+        expect(ticks.length).toBeLessThanOrEqual(6);
+      }
   });
 
   it("falls back to a unit scale without data", () => {
@@ -75,5 +85,12 @@ describe("containerColor", () => {
   it("sweeps the spectrum by rank, heaviest at red", () => {
     expect(containerColor(0, 28)).toBe("hsl(0 72% 62%)");
     expect(containerColor(7, 28)).toBe("hsl(90 72% 62%)");
+  });
+});
+
+describe("bytes", () => {
+  it("names a unit for amounts under one byte", () => {
+    expect(bytes(0.4, true)).toBe("0 B/s");
+    expect(bytes(1024, true)).toBe("1 KB/s");
   });
 });

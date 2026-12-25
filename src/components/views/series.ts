@@ -127,9 +127,11 @@ export function niceScale(
     ? 1024 ** Math.floor(Math.log(rawStep) / Math.log(1024))
     : 10 ** Math.floor(Math.log10(rawStep));
   const norm = rawStep / magnitude;
-  const step =
-    magnitude *
-    (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 && !binary ? 2.5 : norm <= 5 ? 5 : binary ? 10 : 10);
+  // A binary magnitude spans 1–1024, so its steps go on after 10.
+  const steps = binary
+    ? [1, 2, 5, 10, 20, 50, 100, 200, 500, 1024]
+    : [1, 2, 2.5, 5, 10];
+  const step = magnitude * (steps.find((size) => norm <= size) ?? steps.at(-1)!);
   const max = Math.ceil(rawMax / step) * step;
   const ticks = Array.from({ length: Math.round(max / step) + 1 }, (_, i) => i * step);
   return { max, ticks };

@@ -194,7 +194,7 @@ export function ContainerLogs({ id, name }: { id: string; name: string }) {
         </label>
         <button
           type="button"
-          className={`secondary ${styles.tool}`}
+          className={`secondary ${styles.follow}`}
           data-logs-follow=""
           aria-pressed={following}
           onClick={() => {
@@ -203,41 +203,46 @@ export function ContainerLogs({ id, name }: { id: string; name: string }) {
           }}
         >
           <Satellite aria-hidden="true" />
-          Seguir en vivo
+          En vivo
         </button>
-        <button
-          type="button"
-          className={`secondary ${styles.tool}`}
-          data-logs-pause=""
-          aria-pressed={paused}
-          disabled={!following}
-          onClick={() => setPaused((value) => !value)}
-        >
-          {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
-          {paused ? "Reanudar" : "Pausar"}
-        </button>
-        <button
-          type="button"
-          className={`secondary ${styles.tool}`}
-          data-logs-refresh=""
-          onClick={() => {
-            restart();
-            setReload((value) => value + 1);
-          }}
-        >
-          <RefreshCw aria-hidden="true" />
-          Actualizar
-        </button>
-        <button
-          type="button"
-          className={`secondary ${styles.tool}`}
-          data-logs-download=""
-          disabled={!visible.length}
-          onClick={download}
-        >
-          <Download aria-hidden="true" />
-          Descargar
-        </button>
+        {following && (
+          <button
+            type="button"
+            className="secondary"
+            data-logs-pause=""
+            aria-pressed={paused}
+            onClick={() => setPaused((value) => !value)}
+          >
+            {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+            {paused ? "Reanudar" : "Pausar"}
+          </button>
+        )}
+        <span className={styles.tools}>
+          <button
+            type="button"
+            className="row-button"
+            data-logs-refresh=""
+            aria-label="Actualizar los logs"
+            title="Actualizar"
+            onClick={() => {
+              restart();
+              setReload((value) => value + 1);
+            }}
+          >
+            <RefreshCw aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="row-button"
+            data-logs-download=""
+            aria-label="Descargar los logs"
+            title="Descargar"
+            disabled={!visible.length}
+            onClick={download}
+          >
+            <Download aria-hidden="true" />
+          </button>
+        </span>
       </div>
       {error && (
         <p className={styles.error} role="alert">
@@ -276,7 +281,6 @@ export function ContainerLogs({ id, name }: { id: string; name: string }) {
         )}
       </div>
       <p className={styles.meta}>
-        <span>Solo lectura</span>
         <span>
           {filter.trim()
             ? `${visible.length} de ${lines.length} líneas`

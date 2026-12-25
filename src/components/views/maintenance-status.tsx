@@ -11,7 +11,7 @@ import {
   type StatusTone,
 } from "@/lib/maintenance-status";
 import { ChevronDown, ChevronRight, TriangleAlert } from "lucide-react";
-import { StatusDot } from "../ui";
+import { StatusDot, hasDot } from "../ui";
 import { useHostScope } from "../host-context";
 import { routeHref } from "./routes";
 import styles from "./maintenance-status.module.css";
@@ -67,7 +67,7 @@ function cleanupSegment(
   const base = {
     id: "cleanup" as const,
     label: "Limpieza",
-    detail: checked ? `comprobado ${checked}` : undefined,
+    detail: checked ?? undefined,
   };
   if (cleanup.status === "persistent")
     return {
@@ -112,7 +112,7 @@ function segments(cells: StatusCells, nowMs: number): Segment[] {
       ...release,
       value:
         release.state === "installed" ? (
-          <span className="mono">{release.release}</span>
+          release.release
         ) : (
           NO_DATA
         ),
@@ -121,7 +121,7 @@ function segments(cells: StatusCells, nowMs: number): Segment[] {
           ? release.bootstrap
             ? "instalación inicial"
             : installedAt
-              ? `instalada ${installedAt}`
+              ? installedAt
               : undefined
           : undefined,
     },
@@ -296,7 +296,9 @@ export function MaintenanceSnapshotStatus({
                   )}
                 </span>
                 <span className="strip-value">
-                  {cells && <StatusDot tone={segment.tone} />}
+                  {cells && hasDot(segment.tone) && (
+                    <StatusDot tone={segment.tone} />
+                  )}
                   {segment.value}
                 </span>
                 {segment.detail && (
@@ -310,15 +312,7 @@ export function MaintenanceSnapshotStatus({
           <div className="strip-segment" data-segment="vpn">
             <span className="strip-label">VPN</span>
             <span className="strip-value">
-              <StatusDot
-                tone={
-                  vpn === "healthy"
-                    ? "gain"
-                    : vpn === "unhealthy"
-                      ? "loss"
-                      : "muted"
-                }
-              />
+              {vpn === "unhealthy" && <StatusDot tone="loss" />}
               {vpn === "healthy"
                 ? "Conectada"
                 : vpn === "unhealthy"

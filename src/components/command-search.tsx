@@ -8,7 +8,7 @@ import { sendHostCommand } from "@/lib/host-command-client";
 import { requiresVerificationForCommand } from "@/lib/sensitive-actions";
 import { useSensitiveAction } from "./sensitive-action/sensitive-action";
 import { commandConsequence, commandLabels } from "./views/maintenance-extras";
-import styles from "./views/maintenance-extra.module.css";
+import styles from "./command-search.module.css";
 const shortcuts: Record<string, HostCommand> = {
   d: "deploy-now",
   h: "check-health",

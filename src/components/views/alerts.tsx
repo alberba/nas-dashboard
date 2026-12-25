@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { CircleCheck, RefreshCw, TriangleAlert } from "lucide-react";
-import { StatusDot, type Tone } from "../ui";
+import { ChevronDown, CircleCheck, OctagonAlert, TriangleAlert } from "lucide-react";
+import { elapsed } from "../home/attention-items";
+import { useNow } from "../use-now";
+import { Panel, StatusDot, type Tone } from "../ui";
 import type {
   Alert,
   DigestState,
@@ -13,6 +15,7 @@ import type {
   Overview,
 } from "@/lib/types";
 import { TelegramHandoff } from "./telegram-handoff";
+import styles from "./alerts.module.css";
 
 /** The operator actions Avisos offers, shared with the hub API verbs. */
 export type IncidentHubAction =
@@ -116,15 +119,17 @@ function digestTarget(value: string) {
   if (Number.isNaN(target.getTime())) return value;
   return target.toLocaleString("es", {
     timeZone: "Europe/Madrid",
-    dateStyle: "long",
-    timeStyle: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
   });
 }
 
 function DigestStatus({ digest }: { digest: DigestState }) {
   return (
     <div
-      className="alert-delivery digest-status"
+      className={styles.digest}
       data-digest-panel
       data-digest-scope="global"
       data-digest-state={digest.status}
@@ -132,15 +137,12 @@ function DigestStatus({ digest }: { digest: DigestState }) {
       data-digest-target={digest.targetAt}
       data-digest-reason={digest.reason ?? undefined}
     >
-      <span className="alert-delivery-label">Último resumen diario</span>
-      <span className="alert-delivery-value">
+      <span className={`${styles.state} ${digestStateTones[digest.status]}`}>
         <StatusDot tone={digestStateTones[digest.status]} />
-        <span>{digestStateLabels[digest.status]}</span>
+        {digestStateLabels[digest.status]}
       </span>
       <time dateTime={digest.targetAt}>{digestTarget(digest.targetAt)}</time>
-      {digest.reason && (
-        <p className="subtle">{digestReasonLabels[digest.reason]}</p>
-      )}
+      {digest.reason && <p>{digestReasonLabels[digest.reason]}</p>}
     </div>
   );
 }
@@ -156,18 +158,16 @@ function DeliveryStatus({
 }) {
   return (
     <span
-      className="alert-delivery"
+      className={styles.delivery}
       data-delivery-part={part}
       data-delivery-state={delivery.state}
       data-delivery-reason={delivery.reason ?? undefined}
     >
-      <span className="alert-delivery-label">{label}</span>
-      <span className="alert-delivery-value">
+      <span>{label}</span>
+      <span className={`${styles.state} ${stateTones[delivery.state]}`}>
         <StatusDot tone={stateTones[delivery.state]} />
-        <span>
-          {stateLabels[delivery.state]}
-          {delivery.reason ? ` · ${reasonLabels[delivery.reason]}` : ""}
-        </span>
+        {stateLabels[delivery.state]}
+        {delivery.reason ? ` · ${reasonLabels[delivery.reason]}` : ""}
       </span>
     </span>
   );
@@ -182,7 +182,7 @@ function InventoryDetail({ alert }: { alert: Alert }) {
   if (!inventory) return null;
   return (
     <div
-      className="alert-inventory"
+      className={styles.block}
       data-incident-group="services-down"
       data-inventory-source={inventory.observedFrom}
       data-inventory-complete={inventory.complete ? "true" : "false"}
@@ -190,14 +190,16 @@ function InventoryDetail({ alert }: { alert: Alert }) {
       data-inventory-count={inventory.entries.length}
       data-inventory-omitted={inventory.omitted}
     >
-      <span className="alert-inventory-label">Último inventario conocido</span>
-      <time>{inventoryTime(inventory.observedAt)}</time>
+      <p className={styles.pair}>
+        <strong>Último inventario conocido</strong>
+        <time>{inventoryTime(inventory.observedAt)}</time>
+      </p>
       {!inventory.complete ? (
         <p className="subtle">No hay una lectura válida del inventario de este host.</p>
       ) : inventory.entries.length === 0 ? (
         <p className="subtle">El host no tenía contenedores en esa lectura.</p>
       ) : (
-        <ul className="alert-inventory-list">
+        <ul className={styles.list}>
           {inventory.entries.map((entry) => (
             <li key={entry.name} data-inventory-entry={entry.name}>
               <span>{entry.name}</span>
@@ -227,7 +229,7 @@ function ObservationBlock({ alert }: { alert: Alert }) {
   const absence = alert.inhibitedReason === "container-absent";
   return (
     <p
-      className="alert-inhibited"
+      className={styles.unverified}
       data-inhibited={alert.inhibitedBy !== null ? "true" : undefined}
       data-inhibited-by={alert.inhibitedBy ?? undefined}
       data-inhibited-reason={alert.inhibitedReason ?? undefined}
@@ -251,13 +253,13 @@ function InhibitedEpisodes({ alert }: { alert: Alert }) {
   if (!alert.inhibited?.length) return null;
   return (
     <div
-      className="alert-inhibited-list"
+      className={styles.block}
       data-inhibited-count={alert.inhibited.length}
     >
       <strong>Episodios inhibidos por la caída</strong>
       {alert.inhibited.map((episode) => (
         <div
-          className="alert-inhibited-row"
+          className={styles.pair}
           key={episode.id}
           data-inhibited-incident={episode.id}
           data-observation-pending={
@@ -306,19 +308,22 @@ function HubState({ alert }: { alert: Alert }) {
     : "";
   return (
     <div
-      className="alert-hub-state"
+      className={styles.hubState}
       data-ack-state={acknowledged ? "acknowledged" : "none"}
       data-ack-via={acknowledged?.via}
       data-snooze-state={snooze ? "active" : "none"}
       data-snooze-until={snooze?.until}
     >
       {acknowledged && (
-        <p className="subtle" data-ack-by={acknowledged.by ?? undefined}>
-          Reconocida{actor} · {new Date(acknowledged.at).toLocaleString("es")}
-        </p>
+        <span
+          data-ack-by={acknowledged.by ?? undefined}
+          title={new Date(acknowledged.at).toLocaleString("es")}
+        >
+          Reconocida{actor}
+        </span>
       )}
       {snooze && (
-        <p className="subtle">Silenciada hasta {madridTime(snooze.until)}</p>
+        <span>Silenciada hasta {madridTime(snooze.until)}</span>
       )}
     </div>
   );
@@ -336,7 +341,7 @@ function HubControls({
 }) {
   if (!onAction || alert.resolvedAt) return null;
   return (
-    <div className="toolbar alert-actions">
+    <div className={styles.actions}>
       {!alert.acknowledged && (
         <button
           type="button"
@@ -384,6 +389,131 @@ function HubControls({
   );
 }
 
+const RESOLVED_STEP = 10;
+
+/** Short date of an instant, e.g. «15 dic, 23:41». */
+function moment(value: string) {
+  return new Date(value).toLocaleString("es", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** Avisos shows one host, so its name in every title is noise. */
+function titleOf(alert: Alert, hostName: string | undefined) {
+  return hostName ? alert.title.replace(` en ${hostName}`, "") : alert.title;
+}
+
+function Deliveries({ alert }: { alert: Alert }) {
+  return (
+    <div className={styles.block}>
+      <DeliveryStatus
+        part="initial"
+        label="Entrega inicial"
+        delivery={alert.delivery}
+      />
+      {alert.fallback && (
+        <DeliveryStatus
+          part="fallback"
+          label="Respaldo push"
+          delivery={alert.fallback}
+        />
+      )}
+      {alert.lastUpdate && (
+        <DeliveryStatus
+          part="last-update"
+          label="Última actualización"
+          delivery={alert.lastUpdate}
+        />
+      )}
+    </div>
+  );
+}
+
+/** One line that opens into everything known about the episode. */
+function Episode({
+  alert,
+  hostName,
+  selected,
+  now,
+  pending,
+  onAction,
+}: {
+  alert: Alert;
+  hostName: string | undefined;
+  selected: boolean;
+  now: number;
+  pending: boolean;
+  onAction?: (alert: Alert, action: IncidentHubAction) => void;
+}) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (selected) row.current?.focus();
+  }, [selected]);
+  const critical = alert.severity === "critical";
+  const Icon = alert.resolvedAt
+    ? CircleCheck
+    : critical
+      ? OctagonAlert
+      : TriangleAlert;
+  const tone = alert.resolvedAt ? "muted" : critical ? "loss" : "peach";
+  return (
+    <div
+      className={styles.episode}
+      data-incident={alert.id}
+      data-incident-kind={alert.kind}
+      data-incident-selected={selected ? "true" : undefined}
+      data-severity={alert.severity}
+      data-delivery-state={alert.delivery.state}
+      data-delivery-reason={alert.delivery.reason ?? undefined}
+      tabIndex={selected ? -1 : undefined}
+      ref={row}
+    >
+      <details open={selected}>
+        <summary>
+          <Icon className={tone} aria-hidden="true" />
+          <span className={styles.text}>
+            <strong>{titleOf(alert, hostName)}</strong>
+            <span
+              className={critical ? styles.critical : "sr-only"}
+              data-severity-indicator={alert.severity}
+            >
+              {critical ? "Crítica" : "Advertencia"}
+            </span>
+            {alert.detail && (
+              <span className={styles.detail}>{alert.detail}</span>
+            )}
+          </span>
+          <time dateTime={alert.at}>
+            {alert.resolvedAt
+              ? `${moment(alert.at)} · ${elapsed(alert.at, Date.parse(alert.resolvedAt))}`
+              : `hace ${elapsed(alert.at, now)}`}
+          </time>
+          <ChevronDown aria-hidden="true" />
+        </summary>
+        <div className={styles.more}>
+          <p>
+            Desde {moment(alert.at)}
+            {alert.resolvedAt && ` hasta ${moment(alert.resolvedAt)}`}
+          </p>
+          <InventoryDetail alert={alert} />
+          <InhibitedEpisodes alert={alert} />
+          <Deliveries alert={alert} />
+        </div>
+      </details>
+      {!alert.resolvedAt && (
+        <div className={styles.open}>
+          <ObservationBlock alert={alert} />
+          <HubControls alert={alert} onAction={onAction} disabled={pending} />
+          <HubState alert={alert} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AlertsView({
   data,
   requested,
@@ -400,12 +530,10 @@ export function AlertsView({
   /** Sends one operator action; absent in views without a session handler. */
   onAction?: (alert: Alert, action: IncidentHubAction) => void | Promise<unknown>;
 }) {
-  const selectedRef = useRef<HTMLDivElement>(null);
+  const now = useNow();
+  const [limit, setLimit] = useState(RESOLVED_STEP);
   /** Episode whose action is in flight: its buttons stay disabled meanwhile. */
   const [pending, setPending] = useState<number | null>(null);
-  useEffect(() => {
-    if (requested && selectedRef.current) selectedRef.current.focus();
-  }, [requested, incident?.id]);
 
   async function run(alert: Alert, action: IncidentHubAction) {
     if (!onAction || pending !== null) return;
@@ -426,157 +554,137 @@ export function AlertsView({
     Boolean(requested) &&
     incidentMissing &&
     !rows.some((alert) => alert.id === requested);
+  const open = rows
+    .filter((alert) => !alert.resolvedAt)
+    .sort(
+      (a, b) =>
+        Number(b.severity === "critical") - Number(a.severity === "critical"),
+    );
+  const resolved = rows.filter((alert) => alert.resolvedAt);
+  // The linked episode is always listed, however old it is.
+  const listed = resolved.filter(
+    (alert, index) => index < limit || alert.id === requested,
+  );
+  const episode = (alert: Alert) => (
+    <Episode
+      key={alert.id}
+      alert={alert}
+      hostName={data.host?.name}
+      selected={requested === alert.id}
+      now={now}
+      pending={pending === alert.id}
+      onAction={onAction ? run : undefined}
+    />
+  );
 
   return (
-    <div className="stack section-gap">
+    <div className="page-stack">
       <TelegramHandoff />
-      <section className="panel stack">
-        <h2>Resumen diario</h2>
-        {data.digest ? (
-          <DigestStatus digest={data.digest} />
-        ) : (
-          <p
-            className="subtle"
-            data-digest-panel
-            data-digest-state="none"
-            data-digest-scope="global"
-          >
-            Todavía no hay ningún resumen registrado.
-          </p>
-        )}
-      </section>
-      <section className="panel stack">
-        <h2>Incidencias y recuperaciones</h2>
-        {trueAbsence && (
-          <div
-            className="empty-state"
-            data-incident-missing={requested}
-            data-incident-host={incidentHost ?? data.host.id}
-          >
-            <TriangleAlert />
-            <h3>No encontramos esa incidencia en este host</h3>
-            <p className="subtle">
-              El enlace sigue apuntando al host original; no se ha cambiado.
-            </p>
-          </div>
-        )}
-        {!rows.length && !trueAbsence && (
-          <div className="empty-state">
-            <CircleCheck />
-            <h3>Sin incidencias registradas</h3>
-          </div>
-        )}
-        {rows.map((alert) => {
-          const selected = requested === alert.id;
-          const severityTone: Tone =
-            alert.severity === "critical" ? "loss" : "peach";
-          return (
-            <div
-              className="alert-row"
-              key={alert.id}
-              data-incident={alert.id}
-              data-incident-kind={alert.kind}
-              data-incident-selected={selected ? "true" : undefined}
-              data-severity={alert.severity}
-              data-delivery-state={alert.delivery.state}
-              data-delivery-reason={alert.delivery.reason ?? undefined}
-              tabIndex={selected ? -1 : undefined}
-              ref={selected ? selectedRef : undefined}
+      <div className="columns">
+        <div className={`main-column ${styles.column}`}>
+          {trueAbsence && (
+            <section
+              className="panel empty-state"
+              data-incident-missing={requested}
+              data-incident-host={incidentHost ?? data.host.id}
             >
-              {alert.resolvedAt ? (
-                <CircleCheck className="gain" />
-              ) : (
-                <TriangleAlert className="danger-text" />
-              )}
-              <div className="alert-row-body">
-                <div className="alert-row-head">
-                  <strong>{alert.title}</strong>
-                  <span
-                    className="alert-severity"
-                    data-severity-indicator={alert.severity}
-                  >
-                    <StatusDot tone={severityTone} />
-                    {alert.severity === "critical" ? "Crítica" : "Advertencia"}
-                  </span>
-                  {selected && (
-                    <span className="alert-selected">Incidencia enlazada</span>
-                  )}
-                </div>
-                <p className="subtle">{alert.detail}</p>
-                <ObservationBlock alert={alert} />
-                <InventoryDetail alert={alert} />
-                <InhibitedEpisodes alert={alert} />
-                <HubState alert={alert} />
-                <HubControls
-                  alert={alert}
-                  onAction={onAction ? run : undefined}
-                  disabled={pending === alert.id}
-                />
-                <time>
-                  {new Date(alert.at).toLocaleString("es")}
-                  {alert.resolvedAt
-                    ? ` · Resuelto ${new Date(alert.resolvedAt).toLocaleString("es")}`
-                    : " · Pendiente"}
-                </time>
-                <div className="stack alert-deliveries">
-                  <DeliveryStatus
-                    part="initial"
-                    label="Entrega inicial"
-                    delivery={alert.delivery}
-                  />
-                  {alert.fallback && (
-                    <DeliveryStatus
-                      part="fallback"
-                      label="Respaldo push"
-                      delivery={alert.fallback}
-                    />
-                  )}
-                  {alert.lastUpdate && (
-                    <DeliveryStatus
-                      part="last-update"
-                      label="Última actualización"
-                      delivery={alert.lastUpdate}
-                    />
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </section>
-      <section className="panel stack">
-        <h2>Acciones recientes</h2>
-        {!data.operations.length && <p className="subtle">Sin acciones</p>}
-        {data.operations.map((op) => (
-          <div
-            className="alert-row"
-            key={op.id}
-            data-operation={op.id}
-            data-operation-action={op.action}
-            data-operation-channel={op.channel ?? "hub"}
-          >
-            <RefreshCw />
-            <div>
-              <strong>{operationLabels[op.action] ?? op.action}</strong>
+              <TriangleAlert />
+              <h3>No encontramos esa incidencia en este host</h3>
               <p className="subtle">
-                {op.target.length === 64
-                  ? "Contenedor " + op.target.slice(0, 12)
-                  : op.target}{" "}
-                · {op.detail}
+                El enlace sigue apuntando al host original; no se ha cambiado.
               </p>
-              <time>
-                {new Date(op.at).toLocaleString("es")} ·{" "}
-                {op.status === "success"
-                  ? "Completada"
+            </section>
+          )}
+          {open.length > 0 ? (
+            <Panel id="open-title" title="Abiertas" count={open.length}>
+              {open.map(episode)}
+            </Panel>
+          ) : (
+            <p className={`panel ${styles.calm}`} data-incidents="none">
+              <StatusDot tone={data.connected ? "gain" : "muted"} />
+              Sin incidencias abiertas
+            </p>
+          )}
+          {resolved.length > 0 && (
+            <Panel id="resolved-title" title="Resueltas">
+              {listed.map(episode)}
+              {resolved.length > listed.length && (
+                <button
+                  type="button"
+                  className={`command ${styles.showMore}`}
+                  onClick={() => setLimit((value) => value + RESOLVED_STEP)}
+                >
+                  Ver más
+                </button>
+              )}
+            </Panel>
+          )}
+        </div>
+        <div className="side-column">
+          <Panel id="operations-title" title="Acciones recientes">
+            {!data.operations.length && (
+              <p className={styles.empty}>Sin acciones</p>
+            )}
+            {data.operations.map((op) => {
+              const [tone, state] =
+                op.status === "success"
+                  ? (["gain", "Completada"] as const)
                   : op.status === "failed"
-                    ? "No realizada"
-                    : "Pendiente de verificar"}
-                {op.channel === "telegram" ? " · Desde Telegram" : ""}
-              </time>
-            </div>
-          </div>
-        ))}
-      </section>
+                    ? (["loss", "No realizada"] as const)
+                    : (["peach", "Pendiente de verificar"] as const);
+              return (
+                <div
+                  className={styles.operation}
+                  key={op.id}
+                  data-operation={op.id}
+                  data-operation-action={op.action}
+                  data-operation-channel={op.channel ?? "hub"}
+                >
+                  <p className={styles.pair}>
+                    <strong>{operationLabels[op.action] ?? op.action}</strong>
+                    <time dateTime={op.at}>{moment(op.at)}</time>
+                  </p>
+                  <p className={styles.detail}>
+                    {[
+                      op.target.length === 64
+                        ? `Contenedor ${op.target.slice(0, 12)}`
+                        : op.target,
+                      op.detail,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                  {(op.status !== "success" || op.channel === "telegram") && (
+                    <p className={`${styles.state} ${tone === "gain" ? "subtle" : tone}`}>
+                      {tone !== "gain" && <StatusDot tone={tone} />}
+                      {[
+                        tone === "gain" ? "" : state,
+                        op.channel === "telegram" ? "Desde Telegram" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </Panel>
+          <Panel id="digest-title" title="Resumen diario">
+            {data.digest ? (
+              <DigestStatus digest={data.digest} />
+            ) : (
+              <p
+                className={styles.empty}
+                data-digest-panel
+                data-digest-state="none"
+                data-digest-scope="global"
+              >
+                Todavía no hay ninguno
+              </p>
+            )}
+          </Panel>
+        </div>
+      </div>
     </div>
   );
 }

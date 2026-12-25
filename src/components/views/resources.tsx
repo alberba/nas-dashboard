@@ -1,87 +1,228 @@
-import { bytes, percent, uptime } from "@/lib/format";
+import { bytes, percent } from "@/lib/format";
 import type { Metrics, Overview } from "@/lib/types";
 import { Chart } from "../chart";
-import { Panel, StatusStrip } from "../ui";
 import styles from "./overview.module.css";
 import { ContainerHistoryPanel } from "./container-history";
 import {
-  CpuPanel,
-  IoPanel,
-  LatencyPanel,
-  MemoryPanel,
-  NetworkPanel,
-  RaidPanel,
-  SystemPanel,
+  HardwarePanel,
   TemperaturesPanel,
   VolumesPanel,
-  volumesOf,
 } from "./resource-panels";
+import { Range, describeChart } from "./shared";
 import {
-  Range,
-  SeriesKey,
-  celsius,
-  describeChart,
-  levelTone,
-  occupation,
-  temperatureLevel,
-  volumeLevel,
-} from "./shared";
-import type { Series } from "./series";
+  formatSeries,
+  seriesSummary,
+  type History,
+  type HistoryPoint,
+  type Series,
+} from "./series";
 
-const charts: {
-  series: Series[];
-  measure: "average" | "peak";
+type Measure = {
+  id: string;
+  title: string;
+  /** What it reads now, with its unit after the last space. */
+  now: string;
+  /** Each series, with what it reads now when there is more than one. */
+  series: (Series & { now?: string })[];
   stacked?: boolean;
-}[] = [
-  {
-    series: [{ field: "cpu", label: "CPU", color: "var(--accent)" }],
-    measure: "average",
-  },
-  {
-    series: [
-      { field: "memory", label: "Memoria", color: "var(--lilac)" },
-      { field: "swap", label: "Swap", color: "var(--peach)" },
-    ],
-    measure: "average",
-  },
-  {
-    series: [
-      { field: "load1", label: "Carga 1 min", color: "var(--accent)" },
-      { field: "load5", label: "Carga 5 min", color: "var(--peach)" },
-      { field: "load15", label: "Carga 15 min", color: "var(--lilac)" },
-    ],
-    measure: "average",
-  },
-  {
-    series: [
-      { field: "rx", label: "Ancho de banda · entrada", color: "var(--gain)" },
-      { field: "tx", label: "Ancho de banda · salida", color: "var(--peach)" },
-    ],
-    measure: "peak",
-    stacked: true,
-  },
-  {
-    series: [
-      { field: "storage", label: "Almacenamiento", color: "var(--gain)" },
-    ],
-    measure: "average",
-  },
-  {
-    series: [
-      { field: "ioRead", label: "Disco · lectura", color: "var(--gain)" },
-      { field: "ioWrite", label: "Disco · escritura", color: "var(--peach)" },
-    ],
-    measure: "peak",
-    stacked: true,
-  },
-  {
-    series: [
-      { field: "readAwait", label: "Lectura", color: "var(--gain)" },
-      { field: "writeAwait", label: "Escritura", color: "var(--peach)" },
-    ],
-    measure: "average",
-  },
-];
+};
+
+const decimal = (value: number) =>
+  value.toLocaleString("es", { maximumFractionDigits: 2 });
+const milliseconds = (value: number | null | undefined) =>
+  formatSeries("readAwait", value ?? null);
+
+/** Total of two readings; unknown only when both are. */
+const total = (a: number | null, b: number | null) =>
+  a === null && b === null ? null : (a ?? 0) + (b ?? 0);
+
+const hasValue = (point: HistoryPoint, field: string) =>
+  typeof point[field] === "number" && Number.isFinite(point[field]);
+
+function measuresOf(metrics: Metrics, history: History): Measure[] {
+  const { memory, network, io, load } = metrics;
+  const storage = history.findLast((point) => hasValue(point, "storage"));
+  return [
+    {
+      id: "cpu",
+      title: "CPU",
+      now: percent(metrics.cpu),
+      series: [{ field: "cpu", label: "CPU", color: "var(--accent)" }],
+    },
+    {
+      id: "memory",
+      title: "Memoria",
+      now: percent((memory.used / memory.total) * 100),
+      series: [
+        {
+          field: "memory",
+          label: "Memoria",
+          color: "var(--lilac)",
+          now: `${bytes(memory.used)} de ${bytes(memory.total)}`,
+        },
+        {
+          field: "swap",
+          label: "Swap",
+          color: "var(--peach)",
+          now: memory.swap ? bytes(memory.swap.used) : "—",
+        },
+      ],
+    },
+    {
+      id: "network",
+      title: "Red",
+      now: bytes(total(network.rx, network.tx), true),
+      stacked: true,
+      series: [
+        {
+          field: "rx",
+          label: "Entrada",
+          color: "var(--gain)",
+          now: bytes(network.rx, true),
+        },
+        {
+          field: "tx",
+          label: "Salida",
+          color: "var(--peach)",
+          now: bytes(network.tx, true),
+        },
+      ],
+    },
+    {
+      id: "io",
+      title: "Discos",
+      now: bytes(total(io.read, io.write), true),
+      stacked: true,
+      series: [
+        {
+          field: "ioRead",
+          label: "Lectura",
+          color: "var(--gain)",
+          now: bytes(io.read, true),
+        },
+        {
+          field: "ioWrite",
+          label: "Escritura",
+          color: "var(--peach)",
+          now: bytes(io.write, true),
+        },
+      ],
+    },
+    {
+      id: "load",
+      title: "Carga",
+      now: load ? decimal(load[0]) : "—",
+      series: (["load1", "load5", "load15"] as const).map((field, i) => ({
+        field,
+        label: ["1 min", "5 min", "15 min"][i],
+        color: ["var(--accent)", "var(--peach)", "var(--lilac)"][i],
+        now: load ? decimal(load[i]) : "—",
+      })),
+    },
+    {
+      id: "latency",
+      title: "Latencia de discos",
+      now: milliseconds(io.latency?.weightedMs),
+      series: [
+        {
+          field: "readAwait",
+          label: "Lectura",
+          color: "var(--gain)",
+          now: milliseconds(io.latency?.readMs),
+        },
+        {
+          field: "writeAwait",
+          label: "Escritura",
+          color: "var(--peach)",
+          now: milliseconds(io.latency?.writeMs),
+        },
+      ],
+    },
+    {
+      id: "storage",
+      title: "Almacenamiento",
+      now: percent(storage ? Number(storage.storage) : null),
+      series: [
+        { field: "storage", label: "Almacenamiento", color: "var(--gain)" },
+      ],
+    },
+  ];
+}
+
+/** Average and peak of what the figure of the card measures. */
+function periodSummary({ series, stacked }: Measure, history: History) {
+  const [first] = series;
+  const points = stacked
+    ? history
+        .filter((point) => series.some((item) => hasValue(point, item.field)))
+        .map((point) => ({
+          at: point.at,
+          [first.field]: series.reduce(
+            (sum, item) => sum + (Number(point[item.field]) || 0),
+            0,
+          ),
+        }))
+    : history;
+  const { average, peak, samples } = seriesSummary(points, first.field);
+  if (!samples) return null;
+  return `media ${formatSeries(first.field, average)} · pico ${formatSeries(first.field, peak)}`;
+}
+
+function MeasureCard({
+  measure,
+  history,
+  range,
+}: {
+  measure: Measure;
+  history: History;
+  range: string;
+}) {
+  const { id, title, now, stacked } = measure;
+  // A host that never reports one of the series does not need its key.
+  const series = measure.series.filter(
+    (item) => !history.length || history.some((point) => hasValue(point, item.field)),
+  );
+  const [, figure, unit] = /^(\S+)(?: (.+))?$/.exec(now) ?? [null, now, ""];
+  // The figure of latency weighs both series, so neither one sums it up.
+  const summary =
+    id === "latency" ? null : periodSummary({ ...measure, series }, history);
+  return (
+    <section
+      className={styles.card}
+      aria-labelledby={`measure-${id}`}
+      data-measure={id}
+    >
+      <header className={styles.cardHead}>
+        <h2 id={`measure-${id}`}>{title}</h2>
+        {summary && <span className={styles.summary}>{summary}</span>}
+        <p className={styles.figure}>
+          {figure} {unit && <small>{unit}</small>}
+        </p>
+        {series.length > 1 && (
+          <p className={styles.keys}>
+            {series.map((item) => (
+              <span key={item.field} data-measure-series={item.field}>
+                <i
+                  className="dot"
+                  style={{ color: item.color }}
+                  aria-hidden="true"
+                />
+                {item.label} <b>{item.now}</b>
+              </span>
+            ))}
+          </p>
+        )}
+      </header>
+      <Chart
+        id={series[0].field}
+        history={history}
+        series={series}
+        stacked={stacked}
+        description={`${title}. ${describeChart(history, series, range)}`}
+      />
+    </section>
+  );
+}
 
 export function ResourcesView({
   data,
@@ -94,130 +235,41 @@ export function ResourcesView({
   range: string;
   setRange: (range: string) => void;
 }) {
-  const memory = (metrics.memory.used / metrics.memory.total) * 100;
-  const volumes = volumesOf(metrics);
-  const fullest = volumes.reduce<(typeof volumes)[number] | null>(
-    (top, volume) => (!top || occupation(volume) > occupation(top) ? volume : top),
-    null,
+  const { history, settings } = data;
+  // An empty period keeps every card; a measure the host lacks has none.
+  const measures = measuresOf(metrics, history).filter(
+    ({ series }) =>
+      !history.length ||
+      series.some((item) =>
+        history.some((point) => hasValue(point, item.field)),
+      ),
   );
-  const fullestLevel = fullest
-    ? volumeLevel(occupation(fullest), data.settings.disk)
-    : null;
-  const hottest = metrics.temperatures.reduce<
-    Metrics["temperatures"][number] | null
-  >((top, sensor) => (!top || sensor.value > top.value ? sensor : top), null);
-  const heat = hottest
-    ? temperatureLevel(hottest.value, data.settings.temperature)
-    : null;
-  const swap = metrics.memory.swap;
-
   return (
     <div className="page-stack">
-      <StatusStrip
-        label={`Valores actuales de ${data.host?.name ?? "NAS-HOME"}`}
-        segments={[
-          {
-            id: "cpu",
-            label: "CPU",
-            value: percent(metrics.cpu),
-            detail: metrics.load
-              ? `carga ${metrics.load[0].toLocaleString("es", { maximumFractionDigits: 2 })}`
-              : "uso ahora",
-          },
-          {
-            id: "memory",
-            label: "Memoria",
-            value: bytes(metrics.memory.used),
-            detail: `${percent(memory)} de ${bytes(metrics.memory.total)}`,
-          },
-          ...(swap
-            ? [
-                {
-                  id: "swap",
-                  label: "Swap",
-                  value: bytes(swap.used),
-                  detail: `${percent(swap.total ? (swap.used / swap.total) * 100 : 0)} de ${bytes(swap.total)}`,
-                },
-              ]
-            : []),
-          {
-            id: "network",
-            label: "Red",
-            value: bytes(metrics.network.rx, true),
-            detail: `entrada · ${bytes(metrics.network.tx, true)} salida`,
-          },
-          {
-            id: "io",
-            label: "Discos",
-            value: bytes(metrics.io.read, true),
-            detail: `lectura · ${bytes(metrics.io.write, true)} escritura`,
-          },
-          {
-            id: "volumes",
-            label: "Volumen más lleno",
-            tone: fullestLevel ? levelTone[fullestLevel] : "muted",
-            value: fullest ? percent(occupation(fullest)) : "—",
-            detail: fullest ? fullest.name : "sin volúmenes",
-          },
-          {
-            id: "temperature",
-            label: "Temperatura",
-            tone: heat ? levelTone[heat] : "muted",
-            value: hottest ? celsius(hottest.value) : "—",
-            detail: hottest ? hottest.name : "sin sensores",
-          },
-          {
-            id: "uptime",
-            label: "En marcha",
-            value: uptime(metrics.uptime),
-          },
-        ]}
-      />
-      <Panel
-        id="history-title"
-        title="Historial"
-        tools={<Range value={range} set={setRange} />}
+      <Range value={range} set={setRange} />
+      <div
+        className={styles.cards}
+        data-stale={!data.connected || undefined}
       >
-        <div className={styles.historyGrid}>
-          {charts.map(({ series, measure, stacked }) => (
-            <div className={styles.chartCell} key={series[0].field}>
-              <div className={styles.seriesKeys}>
-                {series.map((item) => (
-                  <SeriesKey
-                    key={item.field}
-                    history={data.history}
-                    series={item}
-                    measure={measure}
-                  />
-                ))}
-              </div>
-              <Chart
-                id={series[0].field}
-                history={data.history}
-                series={series}
-                stacked={stacked}
-                description={describeChart(data.history, series, range)}
-              />
-            </div>
-          ))}
-        </div>
-      </Panel>
+        {measures.map((measure) => (
+          <MeasureCard
+            key={measure.id}
+            measure={measure}
+            history={history}
+            range={range}
+          />
+        ))}
+      </div>
+      <ContainerHistoryPanel data={data} range={range} />
       <div className="columns">
         <div className={`main-column ${styles.column}`}>
-          <CpuPanel metrics={metrics} />
-          <MemoryPanel metrics={metrics} />
-          <NetworkPanel metrics={metrics} />
-          <LatencyPanel metrics={metrics} />
+          <VolumesPanel metrics={metrics} settings={settings} />
+          <HardwarePanel metrics={metrics} />
         </div>
         <div className="side-column">
-          <RaidPanel metrics={metrics} />
-          <SystemPanel metrics={metrics} />
-          <TemperaturesPanel metrics={metrics} settings={data.settings} />
-          <IoPanel metrics={metrics} />
+          <TemperaturesPanel metrics={metrics} settings={settings} />
         </div>
       </div>
-      <VolumesPanel metrics={metrics} settings={data.settings} />
-      <ContainerHistoryPanel data={data} range={range} />
     </div>
   );
 }

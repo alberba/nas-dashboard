@@ -5,7 +5,7 @@
 .status {
   display: flex;
   flex-direction: column;
-  gap: 1.125rem;
+  gap: 1rem;
 }
 
 .labelLink {
@@ -22,16 +22,14 @@
 .note {
   margin: 0;
   color: var(--peach);
-  font-size: 0.75rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
 }
 .retry {
   min-block-size: 1.75rem;
   padding: 0;
   margin-inline-start: 0.6rem;
   color: var(--peach);
-  font-size: 0.75rem;
-  font-weight: 800;
+  font-size: 0.8125rem;
   text-decoration: underline;
   text-underline-offset: 0.15em;
 }
@@ -47,7 +45,7 @@
   align-items: center;
   gap: 0.6rem;
   cursor: pointer;
-  font-weight: 750;
+  font-weight: 650;
   list-style: none;
 }
 .failed summary::-webkit-details-marker {
@@ -74,10 +72,8 @@
 .failedHead {
   margin: 0 0 0.25rem;
   color: var(--muted);
-  font-size: 0.66rem;
-  font-weight: 800;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: 0.8125rem;
+  font-weight: 500;
 }
 .failedList {
   display: flex;

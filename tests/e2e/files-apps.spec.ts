@@ -399,26 +399,31 @@ test("applications filter by category and show the state of their service", asyn
   await expect(apps).toHaveCount(all);
 });
 
-test("on a phone files and applications become compact rows without page scroll", async ({
+test("on a phone files and applications fit in one column without page scroll", async ({
   page,
 }) => {
   await signIn(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const view of ["files", "apps"]) {
+  for (const [view, item] of [
+    ["files", "[data-entry]"],
+    ["apps", "[data-app]"],
+  ]) {
     await page.goto(`/?view=${view}`);
-    const table = page.locator(`[data-${view}-table]`);
-    await expect(table.locator("tbody tr").first()).toBeVisible();
-    await expect(table.locator("thead")).toBeHidden();
+    const rows = page.locator(item);
+    await expect(rows.first()).toBeVisible();
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth,
       ),
     ).toBe(true);
-    const row = table.locator("tbody tr").first();
-    const box = await row.boundingBox();
-    expect(box && box.x + box.width).toBeLessThanOrEqual(390);
+    const first = await rows.first().boundingBox();
+    const second = await rows.nth(1).boundingBox();
+    expect(first && first.x + first.width).toBeLessThanOrEqual(390);
+    expect(second?.x).toBe(first?.x);
   }
   await page.goto("/?view=files");
+  await expect(entry(page, "notas.txt")).toBeVisible();
+  await expect(page.locator("[data-files-table] thead")).toBeHidden();
   const trashButton = entry(page, "notas.txt").getByRole("button", {
     name: "Enviar notas.txt a la papelera",
     exact: true,

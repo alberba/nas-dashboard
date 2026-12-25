@@ -1,0 +1,59 @@
+/* Ctrl K: a field and one row per container and action. */
+.dialog {
+  margin: auto;
+  inline-size: min(35rem, calc(100% - 2rem));
+  max-block-size: min(36rem, calc(100dvh - 2rem));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 1.125rem;
+  background: var(--panel);
+  color: var(--text);
+  overscroll-behavior: contain;
+}
+.dialog::backdrop {
+  background: oklch(0% 0 none / 0.68);
+}
+.body {
+  display: flex;
+  flex-direction: column;
+}
+.body > label {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  padding: 1rem 1.125rem 0.75rem;
+  background: var(--panel);
+}
+.input {
+  min-block-size: 2.75rem;
+}
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.list li {
+  border-block-start: 1px solid var(--row-line);
+}
+.button {
+  justify-content: start;
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  padding-inline: 1.125rem;
+  border-radius: 0;
+  font-size: 0.875rem;
+  text-align: start;
+}
+.button:focus-visible {
+  outline-offset: -2px;
+}
+.body > .button {
+  justify-content: center;
+  border-block-start: 1px solid var(--row-line);
+  color: var(--soft);
+}
+@media (hover: hover) and (pointer: fine) {
+  .button:not(:disabled):hover {
+    background: var(--row-hover);
+  }
+}

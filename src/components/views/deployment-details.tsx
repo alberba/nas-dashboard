@@ -1,5 +1,6 @@
 "use client";
 import { Fragment, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import type {
   DeploymentsResponse,
   DeploymentsRetained,
@@ -11,7 +12,7 @@ import { useSensitiveAction } from "../sensitive-action/sensitive-action";
 import { Panel, StatusStrip } from "../ui";
 import { useMaintenanceSnapshot } from "./use-maintenance-snapshot";
 import { SecurityReview, SecurityPins } from "./security-review";
-import { maintenanceDate, securityReviewRows } from "@/lib/security-review";
+import { securityReviewRows } from "@/lib/security-review";
 import { useHostRead } from "./use-host-read";
 import styles from "./maintenance-extra.module.css";
 const reasons: Record<string, string> = {
@@ -29,30 +30,34 @@ const refresh = () => window.dispatchEvent(new Event("maintenance-refresh"));
 const shortDateTime = (iso: string | null) =>
   iso
     ? new Date(iso).toLocaleString("es", {
-        dateStyle: "short",
-        timeStyle: "short",
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
       })
     : "—";
 export function MergeControl({ pr }: { pr: RenovatePullRequest }) {
   const scope = useHostScope();
   const sensitive = useSensitiveAction();
   const [deployNow, setDeployNow] = useState(false);
+  // Nothing to offer until the pull request can be merged.
+  if (pr.ci !== "success" || pr.draft) return null;
   return (
     <div className={styles.merge}>
-      <label className={styles.note}>
+      <label>
         <input
           type="checkbox"
           checked={deployNow}
           onChange={(e) => setDeployNow(e.target.checked)}
           disabled={!scope.canMutate}
         />{" "}
-        Comprobar releases tras fusionar
+        Desplegar después
       </label>
-      <p className={styles.note}>El ciclo puede terminar antes de que CI publique la nueva release.</p>
       <button
-        className={styles.button}
+        type="button"
+        className="secondary"
         data-merge-pr={pr.number}
-        disabled={!scope.canMutate || pr.ci !== "success" || pr.draft}
+        disabled={!scope.canMutate}
         onClick={() =>
           sensitive.request({
             title: `Fusionar PR #${pr.number}`,
@@ -62,6 +67,14 @@ export function MergeControl({ pr }: { pr: RenovatePullRequest }) {
                 tone: "warn",
                 text: "Se fusionará por squash el SHA revisado. Esta acción no se reintenta.",
               },
+              ...(deployNow
+                ? [
+                    {
+                      tone: "warn" as const,
+                      text: "Después se buscarán releases nuevas; el ciclo puede terminar antes de que CI publique la suya.",
+                    },
+                  ]
+                : []),
               ...(pr.requiresWorker
                 ? [
                     {
@@ -95,21 +108,24 @@ export function DeploymentProgress() {
   if (!data?.enabled && !error) return null;
   if (data?.enabled && !data.updates.length) return null;
   return (
-    <Panel title="Progreso de actualizaciones" id="deployment-progress">
-      <div className={styles.body}>
-        {error && <p role="status">{error}</p>}
-        <p className={styles.note}>PR del repositorio, incluidas las fusionadas en las últimas 48 horas. La instalación se registra por host; no confirma por sí sola la salud actual.</p>
+    <Panel title="Actualizaciones en curso" id="deployment-progress">
+      <div>
+        {error && (
+          <p className={styles.line} role="status">
+            {error}
+          </p>
+        )}
         <ul className={styles.list}>
           {data?.updates.map((u) => (
             <li
               key={u.number}
-              className={styles.row}
+              className={styles.progress}
               data-progress-pr={u.number}
             >
               <div>
                 <strong>{u.updates.map((update) => update.service).join(", ") || `PR #${u.number}`}</strong>
                 <div className={styles.note}>{u.updates.map((update) => `${update.from} → ${update.to}`).join(" · ")}</div>
-                <a href={u.url} target="_blank" rel="noreferrer" className={styles.note}>#{u.number} · {u.title}</a>
+                <a href={u.url} target="_blank" rel="noreferrer" className={styles.note} title={u.title}>#{u.number}</a>
               </div>
               <span
                 role="img"
@@ -123,7 +139,7 @@ export function DeploymentProgress() {
                     </span>
                   ))}
                 </span>
-                {u.currentStep === "health" && !u.failed ? "Salud sin confirmar" : progressLabel(u)}
+                {u.failed && <span className="loss">{progressLabel(u)}</span>}
               </span>
             </li>
           ))}
@@ -171,21 +187,30 @@ export function ReleaseDetails({ children }: { children?: React.ReactNode }) {
             value:
               maintenance.snapshot?.follower.installed?.release ?? "Sin datos",
             detail: maintenance.snapshot?.follower.installed?.bootstrap
-              ? "Base inicial registrada; despliegue sin verificar"
-              : maintenancePartial ? "Datos anteriores o parciales" : maintenanceDate(maintenance.snapshot?.follower.installed?.installedAt ?? null),
+              ? "Base inicial, sin verificar"
+              : maintenancePartial
+                ? "Sin actualizar"
+                : maintenance.snapshot?.follower.installed?.installedAt
+                  ? shortDateTime(
+                      maintenance.snapshot.follower.installed.installedAt,
+                    )
+                  : undefined,
           },
           {
             id: "follower",
             label: "Despliegue automático",
             value: follower.value,
             tone: follower.tone,
-            detail: maintenancePartial ? "Datos anteriores o parciales" : unit?.nextRun ? `Próxima: ${maintenanceDate(unit.nextRun)}` : "Programación sin confirmar",
+            detail: maintenancePartial
+              ? "Sin actualizar"
+              : unit?.nextRun
+                ? `Próximo ${shortDateTime(unit.nextRun)}`
+                : undefined,
           },
           {
             id: "retained",
             label: "Releases bloqueadas",
             value: partial ? "Sin confirmar" : snapshot.retained.length,
-            detail: "Según los tags locales del host",
             tone: snapshot?.retained.length ? "peach" : "muted",
           },
           {
@@ -194,18 +219,18 @@ export function ReleaseDetails({ children }: { children?: React.ReactNode }) {
             value: !maintenance.snapshot || maintenance.snapshot.degraded.includes("security")
               ? "Sin datos"
               : securityReviewRows(maintenance.snapshot.security.review).length,
-            detail: maintenance.stale ? "Datos anteriores" : undefined,
+            detail: maintenance.stale ? "Sin actualizar" : undefined,
           },
           {
             id: "pins",
             label: "Versiones fijadas",
             value: maintenance.snapshot?.degraded.includes("security") ? "Sin datos" : maintenance.snapshot?.security.pins.length ?? "Sin datos",
-            detail: maintenance.stale ? "Datos anteriores" : "Imágenes que sustituyen a la Plantilla",
+            detail: maintenance.stale ? "Sin actualizar" : undefined,
           },
         ]}
       />
       <div className="page-stack">
-          {(error || snapshot?.blocker || snapshot?.degraded.length) ? <Panel title="Bloqueos del despliegue automático" id="deployment-blockers">
+          {(error || snapshot?.blocker || snapshot?.degraded.length) ? <Panel title={snapshot?.blocker ? "Despliegue bloqueado" : "Despliegue automático"} id="deployment-blockers">
             <div
               className={styles.body}
               data-blocker={snapshot?.blocker?.code ?? "none"}
@@ -218,10 +243,12 @@ export function ReleaseDetails({ children }: { children?: React.ReactNode }) {
               ) : null}
               {snapshot?.blocker ? (
                 <>
-                  <strong>{reasons[snapshot.blocker.code]}</strong>
+                  <strong className="peach">
+                    {reasons[snapshot.blocker.code]}
+                  </strong>
                   {snapshot.blocker.files.length > 0 && <ul>
                     {snapshot.blocker.files.map((f) => (
-                      <li key={f.path} className="mono">
+                      <li key={f.path} className="mono soft">
                         {f.from ? `${f.from} → ` : ""}
                         {f.path}
                       </li>
@@ -230,22 +257,23 @@ export function ReleaseDetails({ children }: { children?: React.ReactNode }) {
                   {snapshot.blocker.missingSettings.join(", ")}
                 </>
               ) : (
-                <span>
-                  {snapshot ? "Sin bloqueos detectados" : "Esperando datos"}
-                </span>
+                snapshot && <span>Sin bloqueos detectados</span>
               )}
             </div>
           </Panel> : null}
           <SecurityReview />
           <details className={styles.activity} open={!!snapshot?.retained.length} data-deployment-activity="">
-            <summary>Actividad y despliegues anteriores{snapshot?.retained.length ? ` · ${snapshot.retained.length} releases bloqueadas` : ""}</summary>
-            <div className={`${styles.body} page-stack`}>
+            <summary className="data-panel panel-head">
+              <h2>Actividad</h2>
+              <ChevronDown className="chevron-down" aria-hidden="true" />
+            </summary>
+            <div className={styles.activityBody}>
           {children}
-          <Panel title="Releases bloqueadas e historial" id="releases">
-            {maintenance.snapshot?.follower.failed && <p className={styles.body}>Fallo de release registrado: {maintenance.snapshot.follower.failed.release}. Consulta el historial para comprobar si una release posterior lo ha superado.</p>}
-            {error && <p className={styles.body} role="status">{error}. El historial puede estar incompleto.</p>}
-            {!snapshot && <p className={styles.body} role="status">{error ? "Historial no disponible" : "Cargando historial…"}</p>}
-            {snapshot && !snapshot.retained.length && !snapshot.history.length && <p className={styles.body}>No hay releases bloqueadas ni intentos en los datos recibidos.</p>}
+          <Panel title="Releases" id="releases">
+            {maintenance.snapshot?.follower.failed && <p className={`peach ${styles.line}`}>Falló {maintenance.snapshot.follower.failed.release}</p>}
+            {error && <p className={styles.line} role="status">{error}. El historial puede estar incompleto.</p>}
+            {!snapshot && <p className={styles.line} role="status">{error ? "Historial no disponible" : "Cargando historial…"}</p>}
+            {snapshot && !snapshot.retained.length && !snapshot.history.length && <p className={styles.line}>Ninguna</p>}
             <div className="table-scroll">
               <table className={`data-table ${styles.releaseTable}`} data-releases="">
                 <thead>
@@ -267,7 +295,8 @@ export function ReleaseDetails({ children }: { children?: React.ReactNode }) {
                       >
                         <td>
                           <button
-                            className={styles.button}
+                            type="button"
+                            className={styles.release}
                             aria-expanded={expanded === r.release}
                             onClick={() =>
                               setExpanded(
@@ -276,13 +305,16 @@ export function ReleaseDetails({ children }: { children?: React.ReactNode }) {
                             }
                           >
                             {r.release}
+                            <ChevronDown aria-hidden="true" />
                           </button>
                         </td>
-                        <td>Retenida</td>
-                        <td>
+                        <td className="peach">Retenida</td>
+                        <td className="muted">
                           {shortDateTime(r.at)}
                         </td>
-                        <td>{r.services.join(", ") || "Sin reinicios"}</td>
+                        <td className="muted">
+                          {r.services.join(", ") || "Sin reinicios"}
+                        </td>
                       </tr>
                       {expanded === r.release && (
                         <tr className={styles.expanded}>
@@ -315,32 +347,40 @@ export function ReleaseDetails({ children }: { children?: React.ReactNode }) {
                       key={`${h.release}:${i}`}
                       data-release-outcome={h.outcome}
                     >
-                      <td className="mono">{h.release}</td>
-                      <td className={h.outcome === "success" ? "gain" : "loss"}>
+                      <td>{h.release}</td>
+                      <td className={h.outcome === "success" ? "soft" : "loss"}>
                         {h.outcome === "success"
-                          ? "Despliegue completado"
+                          ? "Desplegada"
                           : "Fallida · restaurada"}
                       </td>
-                      <td>
+                      <td className="muted">
                         {shortDateTime(h.at)}
                       </td>
-                      <td>{h.services.join(", ") || "Sin reinicios"}</td>
+                      <td className="muted">
+                        {h.services.join(", ") || "Sin reinicios"}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           </Panel>
-          <Panel title="Registro de unidades" id="unit-journal">
-            <div className={styles.body}>
-              {journal.length > 6 && <label>
-                Filtrar registro
+          <Panel
+            title="Registro"
+            id="unit-journal"
+            tools={
+              journal.length > 6 ? (
                 <input
-                  className={styles.input}
+                  type="search"
+                  className={styles.filter}
+                  aria-label="Filtrar registro"
+                  placeholder="Filtrar"
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
                 />
-              </label>}
+              ) : undefined
+            }
+          >
               <div
                 className={styles.log}
                 role="log"
@@ -363,8 +403,6 @@ export function ReleaseDetails({ children }: { children?: React.ReactNode }) {
                   ))}
                 {!visibleJournal.length && <p>Sin registros.</p>}
               </div>
-              <span className={styles.note}>Solo lectura</span>
-            </div>
           </Panel>
             </div>
           </details>
@@ -428,7 +466,6 @@ function SettingsForm({ release }: { release: DeploymentsRetained }) {
           <input
             required
             autoComplete="off"
-            className={styles.input}
             name={name}
             type={release.secretSettings.includes(name) ? "password" : "text"}
             value={values[name] ?? ""}
@@ -450,7 +487,7 @@ function SettingsForm({ release }: { release: DeploymentsRetained }) {
         </label>
       )}
       <button
-        className={styles.button}
+        className="primary align-start"
         disabled={
           !canMutate ||
           host?.role !== "instance" ||

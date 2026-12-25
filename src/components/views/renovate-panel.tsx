@@ -54,12 +54,12 @@ export function RenovatePanel() {
   return (
     <Panel
       id="renovate-title"
-      title="Propuestas abiertas en el repositorio"
+      title="Actualizaciones propuestas"
       count={phase === "ready" ? rows.length : undefined}
       tools={
         stale ? (
           <span className={styles.note} data-renovate-stale="">
-            Sin actualizar · datos anteriores
+            Sin actualizar
           </span>
         ) : undefined
       }
@@ -84,6 +84,9 @@ export function RenovatePanel() {
                     <th scope="col">PR</th>
                     <th scope="col">Servicios</th>
                     <th scope="col">Estado</th>
+                    <th scope="col">
+                      <span className="sr-only">Fusionar</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -107,7 +110,7 @@ export function RenovatePanel() {
             </div>
           ) : (
             <p className={styles.empty} data-renovate-empty="">
-              No hay propuestas de imágenes Compose reconocidas. Las fusionadas recientemente aparecen en el progreso.
+              Ninguna
             </p>
           ))}
       </div>
@@ -145,7 +148,7 @@ function Row({ row, control }: { row: PrRow; control: ReactNode }) {
           {row.services.map((u) => (
             <li key={`${u.file}:${u.service}`} data-service={u.service}>
               <strong>{u.service}</strong>
-              <span className="mono soft">
+              <span className="muted">
                 {u.from} → {u.to}
               </span>
             </li>
@@ -154,7 +157,7 @@ function Row({ row, control }: { row: PrRow; control: ReactNode }) {
       </td>
       <td className={styles.rowState}>
         <span className={styles.state} data-tone={ciTones[row.ci]}>
-          <i aria-hidden="true" />
+          {ciTones[row.ci] !== "gain" && <i aria-hidden="true" />}
           {ciLabels[row.ci]}
         </span>
         <div className={styles.tags}>
@@ -170,8 +173,8 @@ function Row({ row, control }: { row: PrRow; control: ReactNode }) {
             </span>
           )}
         </div>
-        {control}
       </td>
+      <td className={styles.control}>{control}</td>
     </tr>
   );
 }

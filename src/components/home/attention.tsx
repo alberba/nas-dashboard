@@ -37,6 +37,7 @@ import type { IncidentHubAction } from "../views/alerts";
 import { ContainerLogs } from "../views/container-logs";
 import type { Navigate, View } from "../views/routes";
 import { useHostRead } from "../views/use-host-read";
+import { useNow } from "../use-now";
 import {
   alertContainer,
   alertTarget,
@@ -108,15 +109,6 @@ function describe(alert: Alert, hostName: string | undefined) {
         : alert.title,
     detail: alert.detail,
   };
-}
-
-function useNow() {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  return now;
 }
 
 function Row({

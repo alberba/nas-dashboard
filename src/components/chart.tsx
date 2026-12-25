@@ -1,5 +1,5 @@
 "use client";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import styles from "./chart.module.css";
 import {
   describeChart,
@@ -91,6 +91,9 @@ type XTickLabel = {
  * pointermove does not re-render it.
  */
 const StaticPlot = memo(function StaticPlot({
+  id,
+  fade,
+  baseline,
   layers,
   ticks,
   xTicks,
@@ -100,6 +103,10 @@ const StaticPlot = memo(function StaticPlot({
   strokeWidth,
   strokeOpacity,
 }: {
+  id: string;
+  /** Areas melt into the baseline; stacked layers keep a flat fill. */
+  fade: boolean;
+  baseline: number;
   layers: Layer[];
   ticks: TickLabel[];
   xTicks: XTickLabel[];
@@ -119,9 +126,27 @@ const StaticPlot = memo(function StaticPlot({
           </text>
         </g>
       ))}
-      {layers.map((layer) => (
+      {layers.map((layer, index) => (
         <g key={layer.series.field}>
-          <path d={layer.area} fill={layer.series.color} fillOpacity={fillOpacity} />
+          {fade && (
+            <linearGradient
+              id={`${id}${index}`}
+              gradientUnits="userSpaceOnUse"
+              x1="0"
+              x2="0"
+              y1={TOP}
+              y2={baseline}
+              style={{ color: layer.series.color }}
+            >
+              <stop offset="0" stopColor="currentColor" stopOpacity="1" />
+              <stop offset="1" stopColor="currentColor" stopOpacity="0.06" />
+            </linearGradient>
+          )}
+          <path
+            d={layer.area}
+            fill={fade ? `url(#${id}${index})` : layer.series.color}
+            fillOpacity={fillOpacity}
+          />
           <path
             d={layer.line}
             fill="none"
@@ -183,6 +208,7 @@ export function Chart({
   label?: string;
   color?: string;
 }) {
+  const gradient = useId();
   const [hover, setHover] = useState<number | null>(null);
   const plotRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 720, h: 200 });
@@ -343,7 +369,7 @@ export function Chart({
       last &&
       new Date(last).getTime() - new Date(first).getTime() > 24 * 3600 * 1000;
     const tick = long ? dayClock : clock;
-    const tickCount = width < 420 ? 4 : width < 700 ? 6 : 8;
+    const tickCount = width < 420 ? 3 : width < 700 ? 5 : 7;
     const xIndex =
       history.length > 1
         ? [
@@ -365,7 +391,8 @@ export function Chart({
       x,
       y,
       layers,
-      ticks: scale.ticks.map((t) => ({
+      // Without data the scale would be invented.
+      ticks: (history.length ? scale.ticks : []).map((t) => ({
         value: t,
         y: y(t),
         label: axisLabel(kind, t, step),
@@ -384,7 +411,7 @@ export function Chart({
   }, [history, lines, stacked, width, height]);
 
   const { kind, dense, left, plotW, x, y, layers, ticks, xTicks } = geometry;
-  const fillOpacity = stacked ? 0.34 : lines.length === 1 ? 0.24 : 0.18;
+  const fillOpacity = stacked ? 0.34 : lines.length === 1 ? 0.42 : 0.26;
   const strokeWidth = stacked ? 1.4 : 2;
   // Dense stacked layers merge into mush at full stroke opacity.
   const strokeOpacity = stacked ? (dense ? 0.55 : 0.9) : 1;
@@ -470,6 +497,9 @@ export function Chart({
           }}
         >
           <StaticPlot
+            id={gradient}
+            fade={!stacked}
+            baseline={height - BOTTOM}
             layers={layers}
             ticks={ticks}
             xTicks={xTicks}

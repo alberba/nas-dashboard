@@ -11,13 +11,7 @@ import { bytes, percent } from "@/lib/format";
 import type { Metrics } from "@/lib/types";
 import { Segmented, type Tone } from "../ui";
 import styles from "./overview.module.css";
-import {
-  formatSeries,
-  ranges,
-  seriesSummary,
-  type History,
-  type Series,
-} from "./series";
+import { ranges } from "./series";
 
 export { describeChart, ranges } from "./series";
 
@@ -40,33 +34,6 @@ export function Range({
         onSelect={set}
       />
     </div>
-  );
-}
-
-/** Legend entry for a chart panel: series dot, name and a summary value. */
-export function SeriesKey({
-  history,
-  series,
-  measure = "average",
-}: {
-  history: History;
-  series: Series;
-  measure?: "average" | "peak";
-}) {
-  const summary = seriesSummary(history, series.field);
-  return (
-    <span className={styles.seriesKey} data-series={series.field}>
-      <i className="dot" style={{ color: series.color }} aria-hidden="true" />
-      <span className={styles.seriesName}>{series.label}</span>
-      <span className={styles.seriesValue}>
-        {measure === "peak" ? "pico" : "media"}{" "}
-        {formatSeries(
-          series.field,
-          measure === "peak" ? summary.peak : summary.average,
-          series.kind,
-        )}
-      </span>
-    </span>
   );
 }
 
