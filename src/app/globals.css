@@ -275,7 +275,7 @@ h2:has(svg) {
 .app-frame {
   container-type: inline-size;
 }
-/* Frame: on a phone the sidebar is a block above the page. */
+/* Frame: without room for a sidebar, it is a block above the page. */
 .shell {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1198,7 +1198,54 @@ details[open] > summary > svg:last-child {
     margin-block-end: 1rem;
   }
 }
+/* On a phone the pages are a bar at the bottom of the screen. */
+@media (max-width: 36rem) {
+  :root {
+    --tab-bar: calc(3.75rem + max(0.25rem, env(safe-area-inset-bottom, 0px)));
+    /* What gets the focus is never left under the bar. */
+    scroll-padding-block-end: calc(var(--tab-bar) + 0.5rem);
+  }
+}
 @container (inline-size <= 36rem) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-block-size: 100dvh;
+  }
+  /* Its parts join the grid of the shell, so the bar can stick for the whole page. */
+  .sidebar {
+    display: contents;
+  }
+  .sidebar .brand {
+    grid-area: 1 / 1;
+    align-self: center;
+    margin-block-start: 0.75rem;
+    margin-inline-start: var(--page-pad);
+  }
+  .sidebar-account {
+    margin-block-start: 0.75rem;
+    margin-inline-end: var(--page-pad);
+  }
+  .workspace {
+    grid-area: 2 / 1 / auto / -1;
+    padding-block: 0.75rem calc(var(--tab-bar) + 1.5rem);
+  }
+  /* It spans every row: a sticky box does not leave its grid area. */
+  .sidebar nav {
+    grid-area: 1 / 1 / -1 / -1;
+    align-self: end;
+    position: sticky;
+    inset-block-end: 0;
+    z-index: 5;
+    block-size: var(--tab-bar);
+    align-content: start;
+    padding-inline: 0.5rem;
+    border-block-start: 1px solid var(--line);
+    background: var(--side);
+  }
+  .toast {
+    inset-block-end: calc(var(--tab-bar) + 0.75rem);
+  }
   .nav-item {
     position: relative;
     flex-direction: column;

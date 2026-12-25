@@ -230,7 +230,7 @@ No hay página de archivos: para eso está Filebrowser, en el buscador. Las apli
 
 ## Móvil
 
-- La marca, el perfil y «Cerrar sesión» quedan en una fila; debajo, las entradas del menú en una fila de columnas iguales, salvo Mantenimiento, que es algo más ancha. Los hosts no se muestran.
+- La marca, el perfil y «Cerrar sesión» quedan en una fila arriba. Las entradas del menú son una barra fija al borde inferior de la pantalla, sobre `--side`, en columnas iguales salvo Mantenimiento, que es algo más ancha; respeta el área segura del teléfono y los avisos flotantes salen por encima. Los hosts no se muestran. Entre `36rem` y `60rem` el menú sigue arriba, bajo la marca.
 - Los segmentados ocupan todo el ancho (rejilla de columnas iguales).
 - La franja de estado se convierte en una rejilla de 2 columnas.
 - Las tablas se convierten en **filas compactas** de `56px`: punto, nombre, línea secundaria (versión o estado) y, al final, la pastilla de actualización o un chevron.
