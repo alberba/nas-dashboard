@@ -22,14 +22,17 @@ export default defineConfig({
     command: "pnpm start",
     url: `${origin}/api/setup`,
     reuseExistingServer: !process.env.CI && !ownPort,
-    ...(ownPort
-      ? {
-          env: {
+    env: {
+      // Turns the section on; nothing listens there, the tests answer for it.
+      JELLYFIN_URL: "http://127.0.0.1:9",
+      JELLYFIN_API_KEY: "ci-only-jellyfin-key",
+      ...(ownPort
+        ? {
             PORT: String(port),
             BETTER_AUTH_URL: origin,
             TRUSTED_ORIGINS: origin,
-          },
-        }
-      : {}),
+          }
+        : {}),
+    },
   },
 });

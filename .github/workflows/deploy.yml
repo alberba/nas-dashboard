@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 # Un despliegue a la vez y sin cancelar el que está en curso: interrumpir
-# `docker compose up --build` a medias dejaría producción a medio actualizar.
+# `docker compose up` a medias dejaría producción a medio actualizar.
 concurrency:
   group: deploy-production
   cancel-in-progress: false
@@ -56,7 +56,8 @@ jobs:
           echo "El servidor no responde por Tailscale" >&2
           tailscale status >&2 || true
           exit 1
-      # El `.env` vive solo en el servidor (no está en Git): se conserva al renovar el árbol.
+      # `.env` y `agent/.env*` viven solo en el servidor (no están en Git): se conservan al
+      # renovar el árbol.
       # `/opt` es de root, así que se sustituye el contenido del directorio, no el directorio.
       - name: Ship the tree
         env:
@@ -66,7 +67,8 @@ jobs:
             'rm -rf ~/nas-dashboard.new && mkdir ~/nas-dashboard.new && tar -x -C ~/nas-dashboard.new'
           ssh -i ~/.ssh/id_deploy "$DEPLOY_TARGET" bash -s <<'REMOTE'
           set -euo pipefail
-          find /opt/nas-dashboard -mindepth 1 -maxdepth 1 ! -name .env -exec rm -rf {} +
+          find /opt/nas-dashboard -mindepth 1 ! -path /opt/nas-dashboard/.env \
+            ! -path /opt/nas-dashboard/agent ! -path '/opt/nas-dashboard/agent/.env*' -delete
           cp -a ~/nas-dashboard.new/. /opt/nas-dashboard/
           rm -rf ~/nas-dashboard.new
           REMOTE
@@ -77,18 +79,59 @@ jobs:
           ssh -i ~/.ssh/id_deploy "$DEPLOY_TARGET" bash -s <<'REMOTE'
           set -euo pipefail
           cd /opt/nas-dashboard
-          # Compose aplica las migraciones antes de iniciar app y worker.
-          docker compose up -d --build
-          # El healthcheck de la app comprueba /api/setup.
+          stop() {
+            echo "Despliegue detenido: $1. La app y el worker que estuvieran en marcha no se han tocado." >&2
+            exit 1
+          }
+          # Hasta `up -d`, app y worker siguen con su imagen anterior. Nada de lo que se ejecuta
+          # puede leer la entrada estándar: es este mismo script.
+          docker compose build </dev/null || stop "no se pudo construir la imagen"
+          docker compose up -d --wait --wait-timeout 120 db </dev/null || stop "la base no está sana"
+          # Al crear la base, el servidor temporal de initdb ya da el contenedor por sano, pero no
+          # escucha por TCP.
           for _ in $(seq 1 30); do
-            status=$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q app)")
-            if [ "$status" = healthy ]; then
-              docker image prune -f >/dev/null
+            docker compose exec -T db pg_isready -q -h 127.0.0.1 </dev/null && break
+            sleep 1
+          done
+
+          backups=~/backups/nas-dashboard
+          partial=$backups/.hub.partial
+          umask 077
+          mkdir -p "$backups"
+          trap 'rm -f "$partial"' EXIT
+          size=$(docker compose exec -T db psql -U hub -d hub -Atc \
+            'select pg_database_size(current_database())' </dev/null) || stop "no se pudo consultar la base"
+          free=$(df --output=avail -B1 "$backups" | tail -n 1)
+          [ "$free" -gt "$size" ] || stop "no hay espacio para la copia de la base"
+          rm -f "$partial"
+          docker compose exec -T db pg_dump -U hub -Fc --lock-wait-timeout=30s hub \
+            </dev/null >"$partial" || stop "falló la copia de la base"
+          # Leerla entera descarta una copia vacía o cortada.
+          docker compose exec -T db pg_restore -f /dev/null <"$partial" || stop "la copia de la base no es válida"
+          backup=$backups/hub-$(date -u +%Y%m%dT%H%M%SZ).dump
+          mv "$partial" "$backup"
+          echo "Copia de la base: $backup"
+          find "$backups" -maxdepth 1 -type f -regextype posix-extended \
+            -regex '.*/hub-[0-9]{8}T[0-9]{6}Z\.dump' | sort -r | tail -n +8 | xargs -r -d '\n' rm -f --
+
+          # Sin límite, una migración que espera un bloqueo frenaría a la app en marcha.
+          docker compose run --rm -T -e PGOPTIONS='-c lock_timeout=30s' migrate </dev/null \
+            || stop "falló la migración"
+          # Vuelve a pasar por `migrate`, que ya no encuentra nada pendiente.
+          docker compose up -d </dev/null
+          # El healthcheck de la app comprueba /api/setup; el del worker, que su bucle avanza.
+          healthy() {
+            [ "$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q "$1" </dev/null)" </dev/null)" = healthy ]
+          }
+          for _ in $(seq 1 30); do
+            if healthy app && healthy worker; then
+              docker image prune -f </dev/null >/dev/null || true
               exit 0
             fi
             sleep 5
           done
-          echo "La app no llegó a estar sana" >&2
-          docker compose logs --tail 50 >&2
+          echo "La app o el worker no llegaron a estar sanos" >&2
+          docker compose ps </dev/null >&2
+          docker compose logs --tail 50 </dev/null >&2
           exit 1
           REMOTE

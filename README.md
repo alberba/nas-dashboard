@@ -10,7 +10,7 @@ Dashboard personal para supervisar y administrar un NAS desde otro servidor. Int
 - Cuenta personal con Better Auth: correo/contraseña y passkeys. Registro público cerrado después del alta inicial.
 - Inicio, parada y reinicio de contenedores; enlace a la página de cada servicio, versión de su imagen y actualización con aviso previo; reinicio del NAS con confirmación explícita.
 - Aviso crítico si el RAID pierde un disco.
-- Avisos internos y Web Push al móvil, con notificación de recuperación y umbrales editables.
+- Avisos internos y Web Push al móvil, con un mensaje por incidencia y umbrales editables.
 - Buscador para abrir aplicaciones, páginas y contenedores o lanzar acciones, y registro de lo que ha pasado por días.
 
 ## Stack
@@ -104,36 +104,63 @@ Variables obligatorias: `DATABASE_URL` (PostgreSQL, con usuario, contraseña y b
 
 Telegram es opcional: define `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` juntos o deja ambos sin definir. El chat debe ser numérico (admite signo negativo para supergrupos). El botón de acción del aviso nunca ejecuta: solo abre el handoff en el hub, donde la acción se confirma con la sesión y, si el manifiesto lo exige, con una verificación reciente. La ejecución directa desde el chat no está disponible, y `TELEGRAM_DIRECT_ACTIONS` solo admite `0` o estar sin definir: cualquier otro valor impide arrancar. `PUSH_WARNINGS` solo acepta `true` o `false` y vale `false` por omisión; si se activa, `VAPID_PUBLIC_KEY` y `VAPID_PRIVATE_KEY` son obligatorias y deben formar un par coherente. Los diagnósticos nombran la variable y un motivo finito, nunca su valor.
 
-### Despliegue conjunto de la fase 2
+### Despliegue automático
 
-La fase 2 se despliega como una unidad después de completar la ola 5. No actives Telegram ni `PUSH_WARNINGS` por olas, y no cambies ni actives los emisores de `media-stack` en esta fase.
+Cada push a `main` que pasa los checks se despliega en `/opt/nas-dashboard`. El servidor construye la imagen, guarda una copia de la base, aplica las migraciones y solo entonces sustituye la aplicación y el recolector. Si falla cualquiera de los tres primeros pasos, el despliegue se detiene y la versión anterior sigue en marcha. En ese caso no ejecutes `docker compose up` a mano: pararía esa versión para arrancar la nueva.
 
-1. **Para la app y el worker antiguos.** El código anterior consulta `alerts` por nombre; un worker vivo durante la migración puede escribir con el esquema a medias. Detén ambos servicios antes de migrar.
-2. **Guarda una copia restaurable.** Base completa (o los esquemas `public` y `drizzle`) y el `.env` del servidor. Conserva también `drizzle.__drizzle_migrations`: la reversa depende de su última entrada.
-3. **Mide el preflight de solo lectura.** Antes de 0004, sobre `alerts`:
+Durante unos segundos la versión anterior funciona con el esquema nuevo, así que las migraciones deben ser compatibles con ella. Para renombrar o borrar tablas o columnas en uso, detén antes `app` y `worker`.
 
-   ```sql
-   SELECT count(*) FROM alerts;
-   SELECT count(*) FROM alerts WHERE "resolvedAt" IS NULL;
-   SELECT "hostId", key, count(*)
-   FROM alerts
-   WHERE "resolvedAt" IS NULL
-   GROUP BY "hostId", key
-   HAVING count(*) > 1;
-   SELECT max(id) FROM alerts;
-   ```
+Las copias se guardan en `~/backups/nas-dashboard/hub-FECHA.dump` (hora UTC, permisos 0600). Se conservan las 7 últimas y no se toca ningún otro archivo de la carpeta. Están en el mismo servidor, por lo que no sustituyen a una copia externa.
 
-   Anota los recuentos. Después de 0004, repite las consultas sobre `incidents` y comprueba que `notification_outbox` e `incident_events` están vacías. El ensayo de 02-01 (`HUB_REQUIRE_TEST_DB=1 pnpm test tests/migrations.test.ts`) ejecuta 0003 → 0004 → reversa → 0004 en PostgreSQL 18 y es la referencia de los recuentos esperados.
-4. **Migra y arranca.** Ejecuta `pnpm db:migrate` y después arranca las versiones nuevas de `app` y `worker`. El preflight de configuración se ejecuta en cada arranque.
-5. **Activa los canales juntos.** Cuando la ola 5 esté desplegada, define el grupo de Telegram completo y, si quieres push para avisos no urgentes, el par VAPID con `PUSH_WARNINGS=true`. Recrea `app` y `worker` para que ambos lean la misma configuración.
+### Restaurar una copia
 
-**Reversa.** Detén `app` y `worker`. Si hubo actividad después de 0004, archiva antes las filas nuevas de `notification_outbox` (resultados, chat, `message_id`, lease y revisión) y de `incident_events` (timeline): la reversa elimina esas tablas y no las exporta. Después ejecuta:
+Se pierde todo lo guardado después de la copia. Estos comandos la cargan en una base nueva y conservan la actual hasta el final:
 
 ```sh
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/rollback/0004_incidents.sql
+cd /opt/nas-dashboard
+ls ~/backups/nas-dashboard
+copia=~/backups/nas-dashboard/hub-AAAAMMDDTHHMMSSZ.dump
+docker compose exec -T db createdb -U hub hub_restaurada
+docker compose exec -T db pg_restore -U hub -d hub_restaurada --single-transaction < "$copia"
 ```
 
-El script comprueba que 0004 es el último avance del journal, elimina el índice parcial, restaura solo los cierres sintéticos de la migración y conserva los cierres válidos y los identificadores. Arranca entonces la versión anterior. Si necesitas recuperar también la actividad posterior a 0004 (outbox, eventos y marcas de entrega), restaura la copia completa tomada antes de migrar en lugar de confiar solo en el script; la copia es la única que conserva esos datos. Para volver a avanzar, aplica de nuevo `pnpm db:migrate` con la versión nueva: los identificadores se conservan y los duplicados se vuelven a deduplicar.
+Si `pg_restore` termina sin errores, cambia una base por otra:
+
+```sh
+docker compose stop app worker
+docker compose exec -T db psql -U hub -d postgres -v ON_ERROR_STOP=1 \
+  -c 'ALTER DATABASE hub RENAME TO hub_anterior' \
+  -c 'ALTER DATABASE hub_restaurada RENAME TO hub'
+```
+
+Para seguir con la versión instalada, ejecuta `docker compose up -d`, que vuelve a aplicar las migraciones posteriores a la copia. Para volver a la versión anterior, publícala en `main` y deja que el despliegue la arranque. Cuando compruebes que todo está bien, borra la base sustituida:
+
+```sh
+docker compose exec -T db dropdb -U hub hub_anterior
+```
+
+### Reversa de migraciones
+
+Las reversas disponibles se ejecutan de la más reciente a la más antigua: `0013_jellyfin_library.sql`, `0012_jellyfin_plays.sql`, `0011_storage_history.sql`, `0010_history_rollups.sql` y `0009_ingest_events.sql`. Cada una deshace solo su migración y aborta si no es la última aplicada. No hay reversas de 0005 a 0008, así que para volver a una versión anterior a 0009 hay que [restaurar una copia](#restaurar-una-copia) completa de la base.
+
+1. Detén la aplicación y el recolector, y guarda una copia:
+
+   ```sh
+   docker compose stop app worker
+   docker compose exec -T db pg_dump -U hub -Fc hub > ~/hub.dump
+   ```
+
+   Guárdala fuera de la carpeta del hub: el despliegue la vacía.
+
+2. Ejecuta las reversas que necesites, en orden:
+
+   ```sh
+   docker compose exec -T db psql -U hub -d hub -v ON_ERROR_STOP=1 < scripts/rollback/0013_jellyfin_library.sql
+   ```
+
+3. Arranca la versión anterior a la última migración revertida. La versión actual volvería a aplicarla.
+
+Revertir 0010 borra el historial agregado. Las muestras crudas solo se conservan 48 horas, por lo que la versión anterior mostrará los rangos de 7 y 30 días casi vacíos; la copia es lo único que conserva esos datos. Revertir 0012 borra el historial de reproducciones de Jellyfin, que tampoco se puede reconstruir.
 
 ### Ingest de avisos de media-stack
 
@@ -159,13 +186,15 @@ El servidor decide el factor de verificación (passkey o contraseña) por la cab
 
 Cae a passkey todo lo que no se puede atribuir con certeza a la entrada alternativa: un `Origin` cuyo host no coincide con el `Host` de la conexión (o que no se lee, como el literal `null`), un `Host` con varias entradas, vacío o ilegible y la ausencia de dominio principal configurado. La aplicación no lee la cabecera de host reenviado ni la de protocolo reenviado. Así, quien tiene la contraseña no puede obtener una verificación por contraseña en el dominio principal falsificando el `Origin` del origen alternativo.
 
+Añadir o borrar una passkey exige también una verificación reciente. Si la cuenta ya tiene alguna, solo sirve la passkey, también por la entrada alternativa. Si no tiene ninguna, se pide la contraseña; en el dominio principal esa verificación solo permite dar de alta la primera passkey.
+
 Contrato del despliegue:
 
 - Cada proxy debe reenviar el `Host` original. Nginx Proxy Manager lo hace con su configuración por defecto. Tailscale Serve no lo documenta, así que se comprueba con el paso de abajo. Si la entrada alternativa deja de ofrecer contraseña, el proxy no reenvía el `Host` original; el fallo es seguro, porque el resultado cae a passkey.
 - El proxy del dominio principal solo debe enrutar sus propios nombres.
 - El puerto de la aplicación solo se publica donde un cliente no pueda hablarle sin proxy. `compose.yaml` lo publica en loopback por defecto: quien alcance el puerto directamente elige el `Host`, lo que equivale a la entrada alternativa.
 
-Comprobación manual, con una sesión iniciada por contraseña (`SESSION_COOKIE` es la cabecera `Cookie` de esa sesión). Ambas peticiones van al dominio principal y deben devolver 403 con `code` `password_not_allowed`:
+Comprobación manual, con una sesión iniciada por contraseña (`SESSION_COOKIE` es la cabecera `Cookie` de esa sesión). La cuenta debe tener ya una passkey. Ambas peticiones van al dominio principal y deben devolver 403 con `code` `password_not_allowed`:
 
 ```sh
 curl -si -X POST https://hub.example.com/api/verification/password \
@@ -212,15 +241,13 @@ La CSP se aplica en dos capas. Los documentos (login, panel y 404) reciben desde
 | `/metrics` | 2 MiB |
 | `/maintenance` | 1 MiB |
 | `/deployments` | 2 MiB |
-| `/files` | 8 MiB |
-| `/trash` | 2 MiB |
 | `/logs` | 8 MiB |
 | Respuesta a un `POST` | 256 KiB |
 | Cualquier otro | 1 MiB |
 
-Al superar el tope la ruta responde `502` con `code: "agent_response_too_large"` y un mensaje fijo, nunca datos parciales. La vista conserva el último dato válido y muestra el error (el estado de mantenimiento queda marcado como obsoleto y el listado de archivos mantiene las entradas de la misma carpeta). El colector lo trata como un contrato roto: no escribe muestra, no resuelve incidencias y no cuenta como desconexión. Si un `POST` ya ejecutado devuelve una respuesta demasiado grande, el resultado queda pendiente de verificar, igual que una respuesta ilegible.
+Al superar el tope la ruta responde `502` con `code: "agent_response_too_large"` y un mensaje fijo, nunca datos parciales. La vista conserva el último dato válido y muestra el error (el estado de mantenimiento queda marcado como obsoleto). El colector lo trata como un contrato roto: no escribe muestra, no resuelve incidencias y no cuenta como desconexión. Si un `POST` ya ejecutado devuelve una respuesta demasiado grande, el resultado queda pendiente de verificar, igual que una respuesta ilegible.
 
-Limitación conocida: un directorio con más entradas de las que caben en 8 MiB no podrá listarse con el tope actual, porque el agente aún no pagina el listado. Los valores de los topes son suposiciones sin medir; se revisan con los tamaños reales de `/metrics`, `/files` y `/logs` en producción, y bajar el tope de 64 MiB de los logs del agente y paginar el listado son tareas posteriores.
+Los valores de los topes son suposiciones sin medir; se revisan con los tamaños reales de `/metrics` y `/logs` en producción, y bajar el tope de 64 MiB de los logs del agente es una tarea posterior.
 
 **Acciones protegidas.** La lista de acciones, comandos y rutas que exigen una verificación reciente vive en `src/lib/sensitive-actions.ts` y es la única que leen el servidor y la interfaz. La ventana de verificación es de 5 minutos. Una acción, comando o ruta nuevos deben declararse allí: una prueba falla si no lo están.
 
@@ -232,24 +259,59 @@ Las claves VAPID se generan con la configuración inicial. La PWA no almacena p�
 
 ## Archivos y operaciones
 
-El hub no tiene página de archivos: se usa Filebrowser. El agente conserva las rutas de archivos y de papelera, limitadas a las carpetas autorizadas.
+El hub no gestiona archivos: se usa Filebrowser. El agente del NAS solo lee las carpetas de `NAS_MEDIA_PATH` y `NAS_TORRENTS_PATH` para medir su espacio, y elimina cada hora y al arrancar lo que caduque en las papeleras `.hub-trash` que dejó la antigua sección Archivos; por eso se montan con escritura. El agente del Servidor de apps se configura con `FILES_ENABLED=false`: no tiene esas carpetas.
 
-La papelera se guarda dentro de cada raíz autorizada, en `.hub-trash`, para evitar transferir archivos entre servidores. Su contenido sigue ocupando espacio. El agente elimina los elementos caducados cada hora y al arrancar. Nunca sobrescribe un destino al mover o restaurar, y bloquea rutas absolutas, escapes con `..` y enlaces simbólicos. El agente del Servidor de apps se configura con `FILES_ENABLED=false`: sus contenedores y recursos se ven igual.
-
-Los movimientos se realizan dentro de la raíz seleccionada. No se permiten transferencias entre las dos raíces, subidas ni comandos arbitrarios. NPM, Tailscale y los agentes están protegidos frente a paradas desde la interfaz. Añade nombres de contenedores a `PROTECTED_CONTAINERS` si quieres bloquear otros servicios.
+No se permiten comandos arbitrarios. NPM, Tailscale y los agentes están protegidos frente a paradas desde la interfaz. Añade nombres de contenedores a `PROTECTED_CONTAINERS` si quieres bloquear otros servicios.
 
 Si se pierde una respuesta durante una operación, queda pendiente de verificar. Comprueba el estado antes de repetirla. El reinicio del NAS utiliza un contenedor auxiliar privilegiado con un comando fijo; no se expone una consola remota.
 
 ## PR de Renovate
 
-El hub puede leer las PR abiertas de Renovate en `alberba/media-stack` sin modificar GitHub. El servidor guarda un token *fine-grained* limitado a ese repositorio con permisos de lectura de *Pull requests*, *Contents* y *Checks*; el token nunca llega al navegador ni a los agentes. Configúralo en el `.env` del servidor:
+El hub muestra las PR abiertas de Renovate en `alberba/media-stack` y permite fusionarlas. El servidor guarda un token *fine-grained* limitado a ese repositorio con *Pull requests* y *Checks* en lectura y *Contents* en lectura y escritura, que es el permiso que exige GitHub para fusionar. Con *Contents* en solo lectura el hub sigue mostrando las PR, pero GitHub rechaza fusionarlas. El token nunca llega al navegador ni a los agentes. Configúralo en el `.env` del servidor:
 
 ```sh
 GITHUB_TOKEN=github_pat_...
 GITHUB_REPOSITORY=alberba/media-stack
 ```
 
-Si falta `GITHUB_TOKEN`, la sección de Renovate se desactiva sin llamar a GitHub y sin mostrar errores. Solo se listan PR de autor Renovate en ramas `renovate/*` que cambian imágenes de Compose. Cada actualización se relaciona con los contenedores por las etiquetas `com.docker.compose.project` y `com.docker.compose.service` que envía el agente, no por la cadena de la imagen: los pins de seguridad, las versiones retenidas, las imágenes locales y las imágenes sin etiqueta siguen apuntando a su servicio. Las PR agrupadas de Tdarr incluyen el nodo del Worker y se marcan como «requiere Worker». Esta fase es de solo lectura: no fusiona PR ni modifica GitHub.
+Si falta `GITHUB_TOKEN`, la sección de Renovate se desactiva sin llamar a GitHub y sin mostrar errores. Solo se listan PR de autor Renovate en ramas `renovate/*` que cambian imágenes de Compose. Cada actualización se relaciona con los contenedores por las etiquetas `com.docker.compose.project` y `com.docker.compose.service` que envía el agente, no por la cadena de la imagen: los pins de seguridad, las versiones retenidas, las imágenes locales y las imágenes sin etiqueta siguen apuntando a su servicio. Las PR agrupadas de Tdarr incluyen el nodo del Worker y se marcan como «requiere Worker».
+
+## Jellyfin
+
+La sección «Jellyfin» muestra lo que se está viendo y las novedades. Es de solo consulta: el hub únicamente hace peticiones `GET`. Para activarla:
+
+1. En Jellyfin, entra con una cuenta de administrador y abre **Panel de control → Claves de API**.
+2. Crea una clave con el nombre `hub` y cópiala.
+3. Añade las dos variables al `.env` del hub. La dirección es la de la red privada, no la pública:
+
+   ```sh
+   JELLYFIN_URL=http://NAS_TAILSCALE_IP:8096
+   JELLYFIN_API_KEY=...
+   ```
+
+4. Aplica el cambio con `docker compose up -d`.
+
+Las claves de API de Jellyfin son siempre de administrador. Por eso la clave se queda en el servidor: no llega al navegador, a los logs ni a los errores, y las carátulas pasan por el hub. Si se filtra, bórrala en esa misma página y crea otra.
+
+El recolector resume la biblioteca una vez al día, a las 5:00 de Madrid, y la primera vez al arrancar. Si Jellyfin falla, conserva el último resumen y lo reintenta a los 15 minutos, 1, 3 y 6 horas.
+
+Las dos variables van juntas. Con una sola, o con un valor no válido, el arranque falla y nombra la variable. Sin ninguna, la sección no aparece.
+
+### Descargas, peticiones y estrenos
+
+El bloque «En camino» lee las colas y los calendarios de Radarr y Sonarr, y las peticiones sin aprobar de Seerr. También es de solo consulta. Cada aplicación es opcional y tiene su dirección privada y su clave:
+
+| Aplicación | Variables | Dónde está la clave |
+| --- | --- | --- |
+| Seerr | `SEERR_URL`, `SEERR_API_KEY` | Ajustes → General → Clave API |
+| Radarr | `RADARR_URL`, `RADARR_API_KEY` | Settings → General → Security → API Key |
+| Radarr VO | `RADARR_VO_URL`, `RADARR_VO_API_KEY` | Igual, en la instancia VO |
+| Sonarr | `SONARR_URL`, `SONARR_API_KEY` | Settings → General → Security → API Key |
+| Sonarr VO | `SONARR_VO_URL`, `SONARR_VO_API_KEY` | Igual, en la instancia VO |
+
+Si una aplicación usa una ruta base, inclúyela en la dirección: `http://NAS_TAILSCALE_IP:7878/radarr`. Con una sola de las dos variables, el arranque falla y nombra la que falta. Sin ninguna aplicación, el bloque no aparece.
+
+Estas claves permiten administrar cada aplicación. Se envían solo en una cabecera y no llegan al navegador ni a los logs. Las carátulas pasan por el hub, que las pide a Radarr y Sonarr y, para las peticiones, a `image.tmdb.org`: el servidor necesita salida a internet para mostrar estas últimas.
 
 ## Desarrollo y pruebas
 
@@ -266,7 +328,7 @@ pnpm lint
 pnpm test
 pnpm test:agent
 pnpm test:audit
-pnpm audit:noise -- --export "/ruta/absoluta/al/messages.html"
+pnpm audit:noise --export "/ruta/absoluta/al/messages.html"
 pnpm build
 pnpm exec playwright install chromium
 pnpm test:e2e
@@ -281,14 +343,26 @@ pnpm test:e2e:parallel
 
 Playwright usa una base de datos de desarrollo/pruebas, crea una cuenta de prueba cuando está vacía y comprueba acceso, registro cerrado, origen de peticiones, navegación, móvil y passkeys con un autenticador virtual. No apuntes estas pruebas a producción. Los tests del agente utilizan archivos temporales; las operaciones `renameat2` requieren Linux.
 
-La auditoría del ruido de Telegram (`scripts/audit/`) usa solo la biblioteca estándar de Python 3: no instala dependencias ni toca `pnpm-lock.yaml`. `pnpm audit:noise -- --export` recibe la ruta absoluta al `messages.html` exportado, que vive fuera del repositorio y no se copia aquí; el NDJSON normalizado se escribe en `/tmp/noise-audit/messages.ndjson` y el JSON de agregados de la fase en `.planning/phases/01-auditor-a-del-ruido/01-AUDIT.json`.
+La auditoría del ruido de Telegram (`scripts/audit/`) usa solo la biblioteca estándar de Python 3: no instala dependencias ni toca `pnpm-lock.yaml`. `pnpm audit:noise --export` recibe la ruta absoluta al `messages.html` exportado, que vive fuera del repositorio y no se copia aquí; el NDJSON normalizado se escribe en `/tmp/noise-audit/messages.ndjson` y el JSON de agregados de la fase en `.planning/phases/01-auditor-a-del-ruido/01-AUDIT.json`.
 
 TypeScript 7 compila la aplicación. ESLint todavía requiere la API JavaScript de TypeScript 6, instalada mediante el alias `typescript-api` y cargada solo en el proceso de lint. Se puede retirar ese adaptador cuando typescript-eslint admita TypeScript 7.
 
-Dependabot revisa paquetes, Docker y GitHub Actions semanalmente. CI ejecuta tipos, lint, tests, migraciones, build y Playwright.
+Dependabot revisa paquetes, Docker y GitHub Actions semanalmente. CI ejecuta tipos, lint, tests (incluidos los del agente y la auditoría), migraciones, build y Playwright en cada PR y en cada push a `main`.
 
 ## Copias y recuperación
 
-Haz copias del PostgreSQL, del `.env` de ambos servidores y de las carpetas del NAS. La papelera no sustituye a una copia de seguridad. Para recuperar el acceso si pierdes contraseña y passkeys, accede por SSH al servidor y usa el comando administrativo documentado en `scripts/reset-password.ts`; las sesiones existentes se revocan.
+Haz copias del PostgreSQL, del `.env` de ambos servidores y de las carpetas del NAS. La papelera no sustituye a una copia de seguridad. Para recuperar el acceso si pierdes contraseña y passkeys, accede por SSH al servidor y ejecuta esto en la carpeta del hub. Pide la contraseña nueva (de 12 a 128 caracteres) sin mostrarla ni guardarla en el historial:
+
+```sh
+read -rs P; printf '%s' "$P" | docker compose exec -T app node --import tsx scripts/reset-password.ts; unset P
+```
+
+Las sesiones existentes se revocan y las passkeys registradas se conservan.
+
+Si solo has perdido las passkeys, bórralas todas desde el servidor y da de alta una nueva en Ajustes con tu contraseña:
+
+```sh
+docker compose exec -T db psql -U hub -d hub -c 'DELETE FROM passkey'
+```
 
 Las pruebas Python del agente necesitan `python -m pip install -r agent/requirements.txt` en un entorno virtual. Docker y CI usan ese mismo archivo.

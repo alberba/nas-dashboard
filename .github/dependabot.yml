@@ -12,7 +12,7 @@ updates:
       react:
         patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
       next:
-        patterns: ["next", "eslint-config-next"]
+        patterns: ["next", "@next/*", "eslint-config-next"]
       better-auth:
         patterns: ["better-auth", "@better-auth/*"]
       development:
