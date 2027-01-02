@@ -29,7 +29,8 @@ autoinstalación que saturó la máquina. De ahí la primera regla.
 
 1. Mira la carga con `uptime`. Si es alta, espera.
 2. Comprueba que `bun --version` coincide con `packageManager`. Al subir bun, cambia a la vez
-   `packageManager` y la imagen `oven/bun` del `Dockerfile`.
+   `packageManager` y la imagen `oven/bun` del `Dockerfile`. Al subir PostgreSQL, cambia a la vez
+   la imagen de `compose.yaml` y la de `.github/postgres.sh`, que es la de las pruebas en CI.
 3. Si el árbol tiene cambios sin commitear, trabaja en un worktree separado de `origin/main`:
 
    ```sh
