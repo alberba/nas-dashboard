@@ -948,8 +948,8 @@ describe("check-runtime-config preflight", () => {
     );
   });
 
-  it("fails pnpm start before Next starts when the environment is invalid", async () => {
-    const result = await runProcess("pnpm", ["start"], {
+  it("fails bun run start before Next starts when the environment is invalid", async () => {
+    const result = await runProcess("bun", ["run", "start"], {
       cwd: repoRoot,
       env: cleanEnv({
         ...ciEnv,
@@ -964,8 +964,8 @@ describe("check-runtime-config preflight", () => {
 
   it("keeps forwarding start arguments to next start", async () => {
     const result = await runProcess(
-      "pnpm",
-      ["start", "--hostname", "0.0.0.0"],
+      "bun",
+      ["run", "start", "--hostname", "0.0.0.0"],
       {
         cwd: repoRoot,
         env: cleanEnv({

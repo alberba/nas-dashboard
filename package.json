@@ -55,5 +55,8 @@
     "typescript-api": "npm:typescript@^6.0.3",
     "vitest": "^5.1.2"
   },
-  "packageManager": "pnpm@12.15.0"
+  "trustedDependencies": [
+    "esbuild"
+  ],
+  "packageManager": "bun@1.4.2"
 }

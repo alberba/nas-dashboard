@@ -1,7 +1,7 @@
 /**
  * Runs the Playwright suite in groups at the same time, each with its own
- * server, port and database: `pnpm test:e2e:parallel [groups]`. It needs
- * `pnpm build` and a local DATABASE_URL. The full output of each group stays in
+ * server, port and database: `bun run test:e2e:parallel [groups]`. It needs
+ * `bun run build` and a local DATABASE_URL. The full output of each group stays in
  * `test-results/`. Files are shared out by how long they took last time.
  */
 import { spawn } from "node:child_process";
@@ -80,8 +80,8 @@ async function run(files: string[], group: number): Promise<boolean> {
   try {
     const code = await new Promise<number | null>((resolve, reject) => {
       const child = spawn(
-        "pnpm",
-        ["exec", "playwright", "test", "--reporter=list,json", ...files],
+        "bun",
+        ["x", "playwright", "test", "--reporter=list,json", ...files],
         {
           env: {
             ...process.env,

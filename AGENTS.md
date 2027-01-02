@@ -12,12 +12,15 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 Read `CODING_STANDARD.md` before writing or editing any test, and before changing user-facing text.
 
-## Actualizaciones de dependencias
+## Gestor de paquetes
 
-Antes de tocar dependencias o de ejecutar `pnpm install`, lee
-`docs/agents/dependency-updates.md`. No redirijas `XDG_DATA_HOME` ni
-`XDG_CACHE_HOME`, ni uses un store vacío: usa el store por defecto de pnpm y
-limita la concurrencia. Si el sandbox bloquea el store, pide un
+Usa `bun` (`bun install --frozen-lockfile`, `bun run <script>`, `bunx`); Node sigue siendo el runtime.
+Nunca `bun test`: es el runner propio de bun, no el script `test`.
+
+Antes de tocar dependencias o de ejecutar `bun install`, lee
+`docs/agents/dependency-updates.md`. No redirijas `XDG_DATA_HOME`,
+`XDG_CACHE_HOME` ni `BUN_INSTALL_CACHE_DIR`, ni uses una caché vacía: usa la caché
+por defecto de bun y limita la concurrencia. Si el sandbox la bloquea, pide un
 `danger-full-access` puntual solo para ese comando.
 
 ## Interfaz

@@ -15,7 +15,7 @@ Dashboard personal para supervisar y administrar un NAS desde otro servidor. Int
 
 ## Stack
 
-TypeScript 7, React 19, Next.js 16 App Router, Effect 4, PostgreSQL 18, Drizzle, Zod, Tailwind CSS 4, Better Auth, Vitest y Playwright. El agente del NAS usa Python 3.15 y la API de Docker. Las fuentes Inter y Unbounded se sirven desde la propia aplicación.
+TypeScript 7, React 19, Next.js 16 App Router, Effect 4, PostgreSQL 18, Drizzle, Zod, Tailwind CSS 4, Better Auth, Vitest y Playwright. El agente del NAS usa Python 3.15 y la API de Docker. Las fuentes Inter y Unbounded se sirven desde la propia aplicación. bun instala los paquetes y lanza los scripts; el runtime es Node.
 
 Effect gestiona los errores tipados, la cancelación y los tiempos de espera de la comunicación con el NAS. Las acciones de administración no se reintentan automáticamente.
 
@@ -46,7 +46,7 @@ El hub lee la lista de agentes de `NAS_HOSTS`: identificador, nombre, rol (`inst
 Requiere Docker y Compose en ambos servidores. El agente del NAS necesita Linux, acceso al socket de Docker y montajes de las dos carpetas autorizadas; el del Servidor de apps solo necesita el socket y los recursos del sistema. Estos permisos permiten administrar los servidores: conserva los tokens exclusivamente en ellos.
 
 ```sh
-pnpm install --frozen-lockfile
+bun install --frozen-lockfile
 node scripts/configure.mjs \
   --url https://hub.example.com \
   --nas NAS_TAILSCALE_IP \
@@ -98,7 +98,7 @@ Para el alta inicial, abre el dominio con `/#setup=VALOR_DE_SETUP_TOKEN`. El nav
 
 ### Validación de configuración al arrancar
 
-`pnpm start` ejecuta `scripts/check-runtime-config.ts` antes de `next start`. El preflight carga el mismo entorno que usa Next en producción mediante `@next/env`: primero el entorno del proceso y después `.env.production.local`, `.env.local`, `.env.production` y `.env`, en ese orden. Si falta una variable obligatoria, se conserva un valor de ejemplo o un grupo opcional queda incompleto, el proceso termina con error y `next start` no llega a ejecutarse. `pnpm build` no ejecuta esta comprobación: la imagen se compila con un secreto de build separado y el secreto real solo se exige al arrancar. La sonda de Compose sigue consultando `/api/setup`; el preflight no la sustituye.
+`bun run start` ejecuta `scripts/check-runtime-config.ts` antes de `next start`. El preflight carga el mismo entorno que usa Next en producción mediante `@next/env`: primero el entorno del proceso y después `.env.production.local`, `.env.local`, `.env.production` y `.env`, en ese orden. Si falta una variable obligatoria, se conserva un valor de ejemplo o un grupo opcional queda incompleto, el proceso termina con error y `next start` no llega a ejecutarse. `bun run build` no ejecuta esta comprobación: la imagen se compila con un secreto de build separado y el secreto real solo se exige al arrancar. La sonda de Compose sigue consultando `/api/setup`; el preflight no la sustituye.
 
 Variables obligatorias: `DATABASE_URL` (PostgreSQL, con usuario, contraseña y base), `BETTER_AUTH_SECRET` y `SETUP_TOKEN` (mínimo 32 caracteres y distintos de los valores de ejemplo), `BETTER_AUTH_URL` (HTTPS, o HTTP solo en loopback para desarrollo, sin usuario, contraseña, ruta, consulta ni fragmento) y `NAS_HOSTS` o la pareja `NAS_AGENT_URL`/`AGENT_TOKEN`. `TRUSTED_ORIGINS` es opcional; si se define, cada origen se valida con las mismas reglas.
 
@@ -326,32 +326,32 @@ Estas claves permiten administrar cada aplicación. Se envían solo en una cabec
 Crea `.env.local` con un PostgreSQL local y las variables del ejemplo. Usa `BETTER_AUTH_URL=http://localhost:3000` y el mismo valor en `TRUSTED_ORIGINS`. Puedes configurar `NAS_HOSTS` con uno o varios agentes, o mantener `NAS_AGENT_URL` y `AGENT_TOKEN` para un único NAS.
 
 ```sh
-pnpm db:migrate
-pnpm dev
+bun run db:migrate
+bun run dev
 # En otro terminal:
-pnpm worker
+bun run worker
 
-pnpm typecheck
-pnpm lint
-pnpm test
-pnpm test:agent
-pnpm test:audit
-pnpm audit:noise --export "/ruta/absoluta/al/messages.html"
-pnpm build
-pnpm exec playwright install chromium
-pnpm test:e2e
-pnpm test:e2e:parallel
+bun run typecheck
+bun run lint
+bun run test
+bun run test:agent
+bun run test:audit
+bun run audit:noise --export "/ruta/absoluta/al/messages.html"
+bun run build
+bunx playwright install chromium
+bun run test:e2e
+bun run test:e2e:parallel
 ```
 
-`pnpm test:e2e:parallel [grupos]` reparte las pruebas de navegador en tres grupos por defecto, cada uno con su servidor, su puerto y una base temporal en el PostgreSQL local de `DATABASE_URL`. `pnpm demo` abre la web con datos inventados y `pnpm shots` la captura ([detalles](docs/agents/ui.md)).
+`bun run test:e2e:parallel [grupos]` reparte las pruebas de navegador en tres grupos por defecto, cada uno con su servidor, su puerto y una base temporal en el PostgreSQL local de `DATABASE_URL`. `bun run demo` abre la web con datos inventados y `bun run shots` la captura ([detalles](docs/agents/ui.md)).
 
-`pnpm test:perf` mide el overview de 30 días con 500 000 muestras sembradas en una base local: tarda varios minutos y ocupa del orden de 1 GB, por eso no corre en CI ni con `pnpm test`. El presupuesto es un p95 menor de 150 ms, con el plan comprobado para que la consulta no lea `samples`. Las muestras crudas se conservan 48 horas, solo se borran cuando su cubo de 15 minutos ya está agregado y siempre queda la última de cada host; los rollups y los eventos de ingest se conservan 30 días.
+`bun run test:perf` mide el overview de 30 días con 500 000 muestras sembradas en una base local: tarda varios minutos y ocupa del orden de 1 GB, por eso no corre en CI ni con `bun run test`. El presupuesto es un p95 menor de 150 ms, con el plan comprobado para que la consulta no lea `samples`. Las muestras crudas se conservan 48 horas, solo se borran cuando su cubo de 15 minutos ya está agregado y siempre queda la última de cada host; los rollups y los eventos de ingest se conservan 30 días.
 
 `tests/notification-senders.test.ts` es una guarda estática: falla si un módulo de `src/` distinto de `notification-dispatch.ts` y `digest-runs.ts` (más las definiciones `telegram.ts` y `push.ts`) envía a Telegram o por Web Push, de modo que ningún aviso se salta la política.
 
 Playwright usa una base de datos de desarrollo/pruebas, crea una cuenta de prueba cuando está vacía y comprueba acceso, registro cerrado, origen de peticiones, navegación, móvil y passkeys con un autenticador virtual. No apuntes estas pruebas a producción. Los tests del agente utilizan archivos temporales; las operaciones `renameat2` requieren Linux.
 
-La auditoría del ruido de Telegram (`scripts/audit/`) usa solo la biblioteca estándar de Python 3: no instala dependencias ni toca `pnpm-lock.yaml`. `pnpm audit:noise --export` recibe la ruta absoluta al `messages.html` exportado, que vive fuera del repositorio y no se copia aquí; el NDJSON normalizado se escribe en `/tmp/noise-audit/messages.ndjson` y el JSON de agregados de la fase en `.planning/phases/01-auditor-a-del-ruido/01-AUDIT.json`.
+La auditoría del ruido de Telegram (`scripts/audit/`) usa solo la biblioteca estándar de Python 3: no instala dependencias ni toca `bun.lock`. `bun run audit:noise --export` recibe la ruta absoluta al `messages.html` exportado, que vive fuera del repositorio y no se copia aquí; el NDJSON normalizado se escribe en `/tmp/noise-audit/messages.ndjson` y el JSON de agregados de la fase en `.planning/phases/01-auditor-a-del-ruido/01-AUDIT.json`.
 
 TypeScript 7 compila la aplicación. ESLint todavía requiere la API JavaScript de TypeScript 6, instalada mediante el alias `typescript-api` y cargada solo en el proceso de lint. Se puede retirar ese adaptador cuando typescript-eslint admita TypeScript 7.
 
