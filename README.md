@@ -345,6 +345,8 @@ bun run test:e2e:parallel
 
 `bun run test:e2e:parallel [grupos]` reparte las pruebas de navegador en tres grupos por defecto, cada uno con su servidor, su puerto y una base temporal en el PostgreSQL local de `DATABASE_URL`. `bun run demo` abre la web con datos inventados y `bun run shots` la captura ([detalles](docs/agents/ui.md)).
 
+En CI, Checks reparte esas mismas pruebas entre varias máquinas (`bun run test:e2e:parallel 4 1/7` ejecuta la primera de siete partes) para tardar menos de un minuto. El reparto usa los tiempos de `tests/e2e/durations.json`; si una parte tarda mucho más que las demás, renuévalos con `bun run test:e2e:parallel --record`. Un fichero con `test.describe.configure({ mode: "parallel" })` puede partirse en dos, así que sus pruebas no deben depender unas de otras.
+
 `bun run test:perf` mide el overview de 30 días con 500 000 muestras sembradas en una base local: tarda varios minutos y ocupa del orden de 1 GB, por eso no corre en CI ni con `bun run test`. El presupuesto es un p95 menor de 150 ms, con el plan comprobado para que la consulta no lea `samples`. Las muestras crudas se conservan 48 horas, solo se borran cuando su cubo de 15 minutos ya está agregado y siempre queda la última de cada host; los rollups y los eventos de ingest se conservan 30 días.
 
 `tests/notification-senders.test.ts` es una guarda estática: falla si un módulo de `src/` distinto de `notification-dispatch.ts` y `digest-runs.ts` (más las definiciones `telegram.ts` y `push.ts`) envía a Telegram o por Web Push, de modo que ningún aviso se salta la política.
