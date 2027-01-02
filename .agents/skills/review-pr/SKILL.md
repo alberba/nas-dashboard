@@ -8,14 +8,14 @@ Revisa la PR $ARGUMENTS buscando defectos que cambien el comportamiento o el cos
 
 **PR grande.** Con más de unas 2.000 líneas de código propio en el diff (sin docs, CSS, ficheros generados ni lock files), lee [`GRANDES.md`](GRANDES.md) antes de empezar: reparte la revisión por capas.
 
-**Diff.** Si `gh pr diff` responde `406` (más de 300 ficheros o de 20.000 líneas), no abandones: es una PR grande; aplica [`GRANDES.md`](http://GRANDES.md), que lee el diff desde el checkout con `git diff origin/<base>...HEAD -- <ruta>`.
+**Diff.** Si `gh pr diff` responde `406` (más de 300 ficheros o de 20.000 líneas), no abandones: es una PR grande; aplica [`GRANDES.md`](GRANDES.md), que lee el diff desde el checkout con `git diff origin/<base>...HEAD -- <ruta>`.
 
 **Cobertura.** La revisión termina cuando:
 
 - cada función, modelo o tarea con comportamiento cambiado está seguida un nivel hasta quien la llama y comparada con la base (`git show origin/<base>:<ruta>`);
 - cada componente, include o helper existente que el diff usa con argumentos nuevos está abierto para ver cómo los interpreta;
 - cada punto de entrada que escribe en las mismas tablas que el diff (tarea, comando, vista, señal) aplica las mismas protecciones: lock, transacción y permisos;
-- cada promesa (docstrings, documentación, cuerpo de la PR, implementación equivalente en otro proveedor o módulo) está contrastada con lo que el código hace;
+- cada promesa (docstrings, documentación, cuerpo de la PR, implementación equivalente en otro proveedor o módulo) está contrastada con lo que el código hace; en integraciones, se siguen también los estados alcanzables entre listado y detalle: cabecera sin detalle, campos ausentes y datos antiguos. La identificación del proveedor se contrasta con una fuente disponible en esos estados;
 - si una migración renombra o borra tablas o columnas, o transforma datos, está probada con filas sembradas desde el estado de la base, ida y vuelta, con la receta de entorno del repositorio;
 - cada bucle nuevo o modificado que consulta la base de datos, directamente o a través de un servicio, está entre tus hallazgos o tus descartes con el tamaño máximo que alcanza en producción y la fuente de esa cifra; una docstring o un comentario no son fuente, y un bucle sin cifra justificada entra como pregunta de una línea que pide esa cifra;
 - cada área de *Dónde buscar* que el diff toca está mirada.
@@ -42,7 +42,7 @@ Cada hallazgo se queda solo con evidencia (código o salida), regresión (no exi
 
 Una sola review: `gh api .../pulls/N/reviews --method POST --input payload.json` con `commit_id`, `event`, `body` y `comments` (`path`, `line`, `side: RIGHT`). Evento: `COMMENT` en PR propia o draft; si no, `REQUEST_CHANGES` con algún obligatorio y `APPROVE` sin ninguno. Limpia después el entorno que hayas levantado.
 
-**Comentario inline**: el único sitio donde se explica cada hallazgo, en tres frases como máximo:
+**Comentario inline**: el único sitio donde se explica cada hallazgo, con las tres piezas de la plantilla (qué pasa y cuándo, impacto, corrección) y nada más:
 
 ```
 ⚠️ Problema, obligatorio — <qué pasa y cuándo>. <impacto en producción>. <corrección concreta>.

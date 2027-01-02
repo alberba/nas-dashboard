@@ -2,7 +2,7 @@
 
 ## Preparar
 
-Asociar cada fichero con el reporte donde el usuario lo menciona o pega; si es ambiguo, resolverlo antes de publicar ese adjunto. Cada acción lleva cero, uno o varios.
+Asociar cada fichero con el reporte donde el usuario lo menciona o pega; si es ambiguo, resolverlo antes de publicar ese adjunto.
 
 Comprobar que existen y son legibles, también fuera del repo y con espacios en la ruta (las imágenes pegadas viven en temporales). Si falta alguno, explicar cuál y decidir con el usuario entre publicar sin él o esperar.
 
