@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, isNull, like, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, like, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "./db";
 import { activeSnooze, SNOOZE_SUPPRESSION_REASON } from "./incident-snooze";
+import { RELAPSE_WINDOW_MS, relapseIsQuiet } from "./notification-policy";
 import {
   incidentEvents,
   incidentSnoozes,
@@ -256,6 +257,78 @@ export async function queueKeyboardEdit(
     })
     .onConflictDoNothing();
   return "queued";
+}
+
+export type TakenNotice = { chatId: string; messageId: string };
+
+/**
+ * Takes the messages of the recent closed episodes of the same condition, the
+ * newest first. Those episodes let go of them, with any edit still waiting, so
+ * nothing they do later can overwrite a message that is no longer theirs.
+ */
+export async function takeRelapsedNotices(
+  tx: Transaction,
+  incident: { id: number; hostId: string; key: string; at: Date },
+): Promise<TakenNotice[]> {
+  const rows = await tx
+    .select({
+      outboxId: notificationOutbox.id,
+      incidentId: incidents.id,
+      chatId: notificationOutbox.chatId,
+      messageId: notificationOutbox.messageId,
+    })
+    .from(incidents)
+    .innerJoin(
+      notificationOutbox,
+      and(
+        eq(notificationOutbox.incidentId, incidents.id),
+        eq(notificationOutbox.kind, "incident-open"),
+      ),
+    )
+    .where(
+      and(
+        eq(incidents.hostId, incident.hostId),
+        eq(incidents.key, incident.key),
+        lt(incidents.id, incident.id),
+        gt(
+          incidents.resolvedAt,
+          new Date(incident.at.getTime() - RELAPSE_WINDOW_MS),
+        ),
+        eq(notificationOutbox.status, "sent"),
+        eq(notificationOutbox.channel, "telegram"),
+        isNotNull(notificationOutbox.chatId),
+        isNotNull(notificationOutbox.messageId),
+      ),
+    )
+    .orderBy(desc(incidents.id));
+  if (!rows.length) return [];
+  await tx
+    .update(notificationOutbox)
+    .set({ chatId: null, messageId: null })
+    .where(
+      inArray(
+        notificationOutbox.id,
+        rows.map((row) => row.outboxId),
+      ),
+    );
+  await tx
+    .update(notificationOutbox)
+    .set({ status: "superseded", claimToken: null, leaseUntil: null })
+    .where(
+      and(
+        inArray(
+          notificationOutbox.incidentId,
+          rows.map((row) => row.incidentId),
+        ),
+        eq(notificationOutbox.kind, "incident-edit"),
+        inArray(notificationOutbox.status, ["pending", "claimed"]),
+        isNull(notificationOutbox.attemptStartedAt),
+      ),
+    );
+  return rows.map((row) => ({
+    chatId: row.chatId!,
+    messageId: row.messageId!,
+  }));
 }
 
 /**
@@ -995,6 +1068,30 @@ export async function recordIncidentObservationIn(
       ? await activeSnooze(tx, created.hostId, created.key, at)
       : null;
     if (isImmediate(input.delivery) && !snoozed) {
+      const [notice] =
+        input.delivery!.channel === "telegram" && relapseIsQuiet(created.key)
+          ? await takeRelapsedNotices(tx, created)
+          : [];
+      if (notice) {
+        await tx.insert(notificationOutbox).values({
+          key: openKey(created.id),
+          incidentId: created.id,
+          kind: "incident-open",
+          channel: "telegram",
+          status: "sent",
+          revision: 1,
+          chatId: notice.chatId,
+          messageId: notice.messageId,
+          result: { state: "sent", reason: null, at: at.toISOString() },
+        });
+        return {
+          action: "opened",
+          incidentId: created.id,
+          seq: 1,
+          delivery: await queueEdit(tx, created.id, 1),
+          ...(inhibitedIncidentIds ? { inhibitedIncidentIds } : {}),
+        };
+      }
       await tx.insert(notificationOutbox).values({
         key: openKey(created.id),
         incidentId: created.id,

@@ -106,6 +106,8 @@ Telegram es opcional: define `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` juntos o 
 
 ### Despliegue automático
 
+Telegram solo suena cuando hay algo que atender. Las peticiones de Seerr y el resumen diario llegan sin sonido; de 23:00 a 08:00 (Europe/Madrid) solo suenan el host caído, el RAID y los discos. La temperatura avisa tras cinco minutos por encima del umbral. Si una condición recae en menos de seis horas, la temperatura y Seerr actualizan el mensaje que ya está en el chat; las demás envían uno nuevo y borran el anterior. Cada recaída sigue siendo un episodio propio en Avisos.
+
 Cada push a `main` que pasa los checks se despliega en `/opt/nas-dashboard`. El servidor construye la imagen, guarda una copia de la base, aplica las migraciones y solo entonces sustituye la aplicación y el recolector. Si falla cualquiera de los tres primeros pasos, el despliegue se detiene y la versión anterior sigue en marcha. En ese caso no ejecutes `docker compose up` a mano: pararía esa versión para arrancar la nueva.
 
 Durante unos segundos la versión anterior funciona con el esquema nuevo, así que las migraciones deben ser compatibles con ella. Para renombrar o borrar tablas o columnas en uso, detén antes `app` y `worker`.

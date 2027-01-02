@@ -195,7 +195,8 @@ type TelegramMethod =
   | "editMessageText"
   | "getUpdates"
   | "deleteWebhook"
-  | "answerCallbackQuery";
+  | "answerCallbackQuery"
+  | "deleteMessage";
 
 type BotRequestContext = {
   method: TelegramMethod;
@@ -421,6 +422,8 @@ export async function sendTelegramMessage(
     text: string;
     buttonUrl: string;
     actionRows?: TelegramActionButton[][];
+    /** Delivers the message without sound. */
+    silent?: boolean;
   },
   options: TelegramClientOptions,
 ): Promise<TelegramSendResult> {
@@ -431,6 +434,7 @@ export async function sendTelegramMessage(
       chat_id: input.chatId,
       text: telegramText(input.text),
       disable_web_page_preview: true,
+      ...(input.silent ? { disable_notification: true } : {}),
       reply_markup: buttons(input.buttonUrl, input.actionRows),
     },
     fallbackChatId: input.chatId,
@@ -566,7 +570,7 @@ export type TelegramAckResult =
   | { state: "failed"; reason: TelegramFailureReason };
 
 async function voidRequest(
-  method: "deleteWebhook" | "answerCallbackQuery",
+  method: "deleteWebhook" | "answerCallbackQuery" | "deleteMessage",
   body: Record<string, unknown>,
   options: TelegramClientOptions,
 ): Promise<TelegramAckResult> {
@@ -580,6 +584,12 @@ async function voidRequest(
     };
   if (request.status === 200 && request.envelope?.ok === true)
     return { state: "ok" };
+  if (
+    method === "deleteMessage" &&
+    request.envelope &&
+    isMissingMessage(request.status, request.envelope)
+  )
+    return { state: "failed", reason: "message_missing" };
   return {
     state: "failed",
     reason: request.envelope
@@ -610,4 +620,21 @@ export async function answerTelegramCallback(
   const text = input.text?.slice(0, TELEGRAM_ANSWER_TEXT_LIMIT);
   if (text) body.text = text;
   return voidRequest("answerCallbackQuery", body, options);
+}
+
+/** Removes a notice that a newer one replaced. One already gone counts as done. */
+export async function deleteTelegramMessage(
+  input: { chatId: string; messageId: string },
+  options: TelegramClientOptions,
+): Promise<TelegramAckResult> {
+  const messageId = Number(input.messageId);
+  if (!Number.isSafeInteger(messageId) || messageId <= 0) return { state: "ok" };
+  const result = await voidRequest(
+    "deleteMessage",
+    { chat_id: input.chatId, message_id: messageId },
+    options,
+  );
+  return result.state === "failed" && result.reason === "message_missing"
+    ? { state: "ok" }
+    : result;
 }

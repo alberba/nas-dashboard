@@ -14,6 +14,7 @@ import {
   type NotificationOutcome,
 } from "./schema";
 import {
+  deleteTelegramMessage,
   editTelegramMessage,
   sendTelegramMessage,
   sendTelegramReply,
@@ -37,7 +38,12 @@ import {
   liveIntentOf,
   type IntentActionId,
 } from "./telegram-intents";
-import { notificationPolicy } from "./notification-policy";
+import {
+  noticeIsSilent,
+  notificationPolicy,
+  RELAPSE_WINDOW_MS,
+} from "./notification-policy";
+import { takeRelapsedNotices } from "./incident-store";
 import { renderWhyText, whyFacts } from "./incident-why";
 import { deliverPush, type PushTransport } from "./push";
 
@@ -245,7 +251,7 @@ export async function recoverOutbox(
             )
       WHERE status = 'claimed'
         AND "attemptStartedAt" IS NOT NULL
-        AND kind <> 'incident-edit'
+        AND kind NOT IN ('incident-edit', 'incident-delete')
         AND ("leaseUntil" IS NULL OR "leaseUntil" <= $1)`,
     [at, iso],
   );
@@ -264,7 +270,7 @@ export async function recoverOutbox(
             "nextAttemptAt" = CASE WHEN attempts >= $3 THEN "nextAttemptAt" ELSE $1 END
       WHERE status = 'claimed'
         AND "attemptStartedAt" IS NOT NULL
-        AND kind = 'incident-edit'
+        AND kind IN ('incident-edit', 'incident-delete')
         AND ("leaseUntil" IS NULL OR "leaseUntil" <= $1)`,
     [at, iso, maxAttempts],
   );
@@ -297,7 +303,7 @@ export async function claimOutboxJob(
           AND "attemptStartedAt" IS NULL
           AND "nextAttemptAt" <= $1
           AND ("leaseUntil" IS NULL OR "leaseUntil" <= $1)
-          AND kind IN ('incident-open', 'incident-edit', 'incident-why', 'incident-push', 'push-test')
+          AND kind IN ('incident-open', 'incident-edit', 'incident-delete', 'incident-why', 'incident-push', 'push-test')
           AND (
             channel <> 'telegram' OR NOT EXISTS (
               SELECT 1 FROM telegram_cooldown c WHERE c."until" > $1
@@ -380,9 +386,69 @@ async function loadIncident(
   return row ?? null;
 }
 
-function openingText(incident: typeof incidents.$inferSelect): string {
+/** Past this many relapses the exact figure says nothing new. */
+const MAX_COUNTED_EPISODES = 100;
+
+type Relapse = { count: number; since: Date };
+
+/**
+ * Run of episodes of the same condition that ends in this one without a gap as
+ * long as the relapse window. Null for a condition that fails once.
+ */
+async function relapseOf(
+  db: ReturnType<typeof workerDb>,
+  incident: typeof incidents.$inferSelect,
+): Promise<Relapse | null> {
+  const rows = await db
+    .select({ at: incidents.at, resolvedAt: incidents.resolvedAt })
+    .from(incidents)
+    .where(
+      and(
+        eq(incidents.hostId, incident.hostId),
+        eq(incidents.key, incident.key),
+        lt(incidents.id, incident.id),
+      ),
+    )
+    .orderBy(desc(incidents.id))
+    .limit(MAX_COUNTED_EPISODES - 1);
+  let count = 1;
+  let since = incident.at;
+  for (const row of rows) {
+    if (
+      !row.resolvedAt ||
+      since.getTime() - row.resolvedAt.getTime() >= RELAPSE_WINDOW_MS
+    )
+      break;
+    count += 1;
+    since = row.at;
+  }
+  return count > 1 ? { count, since } : null;
+}
+
+function relapseLines(
+  incident: typeof incidents.$inferSelect,
+  relapse: Relapse | null,
+): string[] {
+  if (!relapse) return [];
+  const times =
+    relapse.count < MAX_COUNTED_EPISODES
+      ? `${relapse.count}.ª vez`
+      : `Más de ${MAX_COUNTED_EPISODES - 1} veces`;
+  const day = madridDateOf(relapse.since);
+  const since =
+    day === madridDateOf(incident.at)
+      ? `las ${madridClock(relapse.since)}`
+      : `el ${Number(day.slice(8))}/${Number(day.slice(5, 7))} a las ${madridClock(relapse.since)}`;
+  return [`${times} desde ${since}`];
+}
+
+function openingText(
+  incident: typeof incidents.$inferSelect,
+  relapse: Relapse | null,
+): string {
   const lines = [incident.title];
   if (incident.detail) lines.push(incident.detail);
+  lines.push(...relapseLines(incident, relapse));
   if (incident.key === "stack-unit-failed")
     lines.push(...stackIncidentTimes(incident));
   lines.push(`${incident.hostId} · ${incident.severity}`);
@@ -465,7 +531,23 @@ async function recordTelegramSent(
       // Serialize with a closure or severity change: only this side locks the
       // incident row, so the closer never waits on a confirmation lock.
       .for("update");
-    if (!incident || incident.seq <= job.revision) return;
+    if (!incident) return;
+    // The new notice is in the chat: the ones it repeats can leave it.
+    for (const notice of await takeRelapsedNotices(tx, incident))
+      await tx
+        .insert(notificationOutbox)
+        .values({
+          key: `message:${notice.chatId}:${notice.messageId}:delete`,
+          incidentId: incident.id,
+          kind: "incident-delete",
+          channel: "telegram",
+          status: "pending",
+          revision: incident.seq,
+          chatId: notice.chatId,
+          messageId: notice.messageId,
+        })
+        .onConflictDoNothing();
+    if (incident.seq <= job.revision) return;
     // The episode changed while the opening was in flight: confirm the message
     // and immediately schedule its final edit for the current seq (D-06).
     await tx
@@ -750,6 +832,7 @@ async function dispatchTelegramOpening(
   );
   if (snoozed) return suppressJob(context, job, SNOOZE_SUPPRESSION_REASON);
 
+  const relapse = await relapseOf(db, incident);
   // Tokens are rendered with the notice: a failed send only leaves harmless
   // unused rows, never a button that outlived its message.
   const actionRows = await composeActionRows(context, {
@@ -772,7 +855,8 @@ async function dispatchTelegramOpening(
   const result = await sendTelegramMessage(
     {
       chatId: telegram.chatId,
-      text: openingText(incident),
+      text: openingText(incident, relapse),
+      silent: noticeIsSilent(incident.key, context.now),
       buttonUrl: incidentHref(
         context.config.betterAuthUrl,
         incident.hostId,
@@ -1152,9 +1236,11 @@ function editText(
   incident: typeof incidents.$inferSelect,
   snoozed: { until: Date } | null,
   result: IntentResult | null,
+  relapse: Relapse | null,
 ): string {
   const lines = [incident.title];
   if (incident.detail) lines.push(incident.detail);
+  lines.push(...relapseLines(incident, relapse));
   if (incident.key === "stack-unit-failed")
     lines.push(...stackIncidentTimes(incident));
   // Only an open, acknowledged episode shows the moment it was read; a
@@ -1244,6 +1330,7 @@ async function dispatchEdit(
     context.now,
   );
   const outcome = await latestIntentResult(workerDb(context.client), incident.id);
+  const relapse = await relapseOf(db, incident);
   const actionRows = await composeActionRows(context, {
     incident,
     chatId: original.chatId,
@@ -1268,7 +1355,7 @@ async function dispatchEdit(
     {
       chatId: original.chatId,
       messageId: original.messageId,
-      text: editText(incident, snoozed, outcome),
+      text: editText(incident, snoozed, outcome, relapse),
       buttonUrl: incidentHref(
         context.config.betterAuthUrl,
         incident.hostId,
@@ -1307,6 +1394,52 @@ async function dispatchEdit(
     case "uncertain":
       return recordEditRetry(context, job, attempts, result.reason, null);
   }
+}
+
+/**
+ * Deletes a notice that a newer one of the same condition replaced. Repeating
+ * the request is harmless, so an ambiguous attempt is retried like an edit.
+ */
+async function dispatchDelete(
+  context: DispatcherContext,
+  job: Job,
+): Promise<DispatchResult> {
+  const telegram = context.config.telegram;
+  if (!telegram) return suppressJob(context, job, "telegram_disabled");
+  if (!job.chatId || !job.messageId)
+    return recordEditFailure(context, job, "message_unavailable");
+  if (!(await holdsCollectionLock(context.client)))
+    throw new CollectionLockLost();
+  const attempts = await beginOutboxAttempt(
+    context.client,
+    job.id,
+    context.token,
+    context.now,
+  );
+  if (attempts === null)
+    return { action: "idle", jobId: job.id, reason: "claim_lost" };
+  const result = await deleteTelegramMessage(
+    { chatId: job.chatId, messageId: job.messageId },
+    {
+      botToken: telegram.botToken,
+      fetchImpl: context.options.fetchImpl,
+      signal: context.options.signal,
+      timeoutMs: context.options.requestTimeoutMs ?? CLAIM_REQUEST_TIMEOUT_MS,
+    },
+  );
+  if (result.state === "ok")
+    return recordEditSent(context, job, job.chatId, job.messageId);
+  if (result.state === "retry")
+    return recordEditRetry(
+      context,
+      job,
+      attempts,
+      "rate_limited",
+      result.retryAfterMs,
+    );
+  return /^telegram_4/.test(result.reason)
+    ? recordEditFailure(context, job, result.reason)
+    : recordEditRetry(context, job, attempts, result.reason, null);
 }
 
 function pushPayloadFor(
@@ -1482,6 +1615,8 @@ export async function runDispatchOnce(
   };
   try {
     if (job.kind === "incident-edit") return await dispatchEdit(context, job);
+    if (job.kind === "incident-delete")
+      return await dispatchDelete(context, job);
     if (job.kind === "incident-why") return await dispatchWhy(context, job);
     if (job.channel === "push") return await dispatchPushJob(context, job);
     if (job.kind === "incident-open" && job.channel === "telegram")

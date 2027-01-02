@@ -92,6 +92,12 @@ function forgetContainers(host: HostConfig) {
  * after recovery. Dropping the mark forces the next Docker read to prove
  * itself against the outage date instead of the pre-outage cache.
  */
+/**
+ * An NVMe under load crosses the threshold for a minute or two at a time. Only
+ * staying above it means the cooling is not coping.
+ */
+const TEMPERATURE_SECONDS = 300;
+
 function forgetInventoryMark(host: HostConfig) {
   lastInventorySeen.delete(host.id);
 }
@@ -602,7 +608,7 @@ export async function collectHost(host: HostConfig, now = Date.now()) {
       `Temperatura elevada en ${host.name}`,
       `Algún sensor supera ${settings.temperature} °C.`,
       now,
-      30,
+      TEMPERATURE_SECONDS,
       "critical",
     );
   } else {

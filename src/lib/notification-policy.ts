@@ -1,4 +1,5 @@
 import type { IncidentDeliveryChannel } from "./incident-store";
+import { madridClock } from "./madrid-day";
 import type { AlertSeverity } from "./maintenance-alerts";
 
 /** Finite reason persisted when a first notice is not sent immediately. */
@@ -44,6 +45,38 @@ const SILENT_PREFIX = "container:";
 
 /** D-04: every Seerr issue is an immediate Telegram episode, whatever its severity. */
 export const SEERR_ISSUE_PREFIX = "issue:seerr:";
+
+/** A condition that fails again this soon after closing is the same problem. */
+export const RELAPSE_WINDOW_MS = 6 * 3_600_000;
+
+/**
+ * Whether a relapse only updates the notice already in the chat. Telegram never
+ * rings for an edit, so every other condition sends a new notice that replaces
+ * the previous one: a host that falls twice has to be heard twice.
+ */
+export function relapseIsQuiet(key: string): boolean {
+  return key === "temperature" || key.startsWith(SEERR_ISSUE_PREFIX);
+}
+
+/** Conditions that ring at any hour: waiting until the morning makes them worse. */
+const ALWAYS_AUDIBLE_KEYS = new Set([
+  "connection",
+  "raid",
+  "disk-health",
+  "disk-pending-increase",
+]);
+
+const NIGHT_START = "23:00";
+const NIGHT_END = "08:00";
+
+/** Whether the notice arrives without sound at that instant (Europe/Madrid). */
+export function noticeIsSilent(key: string, at: number | Date): boolean {
+  // A person's report is not a fault.
+  if (key.startsWith(SEERR_ISSUE_PREFIX)) return true;
+  if (ALWAYS_AUDIBLE_KEYS.has(key)) return false;
+  const clock = madridClock(at);
+  return clock >= NIGHT_START || clock < NIGHT_END;
+}
 
 /** `PUSH_WARNINGS` opt-in, false unless the operator explicitly enables it. */
 export function pushWarningsEnabled(value = process.env.PUSH_WARNINGS): boolean {
