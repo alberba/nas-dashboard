@@ -65,6 +65,8 @@ const retained = {
   at: null,
 };
 let cookies: Cookie[] = [];
+// Every test mocks its own data: `test:e2e:parallel` may split this file.
+test.describe.configure({ mode: "parallel" });
 test.beforeAll(async ({ request }) => {
   cookies = await sharedSession(request);
 });
