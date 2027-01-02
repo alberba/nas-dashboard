@@ -10,55 +10,78 @@ permissions:
 concurrency:
   group: checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
+env:
+  HUB_E2E_HARNESS: "1"
+  # Without its database the suite must fail, not skip.
+  HUB_REQUIRE_TEST_DB: "1"
+  DATABASE_URL: postgresql://hub:ci-only-password@localhost:5432/hub
+  BETTER_AUTH_SECRET: ci-only-auth-secret-at-least-thirty-two-characters
+  BETTER_AUTH_URL: http://localhost:3000
+  TRUSTED_ORIGINS: http://localhost:3000
+  SETUP_TOKEN: ci-only-setup-token-at-least-thirty-two-characters
+  NAS_AGENT_URL: http://127.0.0.1:9450
+  AGENT_TOKEN: ci-only-agent-token-at-least-thirty-two-characters
+# The jobs run at the same time so that the whole run stays under a minute.
 jobs:
-  check:
+  static:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_USER: hub
-          POSTGRES_DB: hub
-          POSTGRES_PASSWORD: ci-only-password
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U hub" --health-interval 5s --health-timeout 3s --health-retries 10
-    env:
-      HUB_E2E_HARNESS: "1"
-      # Without its database the suite must fail, not skip.
-      HUB_REQUIRE_TEST_DB: "1"
-      DATABASE_URL: postgresql://hub:ci-only-password@localhost:5432/hub
-      BETTER_AUTH_SECRET: ci-only-auth-secret-at-least-thirty-two-characters
-      BETTER_AUTH_URL: http://localhost:3000
-      TRUSTED_ORIGINS: http://localhost:3000
-      SETUP_TOKEN: ci-only-setup-token-at-least-thirty-two-characters
-      NAS_AGENT_URL: http://127.0.0.1:9450
-      AGENT_TOKEN: ci-only-agent-token-at-least-thirty-two-characters
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      # bun installs and runs the scripts; Node runs the code.
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
+      - uses: ./.github/actions/setup
+      - run: bun run typecheck
+      - run: bun run lint
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
       - run: python -m pip install -r agent/requirements.txt
-      - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun run lint
-      - run: bun run test
-      - run: bun run test:agent
-      - run: bun run test:audit
-      - run: bun run db:migrate
-      - run: bun run build
-      - run: bunx playwright install --with-deps chromium
-      - run: bun run test:e2e
+      # The `test:agent` and `test:audit` scripts, without installing bun.
+      - run: python3 -m unittest discover -s agent -p 'test_*.py'
+      - run: python3 -m unittest discover -s scripts/audit -p 'test_*.py'
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          database: "true"
+      - run: .github/wait-for-postgres.sh
+      - if: matrix.shard == 1
+        run: bun run db:migrate
+      - run: bun run test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          database: "true"
+      # The runner already has the system libraries of Chromium.
+      - name: Build and install the browser
+        run: |
+          bunx playwright install chromium --only-shell & browser=$!
+          bun run build
+          wait "$browser"
+      - run: .github/wait-for-postgres.sh
+      - run: bun run test:e2e:parallel 4 ${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: playwright-results
+          name: playwright-results-${{ matrix.shard }}
           path: test-results/
           retention-days: 7

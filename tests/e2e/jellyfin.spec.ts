@@ -222,6 +222,7 @@ test("nobody watching is said", async ({ page }) => {
 test("Jellyfin down gives its logs and keeps the rest of the page", async ({
   page,
 }) => {
+  await page.clock.install();
   await serve(page, { state: "unavailable" });
   await page.route("**/api/logs?*", (r) =>
     r.fulfill({
@@ -241,11 +242,13 @@ test("Jellyfin down gives its logs and keeps the rest of the page", async ({
   await page.keyboard.press("Escape");
 
   await serve(page, ready(film));
-  await expect(session(page, "film")).toBeVisible({ timeout: 10_000 });
+  await page.clock.runFor(5_000);
+  await expect(session(page, "film")).toBeVisible();
   await expect(notice).toHaveCount(0);
 });
 
 test("the logs stay open when Jellyfin comes back", async ({ page }) => {
+  await page.clock.install();
   await serve(page, { state: "unavailable" });
   await page.route("**/api/logs?*", (r) =>
     r.fulfill({
@@ -259,9 +262,8 @@ test("the logs stay open when Jellyfin comes back", async ({ page }) => {
   const logs = page.locator('[data-logs-dialog="jellyfin"]');
   await expect(logs).toBeVisible();
   await serve(page, ready(film));
-  await expect(view(page)).toHaveAttribute("data-jellyfin", "ready", {
-    timeout: 10_000,
-  });
+  await page.clock.runFor(5_000);
+  await expect(view(page)).toHaveAttribute("data-jellyfin", "ready");
   await expect(logs).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(logs).toHaveCount(0);
@@ -270,6 +272,7 @@ test("the logs stay open when Jellyfin comes back", async ({ page }) => {
 test("a cover that failed is asked again when Jellyfin comes back", async ({
   page,
 }) => {
+  await page.clock.install();
   await serve(page, { state: "unavailable" });
   let down = true;
   await page.route("**/api/jellyfin/image?*", (r) =>
@@ -281,9 +284,8 @@ test("a cover that failed is asked again when Jellyfin comes back", async ({
   await expect(cover).toHaveAttribute("data-poster", "empty");
   down = false;
   await serve(page, ready(film));
-  await expect(cover).toHaveAttribute("data-poster", "image", {
-    timeout: 10_000,
-  });
+  await page.clock.runFor(5_000);
+  await expect(cover).toHaveAttribute("data-poster", "image");
 });
 
 test("a long title leaves its episode in sight and is whole when open", async ({

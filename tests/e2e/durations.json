@@ -1,0 +1,22 @@
+{
+  "command-search.spec.ts": 13612,
+  "csp.spec.ts": 4632,
+  "dashboard-polling.spec.ts": 18613,
+  "dashboard.spec.ts": 9715,
+  "hosts.spec.ts": 23993,
+  "incidents.spec.ts": 33320,
+  "jellyfin-errors.spec.ts": 9056,
+  "jellyfin-incoming.spec.ts": 14550,
+  "jellyfin-library.spec.ts": 10214,
+  "jellyfin-usage.spec.ts": 13748,
+  "jellyfin-warning.spec.ts": 24627,
+  "jellyfin.spec.ts": 21613,
+  "logs.spec.ts": 23446,
+  "maintenance-status.spec.ts": 14212,
+  "maintenance-workflows.spec.ts": 19403,
+  "maintenance.spec.ts": 29804,
+  "overview.spec.ts": 19323,
+  "search.spec.ts": 2411,
+  "sensitive-action.spec.ts": 15269,
+  "telegram-handoff.spec.ts": 18966
+}

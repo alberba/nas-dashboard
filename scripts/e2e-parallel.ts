@@ -1,8 +1,10 @@
 /**
  * Runs the Playwright suite in groups at the same time, each with its own
- * server, port and database: `bun run test:e2e:parallel [groups]`. It needs
- * `bun run build` and a local DATABASE_URL. The full output of each group stays in
- * `test-results/`. Files are shared out by how long they took last time.
+ * server, port and database: `bun run test:e2e:parallel [groups] [shard/total]`.
+ * It needs `bun run build` and a local DATABASE_URL. The full output of each group
+ * stays in `test-results/`. Files are shared out by the times in
+ * `tests/e2e/durations.json`, which `--record` renews; a stale time only makes
+ * the groups uneven. CI gives each of its machines one shard.
  */
 import { spawn } from "node:child_process";
 import {
@@ -17,16 +19,21 @@ import { createServer, type AddressInfo } from "node:net";
 import type { JSONReport, JSONReportSuite } from "@playwright/test/reporter";
 import { localEnv, temporaryDatabase } from "./local-database";
 
-const groups = Number(process.argv[2] ?? 3);
+const record = process.argv.includes("--record");
+const [groupsArgument = "3", shardArgument = "1/1"] = process.argv
+  .slice(2)
+  .filter((argument) => argument !== "--record");
+const groups = Number(groupsArgument);
 if (!Number.isInteger(groups) || groups < 1 || groups > 8)
   throw new Error("El número de grupos va de 1 a 8");
+const [shard, shards] = shardArgument.split("/").map(Number);
+if (!Number.isInteger(shard) || !(shard >= 1 && shard <= shards))
+  throw new Error("La parte se escribe como 1/4");
 const SPECS = "tests/e2e";
-/** Outside `test-results/`, which Playwright empties. */
-const DURATIONS = "node_modules/.cache/e2e-durations.json";
+const DURATIONS = "tests/e2e/durations.json";
 mkdirSync("test-results", { recursive: true });
-mkdirSync("node_modules/.cache", { recursive: true });
 
-/** Milliseconds each file took in the last run that passed. */
+/** Milliseconds each file took when they were last recorded. */
 function readDurations(): Record<string, number> {
   try {
     return JSON.parse(readFileSync(DURATIONS, "utf8"));
@@ -35,7 +42,10 @@ function readDurations(): Record<string, number> {
   }
 }
 
-/** Longest file first, always to the group with the least work. */
+/**
+ * Longest file first, always to the group with the least work. Every shard
+ * computes the same split and takes its own groups.
+ */
 function shareOut(): string[][] {
   const known = readDurations();
   const files = readdirSync(SPECS)
@@ -43,7 +53,7 @@ function shareOut(): string[][] {
     // A file never timed counts one second per kilobyte.
     .map((file) => ({ file, ms: known[file] ?? statSync(`${SPECS}/${file}`).size }))
     .sort((a, b) => b.ms - a.ms);
-  const shares = Array.from({ length: Math.min(groups, files.length) }, () => ({
+  const shares = Array.from({ length: groups * shards }, () => ({
     files: [] as string[],
     ms: 0,
   }));
@@ -52,7 +62,9 @@ function shareOut(): string[][] {
     least.files.push(`/${SPECS}/${file}`);
     least.ms += ms;
   }
-  return shares.map((share) => share.files);
+  return shares
+    .filter((share, index) => index % shards === shard - 1 && share.files.length)
+    .map((share) => share.files);
 }
 
 /** Any free port: another checkout may be running its own suite. */
@@ -100,7 +112,10 @@ async function run(files: string[], group: number): Promise<boolean> {
       child.on("close", (status) => file.end(() => resolve(status)));
     });
     console.log(`Grupo ${group}: ${code === 0 ? "correcto" : "FALLA"} · ${log}`);
-    if (code !== 0) return false;
+    if (code !== 0) {
+      console.log(readFileSync(log, "utf8"));
+      return false;
+    }
     const { suites } = JSON.parse(readFileSync(report, "utf8")) as JSONReport;
     for (const suite of suites) durations[suite.file] = suiteDuration(suite);
     return true;
@@ -113,5 +128,9 @@ const durations = readDurations();
 const results = await Promise.all(
   shareOut().map((files, index) => run(files, index + 1)),
 );
-writeFileSync(DURATIONS, JSON.stringify(durations));
+if (record)
+  writeFileSync(
+    DURATIONS,
+    `${JSON.stringify(durations, Object.keys(durations).sort(), 2)}\n`,
+  );
 process.exitCode = results.every(Boolean) ? 0 : 1;
