@@ -1,6 +1,6 @@
 import { Client } from "pg";
-import { expect, test } from "@playwright/test";
-import { addPasskey, email, ensureAccount, password, sharedSession, submitLogin } from "./login";
+import { expect, test, type Cookie } from "@playwright/test";
+import { addPasskey, email, ensureAccount, password, submitLogin } from "./login";
 
 const host = "nas-home";
 
@@ -9,6 +9,8 @@ test.describe.configure({ mode: "serial" });
 let database: Client;
 let targetId: number;
 let actionId: number;
+/** Left by INC-E2E-01: a fourth sign-in would wait for the rate limit. */
+let session: Cookie[] = [];
 const digestDate = "2026-11-26";
 
 async function seedIncidents() {
@@ -141,6 +143,7 @@ test("INC-E2E-01 opens an episode older than the 100 recent through email login"
   await expect(page).toHaveURL(new RegExp(`incident=${targetId}`));
 
   await loginWithEmail(page);
+  session = await page.context().cookies();
   await expect(page).toHaveURL(
     new RegExp(`view=alerts.*incident=${targetId}|incident=${targetId}.*view=alerts`),
   );
@@ -199,9 +202,8 @@ test("INC-E2E-02 keeps the episode link after signing in with a passkey", async 
 test("INC-E2E-03 returns to the same episode after a session expiry", async ({
   page,
 }) => {
-  await page.context().clearCookies();
+  await page.context().addCookies(session);
   await page.goto(deepLink());
-  await loginWithEmail(page);
   const row = page.locator(`[data-incident="${targetId}"]`);
   await expect(row).toBeVisible();
   await expect(row).toBeFocused();
@@ -223,7 +225,7 @@ test("INC-E2E-03 returns to the same episode after a session expiry", async ({
 test("INC-E2E-04 keeps the global digest result when the host changes", async ({
   page,
 }) => {
-  await page.context().addCookies(await sharedSession(page.request));
+  await page.context().addCookies(session);
   const hosts = [
     {
       id: "nas-home",
@@ -286,7 +288,7 @@ test("INC-E2E-04 keeps the global digest result when the host changes", async ({
 test("INC-E2E-05 acknowledges, silences and unsilences an episode from Avisos", async ({
   page,
 }) => {
-  await page.context().addCookies(await sharedSession(page.request));
+  await page.context().addCookies(session);
   await page.goto(`/?view=alerts&host=${host}&incident=${actionId}`);
   await expect(page.locator('[data-view="alerts"]')).toBeVisible();
 

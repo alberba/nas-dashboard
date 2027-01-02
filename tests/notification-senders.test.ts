@@ -170,7 +170,9 @@ describe("VAPID subject", () => {
         },
       }));
       const ecdh = createECDH("prime256v1");
-      ecdh.generateKeys();
+      // `getPrivateKey` drops leading zeros and web-push wants the 32 bytes.
+      do ecdh.generateKeys();
+      while (ecdh.getPrivateKey().length !== 32);
       const { deliverPush } = await import("../src/lib/push");
       const outcome = await deliverPush(
         { title: "t", body: "b", tag: "hub:test", url: "/" },

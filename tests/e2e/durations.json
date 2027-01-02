@@ -4,7 +4,7 @@
   "dashboard-polling.spec.ts": 18613,
   "dashboard.spec.ts": 9715,
   "hosts.spec.ts": 23993,
-  "incidents.spec.ts": 33320,
+  "incidents.spec.ts": 14000,
   "jellyfin-errors.spec.ts": 9056,
   "jellyfin-incoming.spec.ts": 14550,
   "jellyfin-library.spec.ts": 10214,
