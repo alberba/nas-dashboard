@@ -127,6 +127,8 @@ const ready = (...sessions: JellyfinSession[]): JellyfinNow => ({
   sessions,
 });
 
+// Every test mocks its own data: `test:e2e:parallel` may split this file.
+test.describe.configure({ mode: "parallel" });
 let cookies: Cookie[] = [];
 test.beforeAll(async ({ request }) => {
   cookies = await sharedSession(request);

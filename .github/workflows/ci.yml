@@ -60,7 +60,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          database: "true"
+          # Debian, like production: it sorts text the same way.
+          database: postgres:18
       - run: .github/wait-for-postgres.sh
       - if: strategy.job-index == 0
         run: bun run db:migrate
@@ -71,12 +72,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          database: "true"
+          database: postgres:18-alpine
       # The runner already has the system libraries of Chromium.
       - name: Build and install the browser
         run: |

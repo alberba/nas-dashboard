@@ -110,7 +110,8 @@ async function serveHosts(
 
 let session: Cookie[] = [];
 
-test.describe.configure({ mode: "serial" });
+// Every test mocks its own data: `test:e2e:parallel` may split this file.
+test.describe.configure({ mode: "parallel" });
 test.beforeAll(async ({ request }) => {
   session = await sharedSession(request);
 });

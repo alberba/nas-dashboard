@@ -102,6 +102,8 @@ const additions: JellyfinAddition[] = Array.from({ length: 12 }, (_, i) => ({
   sizeBytes: 24e9,
 }));
 
+// Every test mocks its own data: `test:e2e:parallel` may split this file.
+test.describe.configure({ mode: "parallel" });
 let cookies: Cookie[] = [];
 test.beforeAll(async ({ request }) => {
   cookies = await sharedSession(request);

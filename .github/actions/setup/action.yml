@@ -2,19 +2,21 @@ name: Setup
 description: Toolchain, dependencies and, in the background, PostgreSQL
 inputs:
   database:
-    description: Starts PostgreSQL; `.github/wait-for-postgres.sh` blocks until it answers
-    default: "false"
+    description: PostgreSQL image to start; `.github/wait-for-postgres.sh` blocks until it answers
+    default: ""
 runs:
   using: composite
   steps:
     # Pulled while the rest installs: a `services:` container would hold back
     # every step. Its data is disposable, so nothing waits for the disk.
-    - if: inputs.database == 'true'
+    - if: inputs.database != ''
       shell: bash
+      env:
+        IMAGE: ${{ inputs.database }}
       run: |
         nohup docker run -d --name postgres -p 5432:5432 \
           -e POSTGRES_USER=hub -e POSTGRES_DB=hub -e POSTGRES_PASSWORD=ci-only-password \
-          --tmpfs /var/lib/postgresql postgres:18 \
+          --tmpfs /var/lib/postgresql "$IMAGE" \
           -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300 \
           >"$RUNNER_TEMP/postgres.log" 2>&1 &
     # bun installs and runs the scripts; Node runs the code.
