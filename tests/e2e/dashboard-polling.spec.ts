@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { sharedSession } from "./login";
-test.describe.configure({ mode: "serial" });
+// Every test mocks its own data: `test:e2e:parallel` may split this file.
+test.describe.configure({ mode: "parallel" });
 
 const metrics = {
   timestamp: Date.now(),

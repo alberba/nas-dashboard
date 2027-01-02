@@ -77,6 +77,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           database: "true"
+          browser: "true"
       # Turbopack only compiles again what changed since the restored build.
       - id: build-cache
         uses: actions/cache/restore@v6
@@ -84,10 +85,6 @@ jobs:
           path: .next/cache
           key: next-build-${{ hashFiles('bun.lock', 'next.config.ts', 'src/**', 'public/**') }}
           restore-keys: next-build-
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('node_modules/.bun/playwright-core*/node_modules/playwright-core/browsers.json') }}
       # The runner already has the system libraries of Chromium.
       - name: Build and install the browser
         run: |

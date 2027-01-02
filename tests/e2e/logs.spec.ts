@@ -169,6 +169,8 @@ async function open(
   return seen;
 }
 
+/** Interval between two reads while following. */
+const POLL_MS = 2_000;
 const viewer = (page: Page) => page.getByRole("log");
 const logsButton = (page: Page, name: string) =>
   page.locator(`[data-container="${name}"] [data-logs-toggle]`);
@@ -210,12 +212,14 @@ test("a container row opens a read-only log viewer with one first read", async (
 test("following polls only for new lines from the opaque cursor, and pausing stops", async ({
   page,
 }) => {
+  await page.clock.install();
   const seen = await open(page);
   await logsButton(page, "jellyfin").click();
   await expect(viewer(page).locator("[data-log-line]")).toHaveCount(3);
 
   await follow(page).click();
   await expect(follow(page)).toHaveAttribute("aria-pressed", "true");
+  await page.clock.runFor(POLL_MS);
   await expect(viewer(page).locator("[data-log-line]")).toHaveCount(4);
   await expect(viewer(page).locator("[data-log-line]").last()).toHaveAttribute(
     "data-stream",
@@ -227,7 +231,8 @@ test("following polls only for new lines from the opaque cursor, and pausing sto
     lines: "200",
     since: cursors.first,
   });
-  await expect.poll(() => seen.length, { timeout: 6000 }).toBeGreaterThan(2);
+  await page.clock.runFor(POLL_MS);
+  await expect.poll(() => seen.length).toBeGreaterThan(2);
   expect(seen[2].since).toBe(cursors.next);
   expect(seen.slice(1).every((entry) => entry.since)).toBe(true);
 
@@ -237,18 +242,19 @@ test("following polls only for new lines from the opaque cursor, and pausing sto
     "true",
   );
   const frozen = seen.length;
-  await page.waitForTimeout(2800);
+  await page.clock.runFor(2 * POLL_MS);
+  await page.waitForTimeout(300);
   expect(seen.length).toBe(frozen);
 
   await page.locator("[data-logs-pause]").click();
-  await expect
-    .poll(() => seen.length, { timeout: 6000 })
-    .toBeGreaterThan(frozen);
+  await page.clock.runFor(POLL_MS);
+  await expect.poll(() => seen.length).toBeGreaterThan(frozen);
 
   await follow(page).click();
   await expect(follow(page)).toHaveAttribute("aria-pressed", "false");
   const stopped = seen.length;
-  await page.waitForTimeout(2800);
+  await page.clock.runFor(2 * POLL_MS);
+  await page.waitForTimeout(300);
   expect(seen.length).toBe(stopped);
 });
 

@@ -4,22 +4,12 @@ inputs:
   database:
     description: Starts PostgreSQL
     default: "false"
+  browser:
+    description: Restores the browser that `playwright install` would download
+    default: "false"
 runs:
   using: composite
   steps:
-    - if: inputs.database == 'true'
-      id: postgres
-      uses: actions/cache@v6
-      with:
-        path: ~/postgres
-        key: postgres-18-${{ hashFiles('.github/postgres.sh') }}
-    - if: inputs.database == 'true'
-      shell: bash
-      env:
-        CACHED: ${{ steps.postgres.outputs.cache-hit }}
-      run: |
-        [ "$CACHED" = true ] || .github/postgres.sh fetch ~/postgres
-        .github/postgres.sh start ~/postgres
     # bun installs and runs the scripts; Node runs the code.
     - uses: oven-sh/setup-bun@v2
       with:
@@ -37,3 +27,19 @@ runs:
         package-manager-cache: false
     - shell: bash
       run: bun install --frozen-lockfile
+    # One entry for PostgreSQL and the browser: each one costs about 2 s before it starts to download.
+    - if: inputs.database == 'true'
+      id: tools
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/postgres
+          ${{ inputs.browser == 'true' && '~/.cache/ms-playwright' || '' }}
+        key: test-tools-${{ inputs.browser }}-${{ hashFiles('.github/postgres.sh', 'node_modules/.bun/playwright-core*/node_modules/playwright-core/browsers.json') }}
+    - if: inputs.database == 'true'
+      shell: bash
+      env:
+        CACHED: ${{ steps.tools.outputs.cache-hit }}
+      run: |
+        [ "$CACHED" = true ] || .github/postgres.sh fetch ~/postgres
+        .github/postgres.sh start ~/postgres
