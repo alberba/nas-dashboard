@@ -202,6 +202,7 @@ test("INC-E2E-02 keeps the episode link after signing in with a passkey", async 
 test("INC-E2E-03 returns to the same episode after a session expiry", async ({
   page,
 }) => {
+  await page.clock.install();
   await page.context().addCookies(session);
   await page.goto(deepLink());
   const row = page.locator(`[data-incident="${targetId}"]`);
@@ -211,9 +212,8 @@ test("INC-E2E-03 returns to the same episode after a session expiry", async ({
   // Invalidate the session without navigating: the dashboard's next visible
   // refresh receives the real 401 and must keep the episode in the destination.
   await page.context().clearCookies();
-  await expect(page.getByLabel("Contraseña", { exact: true })).toBeVisible({
-    timeout: 20_000,
-  });
+  await page.clock.runFor(5_000);
+  await expect(page.getByLabel("Contraseña", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`incident=${targetId}`));
 
   await loginWithEmail(page);

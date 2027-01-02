@@ -425,6 +425,7 @@ test("a link to an incident of an unknown host keeps the link and says it is mis
 test("a linked incident that cannot be read is reported and read again", async ({
   page,
 }) => {
+  await page.clock.install();
   let fail = true;
   await page.route("**/api/incidents/7?*", (route) =>
     fail
@@ -438,7 +439,8 @@ test("a linked incident that cannot be read is reported and read again", async (
   await expect(page.locator('[data-view="alerts"]')).toBeVisible();
   await expect(page.locator('[data-incidents="none"]')).toHaveCount(0);
   fail = false;
-  await expect(row(page, 7)).toBeVisible({ timeout: 10_000 });
+  await page.clock.runFor(5_000);
+  await expect(row(page, 7)).toBeVisible();
   await expect(failure).toHaveCount(0);
 
   await open(page, "/?view=alerts&host=apps", [nas, apps]);
