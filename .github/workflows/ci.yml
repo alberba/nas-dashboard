@@ -21,9 +21,9 @@ env:
   SETUP_TOKEN: ci-only-setup-token-at-least-thirty-two-characters
   NAS_AGENT_URL: http://127.0.0.1:9450
   AGENT_TOKEN: ci-only-agent-token-at-least-thirty-two-characters
-# The jobs run at the same time so that the whole run stays under a minute.
+# Every job is short: GitHub often takes 20 s to assign a machine to one of them,
+# and even then the whole run has to stay under a minute.
 jobs:
-  # Fewer jobs: each one may have to wait for GitHub to assign it a machine.
   static:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -33,21 +33,16 @@ jobs:
         with:
           python-version: "3.15"
       - uses: ./.github/actions/setup
-        with:
-          # Debian, like production: it sorts text the same way.
-          database: postgres:18
-      - run: python -m pip install -r agent/requirements.txt
-      # The agent and the worker tests mostly wait, so they share the machine.
-      - name: Agent, audit, types, lint, migrations and worker process
+      # The agent tests mostly wait, so the rest runs meanwhile.
+      - name: Agent, audit, types and lint
         run: |
-          bun run test:agent >"$RUNNER_TEMP/agent.log" 2>&1 & agent=$!
+          { python -m pip install -r agent/requirements.txt && bun run test:agent; } \
+            >"$RUNNER_TEMP/agent.log" 2>&1 & agent=$!
           failed=0
           bun run test:audit || failed=1
           # The build skips the types, so the route types it would check come from here.
           { bunx next typegen && bun run typecheck; } || failed=1
           bun run lint || failed=1
-          { .github/wait-for-postgres.sh && bun run db:migrate \
-            && bun run test tests/worker-process.test.ts; } || failed=1
           wait "$agent" || failed=1
           cat "$RUNNER_TEMP/agent.log"
           exit "$failed"
@@ -57,36 +52,54 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        # The worker process takes as long as a shard of the rest.
+        tests:
+          - tests/worker-process.test.ts
+          - --exclude tests/worker-process.test.ts --shard=1/2
+          - --exclude tests/worker-process.test.ts --shard=2/2
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          # Debian, like production: it sorts text the same way.
-          database: postgres:18
-      - run: .github/wait-for-postgres.sh
-      # `static` runs the worker process.
-      - run: bun run test --exclude tests/worker-process.test.ts --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          database: "true"
+      - if: strategy.job-index == 0
+        run: bun run db:migrate
+      - run: bun run test ${{ matrix.tests }}
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          database: postgres:18-alpine
+          database: "true"
+      # Turbopack only compiles again what changed since the restored build.
+      - id: build-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .next/cache
+          key: next-build-${{ hashFiles('bun.lock', 'next.config.ts', 'src/**', 'public/**') }}
+          restore-keys: next-build-
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ hashFiles('node_modules/.bun/playwright-core*/node_modules/playwright-core/browsers.json') }}
       # The runner already has the system libraries of Chromium.
       - name: Build and install the browser
         run: |
           bunx playwright install chromium --only-shell & browser=$!
-          HUB_SKIP_BUILD_TYPES=1 bun run build
+          HUB_BUILD_CACHE=1 HUB_SKIP_BUILD_TYPES=1 bun run build
           wait "$browser"
-      - run: .github/wait-for-postgres.sh
       - run: bun run test:e2e:parallel 4 ${{ matrix.shard }}/${{ strategy.job-total }}
+      - if: matrix.shard == 7 && steps.build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .next/cache
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
