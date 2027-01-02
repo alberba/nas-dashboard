@@ -2,9 +2,8 @@ import { createServer, type AddressInfo, type Socket } from "node:net";
 import { describe, expect, it } from "vitest";
 import { incidentHref, readRoute, routeHref } from "@/components/views/routes";
 import {
-  digestCountersLine,
+  digestEntities,
   renderDigestSnapshot,
-  type DigestCounts,
   type DigestDetail,
 } from "@/lib/digest-content";
 import {
@@ -17,6 +16,7 @@ import {
   telegramText,
   type TelegramTransport,
 } from "@/lib/telegram";
+import type { Metrics } from "@/lib/types";
 
 const BOT_TOKEN = "123456:abcdefghijklmnopqrstuvwxyzABCDEFGH";
 const CHAT_ID = "-1001234567890";
@@ -82,195 +82,147 @@ describe("incidentHref", () => {
 });
 
 describe("daily digest rendering", () => {
-  const ALERTS_URL = `${BASE_URL}/?view=alerts`;
-
-  function counts(overrides: Partial<DigestCounts> = {}): DigestCounts {
-    return {
-      openNow: 0,
-      newInPeriod: 0,
-      newOpen: 0,
-      newClosed: 0,
-      critical: 0,
-      resolved: 0,
-      ...overrides,
-    };
-  }
+  const SNAPSHOT_AT = new Date("2026-11-26T07:00:00.000Z");
+  const DAY = 86_400_000;
+  const HOSTS = [
+    { id: "nas-home", name: "NAS-HOME" },
+    { id: "nas-apps", name: "NAS-APPS" },
+  ];
 
   function detail(
     id: number,
     title: string,
-    at = id,
-    hostId = "nas-home",
+    overrides: Partial<DigestDetail> = {},
   ): DigestDetail {
-    return { id, hostId, title, severity: "warning", at };
+    return {
+      id,
+      hostId: "nas-home",
+      key: `condition:${id}`,
+      title,
+      severity: "warning",
+      at: SNAPSHOT_AT.getTime() - 3_600_000 + id,
+      ...overrides,
+    };
   }
 
-  function bullets(text: string): string[] {
-    return text.split("\n").filter((line) => line.startsWith("· "));
+  function render(
+    details: DigestDetail[],
+    overrides: Partial<Parameters<typeof renderDigestSnapshot>[0]> = {},
+  ) {
+    return renderDigestSnapshot({
+      openNow: details.length,
+      details,
+      hosts: HOSTS,
+      snapshotAt: SNAPSHOT_AT,
+      ...overrides,
+    });
   }
 
-  it("keeps the footer and the exact omitted count inside the provider limit", () => {
-    const details = Array.from({ length: 60 }, (_, index) =>
-      detail(index + 1, `Seguimiento ${index + 1} ${"x".repeat(120)}`),
+  /** The spans the chat shows in bold. */
+  function bold(text: string): string[] {
+    return digestEntities(text).map(({ offset, length }) =>
+      text.slice(offset, offset + length),
     );
-    const totals = counts({
-      openNow: 60,
-      newInPeriod: 60,
-      newOpen: 60,
-      critical: 3,
-      resolved: 4,
-    });
-    const rendered = renderDigestSnapshot({
-      date: "2026-11-26",
-      counts: totals,
-      details,
-      aggregates: [],
-      alertsUrl: ALERTS_URL,
-    });
+  }
 
-    expect(rendered.text.length).toBeLessThanOrEqual(TELEGRAM_TEXT_LIMIT);
-    expect(rendered.text.endsWith(ALERTS_URL)).toBe(true);
-    expect(rendered.text).toContain(digestCountersLine(totals));
-    expect(rendered.omitted).toBeGreaterThan(0);
-    expect(rendered.entries + rendered.omitted).toBe(totals.openNow);
-    expect(rendered.text).toContain(`+${rendered.omitted} más`);
-    expect(rendered.listed).toHaveLength(rendered.entries);
-    expect(bullets(rendered.text)).toHaveLength(rendered.entries);
+  it("names each server once, over its own lines", () => {
+    const rendered = render([
+      detail(1, "Uno en NAS-APPS", { hostId: "nas-apps" }),
+      detail(2, "Dos en NAS-HOME"),
+      detail(3, "Tres en NAS-APPS", { hostId: "nas-apps" }),
+    ]);
+    const lines = rendered.text.split("\n");
+
+    expect(rendered.listed).toEqual([2, 1, 3]);
+    expect(bold(rendered.text)).toEqual([lines[0], "NAS-HOME", "NAS-APPS"]);
+    expect(lines.filter((line) => line.includes("NAS-APPS"))).toHaveLength(1);
+    expect(lines.findIndex((line) => line.includes("Dos"))).toBeLessThan(
+      lines.indexOf("NAS-APPS"),
+    );
   });
 
-  it("counts a dropped host group as omitted instead of representing it", () => {
-    const totals = counts({
-      openNow: 100,
-      newInPeriod: 80,
-      newOpen: 80,
-    });
-    const details = Array.from({ length: 30 }, (_, index) =>
-      detail(index + 1, `Línea ${index + 1} ${"y".repeat(110)}`),
-    );
-    const aggregates = [
-      { hostId: "a-host", count: 50 },
-      { hostId: "z-host", count: 20 },
-    ];
-    const rendered = renderDigestSnapshot({
-      date: "2026-11-26",
-      counts: totals,
-      details,
-      aggregates,
-      alertsUrl: ALERTS_URL,
-      limit: 1_200,
-    });
+  it("dates only what has been open for a day or more", () => {
+    const line = (at: number) =>
+      render([detail(1, "Aviso", { at })]).text.split("\n").at(-1)!;
+    const now = SNAPSHOT_AT.getTime();
+    const fresh = line(now - DAY + 1);
 
-    expect(rendered.text.length).toBeLessThanOrEqual(1_200);
-    expect(rendered.text.endsWith(ALERTS_URL)).toBe(true);
-    // Both aggregate lines leave before their group can be claimed.
-    expect(rendered.text).not.toContain("50 anteriores");
-    expect(rendered.text).not.toContain("20 anteriores");
-    expect(rendered.omitted).toBeGreaterThanOrEqual(70);
-    expect(rendered.entries + rendered.omitted).toBe(totals.openNow);
-    expect(rendered.text).toContain(`+${rendered.omitted} más`);
-    expect(bullets(rendered.text)).toHaveLength(rendered.entries);
+    expect(fresh).not.toMatch(/\d/);
+    expect(line(now - DAY)).toMatch(/\b1\b/);
+    expect(line(now - 3 * DAY - 1)).toMatch(/\b3\b/);
   });
 
-  it("keeps a represented host group out of the omitted figure", () => {
-    const totals = counts({ openNow: 30, newInPeriod: 1, newOpen: 1 });
-    const rendered = renderDigestSnapshot({
-      date: "2026-11-26",
-      counts: totals,
-      details: [detail(1, "Nueva abierta")],
-      aggregates: [{ hostId: "nas-home", count: 29 }],
-      alertsUrl: ALERTS_URL,
-    });
+  it("adds the current share to a volume and no figure to the rest", () => {
+    const metrics = new Map([
+      [
+        "nas-home",
+        {
+          cpu: 97,
+          disks: [{ name: "Media", root: "media", used: 92, total: 100 }],
+        } as unknown as Metrics,
+      ],
+    ]);
+    const { text } = render(
+      [
+        detail(1, "Volumen", { key: "disk:media" }),
+        detail(2, "Procesador", { key: "cpu" }),
+      ],
+      { metrics },
+    );
+    const lines = text.split("\n");
 
-    expect(rendered.entries).toBe(30);
-    expect(rendered.omitted).toBe(0);
-    expect(rendered.text).toContain("29 anteriores");
-    expect(rendered.text).not.toContain("+0");
+    expect(lines.find((line) => line.includes("Media"))).toContain("92 %");
+    expect(lines.find((line) => line.includes("Procesador"))).not.toMatch(/\d/);
+    // Without a fresh reading the title still says what it is.
+    expect(render([detail(1, "Volumen", { key: "disk:media" })]).text).toContain(
+      "Volumen",
+    );
   });
 
   it("does not split surrogate pairs or let a title forge another row", () => {
-    const hostile = `${"😀".repeat(80)}\n· forged · critical · fake\u0000\u0007\u202e`;
-    const rendered = renderDigestSnapshot({
-      date: "2026-11-26",
-      counts: counts({ openNow: 2, newInPeriod: 2, newOpen: 2 }),
-      details: [detail(1, hostile), detail(2, "Sin sorpresas")],
-      aggregates: [],
-      alertsUrl: ALERTS_URL,
-    });
+    const hostile = `${"😀".repeat(80)}\n\nNAS-FALSO\n🔴 forjada\u0000\u0007\u202e`;
+    const plain = render([detail(1, "Uno"), detail(2, "Sin sorpresas")]);
+    const rendered = render([detail(1, hostile), detail(2, "Sin sorpresas")]);
 
     expect(rendered.text.length).toBeLessThanOrEqual(TELEGRAM_TEXT_LIMIT);
     expect(rendered.text).not.toMatch(
       /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
     );
     expect(rendered.text).not.toContain("\u0000");
-    expect(rendered.text).not.toMatch(/\n· forged/);
-    expect(rendered.text).toContain("Sin sorpresas");
-    expect(bullets(rendered.text)).toHaveLength(2);
+    expect(rendered.text.split("\n")).toHaveLength(plain.text.split("\n").length);
+    expect(bold(rendered.text)).toEqual(bold(plain.text));
   });
 
   it("orders episodes that share an instant by id", () => {
-    const first = detail(3, "Tercera", 5);
-    const second = detail(1, "Primera", 5);
-    const third = detail(2, "Segunda", 5);
-    const rendered = renderDigestSnapshot({
-      date: "2026-11-26",
-      counts: counts({ openNow: 3, newInPeriod: 3, newOpen: 3 }),
-      details: [first, second, third],
-      aggregates: [],
-      alertsUrl: ALERTS_URL,
-    });
+    const at = SNAPSHOT_AT.getTime() - 5;
+    const rendered = render([
+      detail(3, "Tercera", { at }),
+      detail(1, "Primera", { at }),
+      detail(2, "Segunda", { at }),
+    ]);
 
     expect(rendered.listed).toEqual([1, 2, 3]);
-    const lines = rendered.text.split("\n");
-    const positions = ["Primera", "Segunda", "Tercera"].map((title) =>
-      lines.findIndex((line) => line.includes(title)),
-    );
-    expect(positions).toEqual([...positions].sort((left, right) => left - right));
   });
 
-  it("keeps the footer when there are no detail lines", () => {
-    const totals = counts({
-      newInPeriod: 2,
-      newOpen: 1,
-      newClosed: 1,
-      critical: 1,
-      resolved: 1,
-    });
-    const rendered = renderDigestSnapshot({
-      date: "2026-11-26",
-      counts: totals,
-      details: [],
-      aggregates: [],
-      alertsUrl: ALERTS_URL,
-    });
-
-    expect(rendered.entries).toBe(0);
-    expect(rendered.omitted).toBe(0);
-    expect(rendered.text).toContain(digestCountersLine(totals));
-    expect(rendered.text.endsWith(ALERTS_URL)).toBe(true);
-    expect(bullets(rendered.text)).toHaveLength(0);
-  });
-
-  it("honours a narrow budget while keeping the footer", () => {
-    const totals = counts({ openNow: 80, newInPeriod: 80, newOpen: 80 });
+  it("never exceeds the limit and counts exactly what it leaves out", () => {
     const details = Array.from({ length: 80 }, (_, index) =>
-      detail(index + 1, `Aviso ${index + 1} ${"z".repeat(100)}`),
+      detail(index + 1, `Aviso ${index + 1} ${"z".repeat(100)}`, {
+        hostId: index % 2 ? "nas-home" : "nas-apps",
+      }),
     );
-    for (const limit of [260, 320, 512, 2_048]) {
-      const rendered = renderDigestSnapshot({
-        date: "2026-11-26",
-        counts: totals,
-        details,
-        aggregates: [],
-        alertsUrl: ALERTS_URL,
-        limit,
-      });
+    for (const limit of [60, 260, 512, 2_048, TELEGRAM_TEXT_LIMIT]) {
+      const rendered = render(details, { openNow: 95, limit });
       expect(rendered.text.length).toBeLessThanOrEqual(limit);
-      expect(rendered.text.endsWith(ALERTS_URL)).toBe(true);
-      expect(rendered.entries + rendered.omitted).toBe(totals.openNow);
-      if (rendered.omitted > 0)
-        expect(rendered.text).toContain(`+${rendered.omitted} más`);
-      else expect(rendered.text).not.toContain("+0");
+      expect(rendered.omitted).toBeGreaterThanOrEqual(15);
+      expect(rendered.listed.length + rendered.omitted).toBe(95);
+      expect(rendered.text.endsWith(`+${rendered.omitted} más`)).toBe(true);
+      // No server is named without something under it.
+      const named = new Set(
+        rendered.listed.map((id) => details[id - 1].hostId),
+      );
+      expect(bold(rendered.text)).toHaveLength(1 + named.size);
     }
+    expect(render(details.slice(0, 2)).text).not.toContain("+");
   });
 });
 

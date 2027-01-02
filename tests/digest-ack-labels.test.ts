@@ -18,7 +18,7 @@ import {
 
 /**
  * The daily digest keeps listing an episode the operator acknowledged or
- * silenced, with a label and without moving any counter (D-01, D-04). The
+ * silenced, with a label and without leaving the list (D-01, D-04). The
  * Madrid deadline is asserted as the value the clock computes, never as a
  * phrase, so copy changes cannot break the test.
  */
@@ -28,18 +28,10 @@ const HOST = "nas-home";
 const DAY_START = Date.UTC(2026, 10, 26, 0, 0, 0);
 const DAY_END = DAY_START + 86_400_000;
 const SNAPSHOT_AT = DAY_END + 60_000;
-const ALERTS_URL = "https://hub.example.com/?view=alerts&tab=status";
 
 /** The explicit line of one episode, found by its title, or null. */
 function lineOf(text: string, title: string): string | null {
-  return text.split("\n").find((line) => line.startsWith("· ") && line.includes(title)) ?? null;
-}
-
-/** The aggregated host rows: `· NAS-HOME · 3 anteriores`. */
-function aggregateLines(text: string): string[] {
-  return text
-    .split("\n")
-    .filter((line) => / · \d+ anteriore?s?$/.test(line));
+  return text.split("\n").find((line) => line.includes(title)) ?? null;
 }
 
 describe.skipIf(!baseUrl)("digest acknowledgement labels", () => {
@@ -90,13 +82,8 @@ describe.skipIf(!baseUrl)("digest acknowledgement labels", () => {
     try {
       return await content.buildDigestSnapshot({
         client,
-        hostIds: [HOST],
-        hostNames: { [HOST]: "NAS-HOME" },
-        date: "2026-11-26",
-        periodStart: new Date(DAY_START),
-        periodEnd: new Date(DAY_END),
+        hosts: [{ id: HOST, name: "NAS-HOME" }],
         snapshotAt: new Date(snapshotAt),
-        alertsUrl: ALERTS_URL,
       });
     } finally {
       openClients.delete(client);
@@ -162,7 +149,7 @@ describe.skipIf(!baseUrl)("digest acknowledgement labels", () => {
     });
   }
 
-  it("labels an acknowledged digest episode without moving the counters", async () => {
+  it("labels an acknowledged digest episode without leaving the list", async () => {
     const incidentId = await digestEpisode("condition:disk");
     const before = await snapshot();
     expect(before).not.toBeNull();
@@ -180,7 +167,7 @@ describe.skipIf(!baseUrl)("digest acknowledgement labels", () => {
 
     const after = await snapshot();
     expect(after).not.toBeNull();
-    expect(after!.counts).toEqual(before!.counts);
+    expect(after!.openNow).toBe(before!.openNow);
     expect(after!.listed).toEqual(before!.listed);
     expect(after!.listed).toContain(incidentId);
     expect(lineOf(after!.text, "condition:disk")).not.toBe(original);
@@ -228,19 +215,18 @@ describe.skipIf(!baseUrl)("digest acknowledgement labels", () => {
 
     const built = await snapshot();
     expect(built).not.toBeNull();
-    expect(built!.counts.openNow).toBe(1);
+    expect(built!.openNow).toBe(1);
     expect(built!.listed).toContain(opened.incidentId);
     expect(lineOf(built!.text, "Condición silenciada")).toContain(
       madridClock(until),
     );
   });
 
-  it("counts a digest episode escalated to critical while silenced", async () => {
+  it("keeps an episode that escalated to critical while silenced", async () => {
     const incidentId = await digestEpisode("condition:disk");
     await silence("condition:disk", SNAPSHOT_AT + 3_600_000);
     const before = await snapshot();
     expect(before).not.toBeNull();
-    expect(before!.counts.critical).toBe(0);
 
     await store.recordIncidentObservation({
       hostId: HOST,
@@ -255,25 +241,25 @@ describe.skipIf(!baseUrl)("digest acknowledgement labels", () => {
 
     const after = await snapshot();
     expect(after).not.toBeNull();
-    expect(after!.counts.critical).toBe(before!.counts.critical + 1);
-    expect(after!.counts.openNow).toBe(before!.counts.openNow);
+    expect(after!.openNow).toBe(before!.openNow);
     expect(after!.listed).toContain(incidentId);
+    expect(lineOf(after!.text, "condition:disk")).not.toBe(
+      lineOf(before!.text, "condition:disk"),
+    );
   });
 
-  it("keeps the aggregated rows of older episodes unchanged", async () => {
-    await digestEpisode("condition:old", { at: DAY_START - 86_400_000 });
-    const before = await snapshot();
-    expect(before).not.toBeNull();
-    expect(aggregateLines(before!.text)).toHaveLength(1);
+  it("lists older episodes one by one, before the new ones", async () => {
+    const fresh = await digestEpisode("condition:new");
+    const old = await digestEpisode("condition:old", {
+      at: DAY_START - 86_400_000,
+    });
 
-    await digestEpisode("condition:new");
-    const after = await snapshot();
-    expect(after).not.toBeNull();
-    expect(after!.counts.openNow).toBe(before!.counts.openNow + 1);
-    expect(aggregateLines(after!.text)).toEqual(aggregateLines(before!.text));
+    const built = await snapshot();
+    expect(built!.listed).toEqual([old, fresh]);
+    expect(built!.omitted).toBe(0);
   });
 
-  it("keeps the footer and the link with forty labelled lines", async () => {
+  it("fits the message with forty labelled lines", async () => {
     for (let index = 0; index < 40; index += 1) {
       const key = `condition:long-${index}`;
       const incidentId = await digestEpisode(key, {
@@ -293,8 +279,8 @@ describe.skipIf(!baseUrl)("digest acknowledgement labels", () => {
     const built = await snapshot();
     expect(built).not.toBeNull();
     expect(built!.text.length).toBeLessThanOrEqual(4096);
-    expect(built!.text.endsWith(ALERTS_URL)).toBe(true);
-    expect(built!.counts.openNow).toBe(40);
+    expect(built!.listed.length + built!.omitted).toBe(40);
+    expect(built!.openNow).toBe(40);
   });
 
   /** One immediate critical temperature episode, opened and closed in period. */
@@ -334,7 +320,7 @@ describe.skipIf(!baseUrl)("digest acknowledgement labels", () => {
     const temperatureId = await temperatureEpisode(DAY_START + 7_200_000);
     const built = await snapshot();
     expect(built).not.toBeNull();
-    expect(built!.counts).toEqual(previous!.counts);
+    expect(built!.openNow).toBe(previous!.openNow);
     expect(built!.listed).toEqual(previous!.listed);
     expect(built!.listed).toContain(incidentId);
     expect(built!.listed).not.toContain(temperatureId);

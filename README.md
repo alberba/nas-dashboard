@@ -110,6 +110,8 @@ Telegram solo suena cuando hay algo que atender. Las peticiones de Seerr y el re
 
 Cada aviso empieza por su gravedad, el servidor y lo que pasa. Debajo van el arreglo, si la condición tiene uno, y «Abrir», «Silenciar 24 h» y «Más…», que guarda «Visto», «Silenciar 1 h» y «¿Por qué?». Al resolverse, el mensaje se queda en dos líneas con el enlace.
 
+El resumen diario lista por servidor lo que sigue abierto y no avisó por su cuenta, con los días que lleva. Si no hay nada pendiente, no se envía.
+
 Un servicio parado sale en el resumen diario. Si lo marcas en Ajustes, dentro de «Avisar si se para», avisa a los cinco minutos; pararlo desde el hub no avisa. También avisan un volumen al 97 % y una copia con más de 36 horas.
 
 Cada push a `main` que pasa los checks se despliega en `/opt/nas-dashboard`. El servidor construye la imagen, guarda una copia de la base, aplica las migraciones y solo entonces sustituye la aplicación y el recolector. Si falla cualquiera de los tres primeros pasos, el despliegue se detiene y la versión anterior sigue en marcha. En ese caso no ejecutes `docker compose up` a mano: pararía esa versión para arrancar la nueva.
