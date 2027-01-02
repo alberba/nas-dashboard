@@ -10,6 +10,12 @@ inputs:
 runs:
   using: composite
   steps:
+    # Only what the entry holds: any other dependency can change without filling it again.
+    - id: versions
+      shell: bash
+      run: |
+        hash=$({ grep '"packageManager"' package.json; grep '^ *"playwright-core": \[' bun.lock; cat .github/postgres.sh; } | sha256sum | cut -c1-16)
+        echo "hash=$hash" >>"$GITHUB_OUTPUT"
     # One entry for everything that is downloaded: each one costs about 2 s before
     # it starts.
     - id: tools
@@ -19,7 +25,7 @@ runs:
           ~/.bun/bin
           ${{ inputs.database == 'true' && '~/postgres' || '' }}
           ${{ inputs.browser == 'true' && '~/.cache/ms-playwright' || '' }}
-        key: test-tools-${{ inputs.database }}-${{ inputs.browser }}-${{ hashFiles('package.json', 'bun.lock', '.github/postgres.sh') }}
+        key: test-tools-${{ inputs.database }}-${{ inputs.browser }}-${{ steps.versions.outputs.hash }}
     # bun installs and runs the scripts; Node runs the code.
     - if: steps.tools.outputs.cache-hit != 'true'
       uses: oven-sh/setup-bun@v2
