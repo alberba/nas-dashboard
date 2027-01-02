@@ -37,8 +37,8 @@ jobs:
           # Debian, like production: it sorts text the same way.
           database: postgres:18
       - run: python -m pip install -r agent/requirements.txt
-      # The agent tests mostly wait, so the rest runs meanwhile.
-      - name: Agent, audit, types and lint
+      # The agent and the worker tests mostly wait, so they share the machine.
+      - name: Agent, audit, types, lint, migrations and worker process
         run: |
           bun run test:agent >"$RUNNER_TEMP/agent.log" 2>&1 & agent=$!
           failed=0
@@ -46,13 +46,11 @@ jobs:
           # The build skips the types, so the route types it would check come from here.
           { bunx next typegen && bun run typecheck; } || failed=1
           bun run lint || failed=1
+          { .github/wait-for-postgres.sh && bun run db:migrate \
+            && bun run test tests/worker-process.test.ts; } || failed=1
           wait "$agent" || failed=1
           cat "$RUNNER_TEMP/agent.log"
           exit "$failed"
-      - run: .github/wait-for-postgres.sh
-      - run: bun run db:migrate
-      # It mostly waits, and takes as long as a shard of the rest.
-      - run: bun run test tests/worker-process.test.ts
   unit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
