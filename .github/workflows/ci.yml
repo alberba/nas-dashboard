@@ -23,17 +23,8 @@ env:
   AGENT_TOKEN: ci-only-agent-token-at-least-thirty-two-characters
 # The jobs run at the same time so that the whole run stays under a minute.
 jobs:
+  # Fewer jobs: each one may have to wait for GitHub to assign it a machine.
   static:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/setup
-      # The build skips the types, so the route types it would check come from here.
-      - run: bunx next typegen
-      - run: bun run typecheck
-      - run: bun run lint
-  python:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -41,10 +32,20 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
+      - uses: ./.github/actions/setup
       - run: python -m pip install -r agent/requirements.txt
-      # The `test:agent` and `test:audit` scripts, without installing bun.
-      - run: python3 -m unittest discover -s agent -p 'test_*.py'
-      - run: python3 -m unittest discover -s scripts/audit -p 'test_*.py'
+      # The agent tests mostly wait, so the rest runs meanwhile.
+      - name: Agent, audit, types and lint
+        run: |
+          bun run test:agent >"$RUNNER_TEMP/agent.log" 2>&1 & agent=$!
+          failed=0
+          bun run test:audit || failed=1
+          # The build skips the types, so the route types it would check come from here.
+          { bunx next typegen && bun run typecheck; } || failed=1
+          bun run lint || failed=1
+          wait "$agent" || failed=1
+          cat "$RUNNER_TEMP/agent.log"
+          exit "$failed"
   unit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
