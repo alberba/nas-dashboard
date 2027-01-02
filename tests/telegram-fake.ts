@@ -14,7 +14,8 @@ export type FakeBotMethod =
   | "deleteWebhook"
   | "answerCallbackQuery"
   | "sendMessage"
-  | "editMessageText";
+  | "editMessageText"
+  | "deleteMessage";
 
 export type FakeBotFailure = "rate_limited" | "server_error";
 
@@ -108,6 +109,7 @@ export function createFakeBotApi(options: FakeBotApiOptions = {}) {
       case "deleteWebhook":
         return json({ ok: true, result: true });
       case "answerCallbackQuery":
+      case "deleteMessage":
         return json({ ok: true, result: true });
       case "sendMessage": {
         recordKeyboard(body);

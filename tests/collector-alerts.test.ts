@@ -575,7 +575,7 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
     });
 
     await collectHost(host, start);
-    await collectHost(host, start + 31_000);
+    await collectHost(host, start + 301_000);
     const current = await state();
     expect(await db.select().from(tables.samples)).toHaveLength(2);
     expect(current.incidents).toHaveLength(1);
@@ -596,7 +596,7 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
 
     const before = await state();
     nas.rawMetrics = '{"timestamp":';
-    await collectHost(host, start + 62_000);
+    await collectHost(host, start + 331_000);
     expect(await db.select().from(tables.samples)).toHaveLength(2);
     const after = await state();
     expect(after).toEqual(before);
@@ -623,7 +623,7 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
     });
 
     await collectHost(host, start);
-    await collectHost(host, start + 31_000);
+    await collectHost(host, start + 301_000);
     let current = await state();
     expect(current.incidents.map((row) => row.key).sort()).toEqual([
       "cpu",
@@ -636,7 +636,7 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
     const outboxBefore = current.outbox.length;
 
     nas.metrics = metricsSnapshot({ cpu: null, temperatures: [] });
-    await collectHost(host, start + 62_000);
+    await collectHost(host, start + 332_000);
     current = await state();
     expect(current.incidents).toHaveLength(2);
     expect(current.incidents.every((row) => row.resolvedAt === null)).toBe(
@@ -2056,14 +2056,14 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
     nas.metrics = metricsSnapshot({ temperatures: [] });
     await collectHost(host, start + 10_000);
     nas.metrics = metricsSnapshot({ temperatures: [{ name: "CPU", value: 90 }] });
-    await collectHost(host, start + 41_000);
+    await collectHost(host, start + 301_000);
 
     let current = await state();
     expect(
       current.incidents.filter((row) => row.key === "temperature"),
     ).toHaveLength(0);
 
-    await collectHost(host, start + 72_000);
+    await collectHost(host, start + 602_000);
     current = await state();
     expect(
       current.incidents.filter((row) => row.key === "temperature"),
@@ -2279,14 +2279,14 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
     await collectHost(host, start + 10_000);
     nas.rawMetrics = null;
     nas.metrics = metricsSnapshot({ temperatures: [{ name: "CPU", value: 90 }] });
-    await collectHost(host, start + 41_000);
+    await collectHost(host, start + 301_000);
 
     let current = await state();
     expect(
       current.incidents.filter((row) => row.key === "temperature"),
     ).toHaveLength(0);
 
-    await collectHost(host, start + 72_000);
+    await collectHost(host, start + 602_000);
     current = await state();
     expect(
       current.incidents.filter((row) => row.key === "temperature"),

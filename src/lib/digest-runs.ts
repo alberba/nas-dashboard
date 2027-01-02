@@ -882,6 +882,7 @@ async function dispatchDigestRun(
       chatId: telegram.chatId,
       text: run.payload,
       buttonUrl: digestAlertsUrl(options.config.betterAuthUrl),
+      silent: true,
     },
     {
       botToken: telegram.botToken,

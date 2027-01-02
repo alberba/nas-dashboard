@@ -14,7 +14,7 @@ const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
 const FORBIDDEN: Record<string, RegExp> = {
   "telegram sender":
-    /\b(?:sendTelegramMessage|editTelegramMessage|sendTelegramReply)\b/,
+    /\b(?:sendTelegramMessage|editTelegramMessage|sendTelegramReply|deleteTelegramMessage)\b/,
   "push sender": /\bdeliverPush\b/,
   "web-push module": /["']web-push["']/,
   "telegram api host": /api\.telegram\.org/,
