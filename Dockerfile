@@ -1,5 +1,5 @@
 # Same version as `packageManager` in package.json (CI reads it from there).
-FROM oven/bun:1.4.2 AS bun
+FROM oven/bun:1.5.0 AS bun
 
 FROM node:26-bookworm-slim AS build
 WORKDIR /app
