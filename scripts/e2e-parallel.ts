@@ -47,7 +47,7 @@ function readDurations(): Record<string, number> {
 type Unit = { file: string; ms: number; part?: string };
 
 /** Halves a file longer than this; starting a server costs a few seconds. */
-const SPLIT_MS = 14_000;
+const SPLIT_MS = 7_000;
 
 function units(file: string, ms: number): Unit[] {
   const splittable = readFileSync(`${SPECS}/${file}`, "utf8").includes(
