@@ -23,7 +23,7 @@ vi.mock("@/lib/auth", () => ({
 
 /**
  * Performance budget of the 30-day overview (PERF-02, D-21). It seeds 500 000
- * samples, so it runs only on request: `pnpm test:perf` sets `HUB_PERF=1`. The
+ * samples, so it runs only on request: `bun run test:perf` sets `HUB_PERF=1`. The
  * environment check comes first so a normal run never reaches the database.
  */
 const perf = process.env.HUB_PERF === "1";

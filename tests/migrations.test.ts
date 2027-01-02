@@ -19,7 +19,7 @@ const repoRoot = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const tsxBin = join(repoRoot, "node_modules", ".bin", "tsx");
 
 /**
- * Runs the same entry point as `pnpm db:migrate` (the real command) against
+ * Runs the same entry point as `bun run db:migrate` (the real command) against
  * one disposable database, so the deployed path is the tested path.
  */
 function runMigrator(databaseUrl: string): Promise<{ code: number | null; stderr: string }> {
@@ -661,7 +661,7 @@ describe.skipIf(!baseUrl)("digest migration 0006", () => {
 });
 
 describe.skipIf(!baseUrl)("digest migration runner", () => {
-  it("applies 0006 to a new database and on top of 0005 with pnpm db:migrate", async () => {
+  it("applies 0006 to a new database and on top of 0005 with bun run db:migrate", async () => {
     const fresh = await createTestDatabase(baseUrl!);
     try {
       const first = await runMigrator(fresh.url);
@@ -901,7 +901,7 @@ describe.skipIf(!baseUrl)("bot migration 0007", () => {
 });
 
 describe.skipIf(!baseUrl)("bot migration runner", () => {
-  it("applies 0007 to a new database and on top of 0006 with pnpm db:migrate", async () => {
+  it("applies 0007 to a new database and on top of 0006 with bun run db:migrate", async () => {
     const fresh = await createTestDatabase(baseUrl!);
     try {
       const first = await runMigrator(fresh.url);
@@ -1144,7 +1144,7 @@ describe.skipIf(!baseUrl)("action intents migration runner", () => {
     }
   }
 
-  it("applies 0008 to a new database and on top of 0007 with pnpm db:migrate", async () => {
+  it("applies 0008 to a new database and on top of 0007 with bun run db:migrate", async () => {
     const fresh = await createTestDatabase(baseUrl!);
     try {
       const first = await runMigrator(fresh.url);
@@ -1341,7 +1341,7 @@ describe.skipIf(!baseUrl)("ingest events migration 0009", () => {
     }
   });
 
-  it("applies 0009 to a new database and on top of 0008 with pnpm db:migrate", async () => {
+  it("applies 0009 to a new database and on top of 0008 with bun run db:migrate", async () => {
     const fresh = await createTestDatabase(baseUrl!);
     try {
       const first = await runMigrator(fresh.url);

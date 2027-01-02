@@ -8,7 +8,7 @@ import {
 // named exports, so read the function from the default export.
 const { loadEnvConfig } = nextEnv;
 
-// `pnpm start` always runs the built application in production. Force the same
+// `bun run start` always runs the built application in production. Force the same
 // mode before loading dotenv files so a caller that exported NODE_ENV=test
 // still follows the production precedence (and `.env.local` is not skipped).
 const runtimeEnv = process.env as Record<string, string | undefined>;

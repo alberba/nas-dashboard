@@ -1,0 +1,5 @@
+[install]
+# Each package only sees the dependencies it declares.
+linker = "isolated"
+# Seconds. A version published less than a day ago is not resolved.
+minimumReleaseAge = 86400

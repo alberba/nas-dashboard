@@ -21,7 +21,7 @@ services:
         NEXT_PUBLIC_APP_DOMAIN: ${NEXT_PUBLIC_APP_DOMAIN:-example.com}
     image: nas-dashboard:local
     env_file: .env
-    command: [pnpm, db:migrate]
+    command: [bun, run, db:migrate]
     depends_on:
       db:
         condition: service_healthy
@@ -52,7 +52,7 @@ services:
     image: nas-dashboard:local
     restart: unless-stopped
     env_file: .env
-    command: [pnpm, worker]
+    command: [bun, run, worker]
     # The progress mark lives only in this container's tmpfs.
     tmpfs:
       - /tmp

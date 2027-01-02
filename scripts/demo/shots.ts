@@ -1,6 +1,6 @@
 /**
  * Captures the running demo at phone, tablet and desktop widths:
- * `pnpm shots [--views summary,resources] [--only "<selector>"] [--out dir]`.
+ * `bun run shots [--views summary,resources] [--only "<selector>"] [--out dir]`.
  * It fails when a page throws or scrolls sideways.
  */
 import { mkdirSync } from "node:fs";

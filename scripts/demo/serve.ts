@@ -1,5 +1,5 @@
 /**
- * The built hub with an invented month of data: `pnpm build && pnpm demo`.
+ * The built hub with an invented month of data: `bun run build && bun run demo`.
  * It uses a temporary database on the local server of DATABASE_URL and drops
  * it on exit. No NAS agent runs, so what is read live from one has no data.
  */
@@ -23,7 +23,7 @@ await insertSample(client);
 const jellyfin = await startJellyfin();
 const incoming = await startIncoming();
 
-const server = spawn("pnpm", ["start"], {
+const server = spawn("bun", ["run", "start"], {
   env: {
     ...process.env,
     ...localEnv,
@@ -34,7 +34,7 @@ const server = spawn("pnpm", ["start"], {
     ...jellyfin.env,
     ...incoming.env,
   },
-  // A group of its own, so the server behind pnpm also gets the signal.
+  // A group of its own, so the server behind bun also gets the signal.
   detached: true,
   stdio: ["ignore", "ignore", "inherit"],
 });
@@ -76,7 +76,7 @@ async function createAccount() {
     if (response) throw new Error(`La cuenta no se pudo crear: ${response.status}`);
     await new Promise((resolve) => setTimeout(resolve, 300));
   }
-  throw new Error("El servidor no ha arrancado; ¿falta pnpm build?");
+  throw new Error("El servidor no ha arrancado; ¿falta bun run build?");
 }
 try {
   await createAccount();
