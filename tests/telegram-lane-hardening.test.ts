@@ -60,12 +60,6 @@ vi.mock("@/lib/incident-actions", async (importOriginal) => {
   };
 });
 
-type Keyboard = {
-  inline_keyboard: Array<
-    Array<{ text?: string; url?: string; callback_data?: string }>
-  >;
-};
-
 function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), {
     status,
@@ -168,7 +162,7 @@ describe.skipIf(!baseUrl)("telegram lane hardening", () => {
     return opened.incidentId!;
   }
 
-  /** Sends the real opening and returns the rendered `ack` token. */
+  /** Sends the real opening and returns an `ack` token for it. */
   async function sendOpening(
     fake: ReturnType<typeof createFakeBotApi>,
     client: Client,
@@ -181,11 +175,15 @@ describe.skipIf(!baseUrl)("telegram lane hardening", () => {
       fetchImpl: fake.transport,
     });
     expect(sent.action).toBe("sent");
-    const keyboards = fake.calls.filter((call) => call.method === "sendMessage");
-    const keyboard = keyboards[0].body.reply_markup as Keyboard;
-    const token = keyboard.inline_keyboard[1]?.[0]?.callback_data;
-    expect(typeof token).toBe("string");
-    return { incidentId, token: token! };
+    // «Visto» waits behind «Más…», so the press uses a token of its own.
+    const { issueActionTokens } = await import("@/lib/telegram-keyboard");
+    const issued = await issueActionTokens(db, {
+      incidentId,
+      chatId: CHAT_ID,
+      actions: ["ack"],
+      now: START + 1_000,
+    });
+    return { incidentId, token: issued.ack! };
   }
 
   function laneAt(

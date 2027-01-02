@@ -160,7 +160,7 @@ const METHODS: Array<{
         {
           chatId: CHAT_ID,
           text: "NAS sin respuesta",
-          buttonUrl: ALERTS_URL,
+          keyboard: [[{ text: "Abrir", url: ALERTS_URL }]],
         },
         options,
       ),
@@ -173,7 +173,7 @@ const METHODS: Array<{
           chatId: CHAT_ID,
           messageId: "501",
           text: "NAS sin respuesta",
-          buttonUrl: ALERTS_URL,
+          keyboard: [[{ text: "Abrir", url: ALERTS_URL }]],
         },
         options,
       ),
@@ -267,12 +267,6 @@ describe("telegram token redaction in the client", () => {
     expect(hits).toEqual([{ file: "src/lib/telegram.ts", count: 1 }]);
   });
 });
-
-type Keyboard = {
-  inline_keyboard: Array<
-    Array<{ text?: string; url?: string; callback_data?: string }>
-  >;
-};
 
 describe.skipIf(!baseUrl)("telegram token redaction across the worker", () => {
   let context: TestDatabase;
@@ -421,10 +415,14 @@ describe.skipIf(!baseUrl)("telegram token redaction across the worker", () => {
       fetchImpl: fake.transport,
     });
     expect(sent.action).toBe("sent");
-    const [call] = fake.calls.filter((entry) => entry.method === "sendMessage");
-    const markup = call?.body.reply_markup as Keyboard | undefined;
-    const token = markup?.inline_keyboard[1]?.[0]?.callback_data ?? "";
-    return { incidentId, token };
+    const { issueActionTokens } = await import("@/lib/telegram-keyboard");
+    const issued = await issueActionTokens(db, {
+      incidentId,
+      chatId: CHAT_ID,
+      actions: ["ack"],
+      now: START + 1_000,
+    });
+    return { incidentId, token: issued.ack! };
   }
 
   async function outboxRow(key: string) {

@@ -40,13 +40,8 @@ const OTHER_MESSAGE_ID = 999;
 
 type ActionName = "ack" | "snooze_1h" | "snooze_24h" | "unsnooze" | "why";
 
-/** Where each rendered button sits in the opening keyboard. */
-const BUTTONS: Record<Exclude<ActionName, "unsnooze">, [number, number]> = {
-  ack: [1, 0],
-  snooze_1h: [2, 0],
-  snooze_24h: [2, 1],
-  why: [3, 0],
-};
+/** What an open notice offers between its usual keyboard and «Más…». */
+const OPEN_ACTIONS = ["ack", "snooze_1h", "snooze_24h", "why"] as const;
 
 const ACTIONS: ActionName[] = [
   "ack",
@@ -82,12 +77,6 @@ const SCENARIOS: Scenario[] = [
   { id: "token of a deleted episode", effects: 0, answers: 1 },
   { id: "lane restarted", effects: 1, answers: 1 },
 ];
-
-type Keyboard = {
-  inline_keyboard: Array<
-    Array<{ text?: string; url?: string; callback_data?: string }>
-  >;
-};
 
 describe.skipIf(!baseUrl)("telegram action replays", () => {
   let context: TestDatabase;
@@ -186,7 +175,7 @@ describe.skipIf(!baseUrl)("telegram action replays", () => {
     return opened.incidentId!;
   }
 
-  /** Sends the real notice and returns its rendered keyboard. */
+  /** Sends the real notice and returns a token of each action. */
   async function sendOpening(
     fake: ReturnType<typeof createFakeBotApi>,
     client: Client,
@@ -199,15 +188,13 @@ describe.skipIf(!baseUrl)("telegram action replays", () => {
       fetchImpl: fake.transport,
     });
     expect(sent.action).toBe("sent");
-    const [call] = fake.calls.filter((entry) => entry.method === "sendMessage");
-    const markup = call.body.reply_markup as Keyboard;
-    const tokens: Record<string, string> = {};
-    for (const [action, [row, column]] of Object.entries(BUTTONS)) {
-      const value = markup.inline_keyboard[row]?.[column]?.callback_data;
-      expect(typeof value, action).toBe("string");
-      tokens[action] = value!;
-    }
-    return { incidentId, tokens };
+    const tokens = await keyboard.issueActionTokens(db, {
+      incidentId,
+      chatId: CHAT_ID,
+      actions: OPEN_ACTIONS,
+      now: START + 1_000,
+    });
+    return { incidentId, tokens: tokens as Record<string, string> };
   }
 
   /** One turn of a fresh lane over the durable offset. */

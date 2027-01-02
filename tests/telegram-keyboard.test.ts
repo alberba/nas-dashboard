@@ -5,7 +5,7 @@ import {
   issueActionTokens,
   keyboardActions,
   parseCallbackData,
-  renderActionRows,
+  renderKeyboard,
   type KeyboardState,
   type TelegramAction,
 } from "@/lib/telegram-keyboard";
@@ -29,89 +29,76 @@ const CONFIRM = { text: "enlace", url: "https://hub.example.com/#intent=x" };
 function layout(state: KeyboardState, withConfirm = false) {
   const issued: Partial<Record<TelegramAction, string>> = {};
   for (const action of keyboardActions(state)) issued[action] = `token-${action}`;
-  const rows = renderActionRows(issued, withConfirm ? { confirm: CONFIRM } : {});
-  return rows.map((row) =>
+  return renderKeyboard(issued, {
+    openUrl: "hub",
+    ...(withConfirm ? { confirm: CONFIRM } : {}),
+  }).map((row) =>
     row.map((button) =>
-      "url" in button ? "url" : button.callbackData.replace(/^token-/, ""),
+      "url" in button
+        ? button.url === CONFIRM.url
+          ? "confirm"
+          : button.url
+        : button.callbackData.replace(/^token-/, ""),
     ),
   );
 }
 
-const flat = (state: KeyboardState, withConfirm = false) => layout(state, withConfirm).flat();
-
 describe("keyboard matrix", () => {
-  it("offers an open notice with actions the menu entry and no host action", () => {
-    const shown = flat({ ...base, offered: OFFERED });
-    expect(shown).toContain("menu_open");
-    expect(shown).toContain("ack");
-    expect(shown).toContain("why");
-    expect(shown.some((action) => action.startsWith("act_"))).toBe(false);
-    expect(shown).not.toContain("menu_close");
-  });
-
-  it("offers an open notice without actions exactly the current keyboard", () => {
-    expect(layout({ ...base })).toEqual([["ack"], ["snooze_1h", "snooze_24h"], ["why"]]);
+  it("keeps one row on a notice without a fix", () => {
+    expect(layout(base)).toEqual([["hub", "snooze_24h", "menu_open"]]);
     expect(layout({ ...base, offered: [] })).toEqual([
-      ["ack"],
-      ["snooze_1h", "snooze_24h"],
-      ["why"],
+      ["hub", "snooze_24h", "menu_open"],
     ]);
   });
 
-  it("swaps the menu entry for the host actions and the way back in the menu view", () => {
-    const shown = flat({ ...base, offered: OFFERED, view: "actions" });
-    expect(shown).not.toContain("menu_open");
-    expect(shown).toContain("act_start");
-    expect(shown).toContain("act_restart");
-    expect(shown).toContain("menu_close");
+  it("puts the fix first when the condition has one", () => {
+    expect(layout({ ...base, offered: OFFERED })).toEqual([
+      ["act_start", "act_restart"],
+      ["hub", "snooze_24h", "menu_open"],
+    ]);
   });
 
-  it("shows only the live link and its cancel while an intent is live", () => {
-    const state = { ...base, offered: OFFERED, view: "actions", liveIntent: true } as const;
-    const shown = flat(state, true);
-    expect(shown).toContain("url");
-    expect(shown).toContain("intent_cancel");
-    expect(shown).not.toContain("menu_open");
-    expect(shown).not.toContain("menu_close");
-    expect(shown.some((action) => action.startsWith("act_"))).toBe(false);
+  it("keeps the less used controls behind the menu", () => {
+    expect(layout({ ...base, offered: OFFERED, view: "actions" })).toEqual([
+      ["ack", "snooze_1h"],
+      ["why", "menu_close"],
+    ]);
+    expect(
+      layout({ ...base, acknowledged: true, snoozed: true, view: "actions" }),
+    ).toEqual([["why", "menu_close"]]);
   });
 
-  it("keeps only the explanation on a resolved notice without an intent", () => {
-    expect(layout({ ...base, resolved: true, offered: OFFERED })).toEqual([["why"]]);
+  it("offers to remove a live silence instead of a new one", () => {
+    expect(layout({ ...base, snoozed: true })).toEqual([
+      ["hub", "unsnooze", "menu_open"],
+    ]);
   });
 
-  it("keeps the link, the cancel and the explanation when an intent outlives the episode", () => {
-    const shown = layout({ ...base, resolved: true, offered: OFFERED, liveIntent: true }, true);
-    expect(shown).toEqual([["url"], ["intent_cancel", "why"]]);
+  it.each(["normal", "actions"] as const)(
+    "shows the confirmation and its cancel while an intent is live (%s)",
+    (view) => {
+      expect(
+        layout({ ...base, offered: OFFERED, view, liveIntent: true }, true),
+      ).toEqual([["confirm"], ["hub", "snooze_24h", "intent_cancel"]]);
+    },
+  );
+
+  it("leaves only the link once resolved, and the live intent if there is one", () => {
+    for (const view of ["normal", "actions"] as const) {
+      const resolved = { ...base, resolved: true, offered: OFFERED, view };
+      expect(layout(resolved)).toEqual([["hub"]]);
+      expect(layout({ ...resolved, liveIntent: true }, true)).toEqual([
+        ["confirm"],
+        ["hub", "intent_cancel"],
+      ]);
+    }
   });
 
-  it("replaces both silence buttons with one removal while silenced", () => {
-    const shown = flat({ ...base, snoozed: true, offered: OFFERED });
-    expect(shown).toContain("unsnooze");
-    expect(shown).not.toContain("snooze_1h");
-    expect(shown).not.toContain("snooze_24h");
-  });
-
-  it("drops the acknowledge button once the notice is acknowledged", () => {
-    const shown = flat({ ...base, acknowledged: true, offered: OFFERED });
-    expect(shown).not.toContain("ack");
-    expect(shown).toContain("menu_open");
-  });
-
-  it("never lets a state offer a menu action on a resolved notice", () => {
-    for (const liveIntent of [false, true])
-      for (const view of ["normal", "actions"] as const) {
-        const offered = keyboardActions({
-          ...base,
-          resolved: true,
-          offered: OFFERED,
-          view,
-          liveIntent,
-        });
-        expect(offered).not.toContain("menu_open");
-        expect(offered).not.toContain("menu_close");
-        expect(offered.some((action) => action.startsWith("act_"))).toBe(false);
-      }
+  it("only lets a person's report be opened and acknowledged", () => {
+    expect(layout({ ...base, report: true })).toEqual([["hub", "ack"]]);
+    expect(layout({ ...base, report: true, acknowledged: true })).toEqual([
+      ["hub"],
+    ]);
   });
 });
 

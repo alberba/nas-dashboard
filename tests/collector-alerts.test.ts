@@ -2915,7 +2915,6 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
       expect(calls).toHaveLength(1);
       const text = String(calls[0].body.text);
       expect(text).toContain("NAS-HOME");
-      expect(text).toContain("critical");
       expect(text).not.toContain("sonarr");
       expect(text).not.toContain("inventory");
       const markup = calls[0].body.reply_markup as {

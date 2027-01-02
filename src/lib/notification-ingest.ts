@@ -153,9 +153,9 @@ export function composeIngestNotice(
     };
   }
   const parts = [
-    data.reportedBy ? `Reporta: ${plain(data.reportedBy, 100)}` : "",
-    data.problem ? `Problema: ${plain(data.problem, 300)}` : "",
-    data.action ? `Acción: ${plain(data.action, 500)}` : "",
+    data.problem ? plain(data.problem, 300) : "",
+    data.reportedBy ? `Lo reporta ${plain(data.reportedBy, 100)}` : "",
+    data.action ? plain(data.action, 500) : "",
   ].filter(Boolean);
   return {
     title: plain(data.subject ?? "Incidencia de Seerr", TITLE_LIMIT) ||

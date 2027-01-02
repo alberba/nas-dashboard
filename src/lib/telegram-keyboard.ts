@@ -43,12 +43,12 @@ export type TelegramAction = (typeof TELEGRAM_ACTIONS)[number];
 const CALLBACK_DATA_PATTERN = /^v1:[A-Za-z0-9_-]{22}$/;
 
 const ACTION_LABELS: Record<TelegramAction, string> = {
-  ack: "Reconocer",
+  ack: "Visto",
   snooze_1h: "Silenciar 1 h",
   snooze_24h: "Silenciar 24 h",
   unsnooze: "Quitar silencio",
-  why: "Por qué me llegó esto",
-  menu_open: "Acciones…",
+  why: "¿Por qué?",
+  menu_open: "Más…",
   menu_close: "Volver",
   intent_cancel: "Cancelar",
   act_start: INTENT_VERBS.start,
@@ -73,7 +73,7 @@ export function parseCallbackData(data: unknown): string | null {
   return typeof data === "string" && CALLBACK_DATA_PATTERN.test(data) ? data : null;
 }
 
-/** The two keyboards of an open notice: the usual one and the actions menu. */
+/** The two keyboards of an open notice: the usual one and «Más…». */
 export type KeyboardView = "normal" | "actions";
 
 export type KeyboardState = {
@@ -85,32 +85,35 @@ export type KeyboardState = {
   view?: KeyboardView;
   /** A pending, unexpired intent already holds the notice (D-10). */
   liveIntent?: boolean;
+  /** A person's report: nothing to silence, explain or act on. */
+  report?: boolean;
 };
 
 /**
- * Actions a state offers. The explanation accompanies every state, resolved
- * included: it only reads the notice (D-10). A resolved episode offers no state
- * control and no menu (D-06); a silenced one replaces both silence buttons with
- * `unsnooze` (D-13) and acknowledging is never undone from the chat (D-13,
- * D-02). A live intent is the only thing the menu slot may show: its cancel
- * button, even after the episode resolved (D-05).
+ * Actions a state offers. The usual keyboard has what gets used: the fix, if the
+ * condition has one, and a long silence; the rest waits behind «Más…». A
+ * resolved episode offers nothing (D-06), a silenced one offers its removal
+ * instead of a new silence and acknowledging is never undone from the chat
+ * (D-13, D-02). A live intent takes the place of the fixes and of the menu: its
+ * cancel button stays even after the episode resolved (D-05).
  */
 export function keyboardActions(state: KeyboardState): TelegramAction[] {
-  if (state.resolved)
-    return state.liveIntent ? ["intent_cancel", "why"] : ["why"];
-  const actions: TelegramAction[] = [];
-  if (!state.acknowledged) actions.push("ack");
-  if (state.snoozed) actions.push("unsnooze");
-  else actions.push("snooze_1h", "snooze_24h");
-  const offered = state.offered ?? [];
-  if (state.liveIntent) actions.push("intent_cancel");
-  else if (offered.length > 0) {
-    if (state.view === "actions")
-      actions.push(...offered.map(tokenActionOf), "menu_close");
-    else actions.push("menu_open");
-  }
-  actions.push("why");
-  return actions;
+  const cancel: TelegramAction[] = state.liveIntent ? ["intent_cancel"] : [];
+  if (state.resolved) return cancel;
+  const ack: TelegramAction[] = state.acknowledged ? [] : ["ack"];
+  if (state.report) return ack;
+  if (state.view === "actions" && !state.liveIntent)
+    return [
+      ...ack,
+      ...(state.snoozed ? [] : (["snooze_1h"] as const)),
+      "why",
+      "menu_close",
+    ];
+  return [
+    ...(state.liveIntent ? [] : (state.offered ?? []).map(tokenActionOf)),
+    state.snoozed ? "unsnooze" : "snooze_24h",
+    ...(state.liveIntent ? cancel : (["menu_open"] as const)),
+  ];
 }
 
 /** Minimal writer both a pool client and a transaction satisfy. */
@@ -150,38 +153,28 @@ export async function issueActionTokens(
 }
 
 /**
- * Turns issued tokens into the callback rows appended after the URL button.
- * Acknowledging keeps its own row; the silence controls share the next one, so
- * a live silence shows a single "Quitar silencio" where the two buttons were.
- * The host actions of the open menu follow, then the confirmation link of a live
- * intent, and the menu, cancel and explanation controls close the keyboard in
- * one row. The explanation is the only action a resolved notice keeps (D-10).
+ * Turns issued tokens into the whole keyboard. The fixes, or the confirmation
+ * link of a live intent, go first; the link to the hub shares one row with the
+ * silence and the way into «Más…», whose own view needs no link.
  */
-export function renderActionRows(
+export function renderKeyboard(
   issued: Partial<Record<TelegramAction, string>>,
-  options: { confirm?: { text: string; url: string } } = {},
+  options: { openUrl: string; confirm?: { text: string; url: string } },
 ): TelegramActionButton[][] {
-  const button = (action: TelegramAction) => {
-    const token = issued[action];
-    return token ? [{ text: ACTION_LABELS[action], callbackData: token }] : [];
-  };
-  const rows: TelegramActionButton[][] = [];
-  const acknowledged = button("ack");
-  if (acknowledged.length) rows.push(acknowledged);
-  const silence = [
-    ...button("snooze_1h"),
-    ...button("snooze_24h"),
-    ...button("unsnooze"),
-  ];
-  if (silence.length) rows.push(silence);
-  const hostActions = TELEGRAM_ACTIONS.filter((action) =>
-    action.startsWith("act_"),
-  ).flatMap(button);
-  for (let index = 0; index < hostActions.length; index += 2)
-    rows.push(hostActions.slice(index, index + 2));
-  if (options.confirm) rows.push([options.confirm]);
-  const controls = (["menu_open", "menu_close", "intent_cancel", "why"] as const)
-    .flatMap(button);
-  if (controls.length) rows.push(controls);
-  return rows;
+  const row = (...actions: TelegramAction[]): TelegramActionButton[] =>
+    actions.flatMap((action) => {
+      const token = issued[action];
+      return token ? [{ text: ACTION_LABELS[action], callbackData: token }] : [];
+    });
+  const rows = issued.menu_close
+    ? [row("ack", "snooze_1h"), row("why", "menu_close")]
+    : [
+        row(...TELEGRAM_ACTIONS.filter((action) => action.startsWith("act_"))),
+        options.confirm ? [options.confirm] : [],
+        [
+          { text: "Abrir", url: options.openUrl },
+          ...row("ack", "snooze_24h", "unsnooze", "intent_cancel", "menu_open"),
+        ],
+      ];
+  return rows.filter((buttons) => buttons.length > 0);
 }
