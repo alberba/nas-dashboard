@@ -1,6 +1,6 @@
 ---
 name: pr
-description: "Use when writing a PR body."
+description: Redactar o actualizar el cuerpo de una PR, con capturas o vídeo cuando el cambio se ve en pantalla.
 metadata:
   credits:
     skill: show-me
@@ -9,162 +9,65 @@ metadata:
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
 
-Use this template for writing the PR body:
+# Cuerpo de una PR
+
+Si el repositorio tiene `.github/PULL_REQUEST_TEMPLATE.md`, rellena esa
+plantilla y conserva todos sus bloques, también los que siguen un criterio
+propio del repo (por ejemplo, el editorial). Si no la tiene, usa esta:
 
 ```markdown
-## Summary
+## Resumen
 
-<diagram, diff-sketch, or tree>
+<diagrama, diff esquemático o árbol>
 
-## Evidence
+## Evidencia
 
-- **Before:** <screenshot/output/failing test run>
-  **After:** <screenshot/output/passing test run>
+- **Antes:** <captura, vídeo, salida o prueba que falla>
+- **Después:** <captura, vídeo, salida o prueba que pasa>
 
-## Merge Danger
+## Riesgos de integración
 
-**Door:** <one-way or two-way>
-
-<optional: description>
-
-**Blast Radius:** <one-word description>
-
-<optional: potential ramifications of merge>
+- **Reversibilidad:** <puerta de doble sentido / de un sentido>
+- **Alcance del impacto:** <una palabra, y una frase si hace falta>
 ```
 
-## Sections
+Prosa breve, sin preámbulos, con el vocabulario de `GLOSSARY.md` si existe.
+El cuerpo está terminado cuando cada sección tiene contenido o un «No aplica»
+con su motivo.
 
-Skip all preambles and keep prose brief. Use the user's domain language from `GLOSSARY.md`.
+## Dependencias
 
-### Summary
+Si la PR falla o deja un error al fusionarse sin otra que sigue abierta,
+apílala sobre ella con `gh stack`: su base es la rama de la otra PR. Escribir
+«fusionar después de #N» no impide fusionarla antes. Si solo comparten
+ficheros, no hay dependencia: cada una va contra la rama principal.
 
-Pick the smallest view that makes the key point clear.
+## Resumen
 
-- Show logic or an algorithm as pseudocode:
+La vista más pequeña que deje clara la idea: pseudocódigo, árbol de llamadas,
+árbol de componentes o de ficheros, Mermaid o un `diff` de cualquiera de ellos.
+Cuándo usar cada una y ejemplos: [references/vistas.md](references/vistas.md).
+Cada vista va junto a la frase que apoya.
 
-```text
-on(save)
-  if content is unchanged
-    return cached result
-  write new content
-  return fresh result
-```
+## Evidencia
 
-- Show runtime control flow as a call tree:
+Prueba concreta de que el cambio funciona, con antes y después.
 
-```text
-submitForm
-  createSession
-    persistPrompt
-    launchAgent
-  navigateToSession
-```
+- **Cambio visible**, el que un usuario verá en pantalla: la PR lleva la
+  etiqueta `ui-change` y la evidencia son capturas o vídeo. Sigue
+  [references/evidencia-visual.md](references/evidencia-visual.md). Está
+  terminada cuando la PR publicada muestra cada captura y vídeo y no conserva
+  ninguna ruta local.
+- **Resto de cambios:** la prueba exacta que falla en la base y pasa en la
+  rama, en pseudocódigo, o la salida del comando que lo demuestra.
+- **Tests quitados:** cada uno con el test que lo cubre. En PR encadenadas, ese
+  test ya existe en la misma PR o en una anterior.
 
-- Show UI structure as a component tree, including state and module boundaries that matter:
+## Riesgos de integración
 
-```text
-<SessionPage> (apps/example/src/routes/session.tsx)
-  useSessionEvents()
-  <SessionToolbar>
-    <RunSkillButton> (packages/ui)
-```
-
-- Show file responsibility or a broad refactor as a shallow file tree:
-
-```text
-src/
-├── commands/       # parses user actions
-├── sessions/       # owns session state
-└── transport/      # sends API requests
-```
-
-- Show component interaction, control flow, or data flow with Mermaid:
-
-```mermaid
-sequenceDiagram
-    participant User
-    participant UI
-    participant Daemon
-    User->>UI: choose command
-    UI->>Daemon: send expanded prompt
-    Daemon-->>UI: stream result
-```
-
-- Use `diff` when the point is what changes and the surrounding shape already exists. Match the diff shape to the topic.
-
-For a component change:
-
-```diff
- <SessionPage>
-   useSessionEvents()
-   <SessionToolbar>
-+    <RunSkillButton />
-   <SessionTimeline>
-+    <SkillResultCard />
-```
-
-For a file-layout change:
-
-```diff
- src/
- ├── commands/
-+│   └── show-me.ts       # expands the slash command
- ├── sessions/
--└── transport.ts
-+└── transport/
-+    ├── client.ts
-+    └── stream.ts
-```
-
-For a call-tree or call-stack change:
-
-```diff
- submitForm
-   createSession
-     persistPrompt
-+    expandSkillMention
-     launchAgent
--  navigateToSession
-+  navigateToSession
-+    subscribeToEvents
-```
-
-For a state or control-flow change:
-
-```diff
- on(save)
--  write content
-+  if content is unchanged
-+    return cached result
-+  write new content
-+  invalidate cache
-```
-
-- Show the whole block when most of it is new, when omitted context would hide ownership or order, or when the user needs a copyable target shape:
-
-```ts
-function expandSkill(command: string): string {
-  const skillName = command.slice(1);
-  return `use the ${skillName} skill`;
-}
-```
-
-#### Guidance
-
-Place each visual next to the short text it supports. Keep only the calls, files, props, states, and boundaries needed to answer the user's current question or the options to resolve the current discussion point.
-
-You may use one of these, you may use several, it is unlikely you will use all of them. Use your judgement and don't overwhelm the user.
-
-### Evidence
-
-Concrete evidence that the change works. Show a before and after.
-
-Screenshots are S-tier - when the environment is set up for it and the change is visual.
-
-Execution-based evidence is A-tier. Test results, console output. Show the exact test that now fails and passes, using pseudocode.
-
-### Merge Danger
-
-Describe whether it's a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk. Changes that involve destructive actions or hard-to-reverse decisions are one-way doors.
-
-The blast radius is the potential impact or scope of the changes introduced by this PR. Consider all possibilities. Examples are layout shift, breakages for consumers, mobile responsiveness, etc.
+- **Reversibilidad.** Puerta de doble sentido: revertir la PR basta. Puerta de
+  un sentido: migraciones que borran o transforman datos, escrituras en
+  sistemas externos o decisiones difíciles de deshacer; explica qué haría
+  falta para volver atrás.
+- **Alcance del impacto.** Usuarios, partners, flujos e integraciones que
+  pueden notar el cambio: también saltos de maquetación y móvil.
