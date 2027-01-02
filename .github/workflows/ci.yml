@@ -55,9 +55,8 @@ jobs:
         # The worker process takes as long as a shard of the rest.
         tests:
           - tests/worker-process.test.ts
-          - --exclude tests/worker-process.test.ts --shard=1/3
-          - --exclude tests/worker-process.test.ts --shard=2/3
-          - --exclude tests/worker-process.test.ts --shard=3/3
+          - --exclude tests/worker-process.test.ts --shard=1/2
+          - --exclude tests/worker-process.test.ts --shard=2/2
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -72,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -88,7 +87,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ hashFiles('bun.lock') }}
+          key: playwright-${{ hashFiles('node_modules/.bun/playwright-core*/node_modules/playwright-core/browsers.json') }}
       # The runner already has the system libraries of Chromium.
       - name: Build and install the browser
         run: |
@@ -96,7 +95,7 @@ jobs:
           HUB_BUILD_CACHE=1 HUB_SKIP_BUILD_TYPES=1 bun run build
           wait "$browser"
       - run: bun run test:e2e:parallel 4 ${{ matrix.shard }}/${{ strategy.job-total }}
-      - if: matrix.shard == 6 && steps.build-cache.outputs.cache-hit != 'true'
+      - if: matrix.shard == 7 && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: .next/cache
