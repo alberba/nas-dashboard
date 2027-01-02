@@ -1,24 +1,25 @@
 name: Setup
-description: Toolchain, dependencies and, in the background, PostgreSQL
+description: Toolchain, dependencies and PostgreSQL
 inputs:
   database:
-    description: PostgreSQL image to start; `.github/wait-for-postgres.sh` blocks until it answers
-    default: ""
+    description: Starts PostgreSQL
+    default: "false"
 runs:
   using: composite
   steps:
-    # Pulled while the rest installs: a `services:` container would hold back
-    # every step. Its data is disposable, so nothing waits for the disk.
-    - if: inputs.database != ''
+    - if: inputs.database == 'true'
+      id: postgres
+      uses: actions/cache@v6
+      with:
+        path: ~/postgres
+        key: postgres-18-${{ hashFiles('.github/postgres.sh') }}
+    - if: inputs.database == 'true'
       shell: bash
       env:
-        IMAGE: ${{ inputs.database }}
+        CACHED: ${{ steps.postgres.outputs.cache-hit }}
       run: |
-        nohup docker run -d --name postgres -p 5432:5432 \
-          -e POSTGRES_USER=hub -e POSTGRES_DB=hub -e POSTGRES_PASSWORD=ci-only-password \
-          --tmpfs /var/lib/postgresql "$IMAGE" \
-          -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300 \
-          >"$RUNNER_TEMP/postgres.log" 2>&1 &
+        [ "$CACHED" = true ] || .github/postgres.sh fetch ~/postgres
+        .github/postgres.sh start ~/postgres
     # bun installs and runs the scripts; Node runs the code.
     - uses: oven-sh/setup-bun@v2
       with:

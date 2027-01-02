@@ -62,9 +62,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          # Debian, like production: it sorts text the same way.
-          database: postgres:18
-      - run: .github/wait-for-postgres.sh
+          database: "true"
       - if: strategy.job-index == 0
         run: bun run db:migrate
       - run: bun run test ${{ matrix.tests }}
@@ -79,7 +77,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          database: postgres:18-alpine
+          database: "true"
       # Turbopack only compiles again what changed since the restored build.
       - id: build-cache
         uses: actions/cache/restore@v6
@@ -87,13 +85,16 @@ jobs:
           path: .next/cache
           key: next-build-${{ hashFiles('bun.lock', 'next.config.ts', 'src/**', 'public/**') }}
           restore-keys: next-build-
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ hashFiles('bun.lock') }}
       # The runner already has the system libraries of Chromium.
       - name: Build and install the browser
         run: |
           bunx playwright install chromium --only-shell & browser=$!
           HUB_BUILD_CACHE=1 HUB_SKIP_BUILD_TYPES=1 bun run build
           wait "$browser"
-      - run: .github/wait-for-postgres.sh
       - run: bun run test:e2e:parallel 4 ${{ matrix.shard }}/${{ strategy.job-total }}
       - if: matrix.shard == 6 && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
