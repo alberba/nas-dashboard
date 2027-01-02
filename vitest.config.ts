@@ -10,7 +10,13 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     // A busy machine makes those files slow, not wrong.
     ...(database
-      ? { testTimeout: 30_000, hookTimeout: 60_000, maxWorkers: 4 }
+      ? {
+          testTimeout: 30_000,
+          hookTimeout: 60_000,
+          maxWorkers: 4,
+          // The concurrent tests of the worker mostly wait.
+          maxConcurrency: 10,
+        }
       : {}),
   },
 });

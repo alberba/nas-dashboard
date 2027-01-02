@@ -13,7 +13,8 @@ COPY . .
 ARG NEXT_PUBLIC_APP_DOMAIN=example.com
 ENV NEXT_PUBLIC_APP_DOMAIN=$NEXT_PUBLIC_APP_DOMAIN
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN BETTER_AUTH_SECRET=build-placeholder-never-used-at-runtime-32 bun run build && rm -rf .next/cache
+# Only commits that passed `typecheck` are deployed.
+RUN HUB_SKIP_BUILD_TYPES=1 BETTER_AUTH_SECRET=build-placeholder-never-used-at-runtime-32 bun run build && rm -rf .next/cache
 
 # Only changes with the lockfile, so a deployment reuses its layer. The musl
 # binaries never run on this Debian image.

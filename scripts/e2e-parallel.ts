@@ -88,6 +88,7 @@ async function run(files: string[], group: number): Promise<boolean> {
   const database = await temporaryDatabase("hub_e2e");
   const port = await freePort();
   const log = `test-results/group-${group}.log`;
+  const started = Date.now();
   const report = `test-results/group-${group}.json`;
   try {
     const code = await new Promise<number | null>((resolve, reject) => {
@@ -111,7 +112,11 @@ async function run(files: string[], group: number): Promise<boolean> {
       child.on("error", reject);
       child.on("close", (status) => file.end(() => resolve(status)));
     });
-    console.log(`Grupo ${group}: ${code === 0 ? "correcto" : "FALLA"} · ${log}`);
+    const seconds = Math.round((Date.now() - started) / 1000);
+    const names = files.map((file) => file.split("/").at(-1)).join(", ");
+    console.log(
+      `Grupo ${group}: ${code === 0 ? "correcto" : "FALLA"} · ${seconds} s · ${names} · ${log}`,
+    );
     if (code !== 0) {
       console.log(readFileSync(log, "utf8"));
       return false;

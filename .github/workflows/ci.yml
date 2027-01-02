@@ -29,6 +29,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      # The build skips the types, so the route types it would check come from here.
+      - run: bunx next typegen
       - run: bun run typecheck
       - run: bun run lint
   python:
@@ -49,23 +51,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        # The worker process takes as long as a shard of the rest.
+        tests:
+          - tests/worker-process.test.ts
+          - --exclude tests/worker-process.test.ts --shard=1/2
+          - --exclude tests/worker-process.test.ts --shard=2/2
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           database: "true"
       - run: .github/wait-for-postgres.sh
-      - if: matrix.shard == 1
+      - if: strategy.job-index == 0
         run: bun run db:migrate
-      - run: bun run test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - run: bun run test ${{ matrix.tests }}
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -75,7 +81,7 @@ jobs:
       - name: Build and install the browser
         run: |
           bunx playwright install chromium --only-shell & browser=$!
-          bun run build
+          HUB_SKIP_BUILD_TYPES=1 bun run build
           wait "$browser"
       - run: .github/wait-for-postgres.sh
       - run: bun run test:e2e:parallel 4 ${{ matrix.shard }}/${{ strategy.job-total }}
