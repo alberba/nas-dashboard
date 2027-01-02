@@ -33,6 +33,9 @@ jobs:
         with:
           python-version: "3.15"
       - uses: ./.github/actions/setup
+        with:
+          # Debian, like production: it sorts text the same way.
+          database: postgres:18
       - run: python -m pip install -r agent/requirements.txt
       # The agent tests mostly wait, so the rest runs meanwhile.
       - name: Agent, audit, types and lint
@@ -46,17 +49,17 @@ jobs:
           wait "$agent" || failed=1
           cat "$RUNNER_TEMP/agent.log"
           exit "$failed"
+      - run: .github/wait-for-postgres.sh
+      - run: bun run db:migrate
+      # It mostly waits, and takes as long as a shard of the rest.
+      - run: bun run test tests/worker-process.test.ts
   unit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        # The worker process takes as long as a shard of the rest.
-        tests:
-          - tests/worker-process.test.ts
-          - --exclude tests/worker-process.test.ts --shard=1/2
-          - --exclude tests/worker-process.test.ts --shard=2/2
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -64,9 +67,8 @@ jobs:
           # Debian, like production: it sorts text the same way.
           database: postgres:18
       - run: .github/wait-for-postgres.sh
-      - if: strategy.job-index == 0
-        run: bun run db:migrate
-      - run: bun run test ${{ matrix.tests }}
+      # `static` runs the worker process.
+      - run: bun run test --exclude tests/worker-process.test.ts --shard=${{ matrix.shard }}/${{ strategy.job-total }}
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -88,7 +88,12 @@ jobs:
           }
           # Hasta `up -d`, app y worker siguen con su imagen anterior. Nada de lo que se ejecuta
           # puede leer la entrada estándar: es este mismo script.
-          docker compose build </dev/null || stop "no se pudo construir la imagen"
+          # Es `docker compose build`, pero sin comprimir las capas: la imagen no sale de aquí y
+          # comprimirla era lo más lento del despliegue.
+          docker compose build --print </dev/null >~/nas-dashboard.bake.json \
+            && docker buildx bake --progress=plain -f ~/nas-dashboard.bake.json \
+              --set '*.output=type=image,compression=uncompressed,unpack=true' </dev/null \
+            || stop "no se pudo construir la imagen"
           docker compose up -d --wait --wait-timeout 120 db </dev/null || stop "la base no está sana"
           # Al crear la base, el servidor temporal de initdb ya da el contenedor por sano, pero no
           # escucha por TCP.
