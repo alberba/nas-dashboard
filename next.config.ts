@@ -3,6 +3,10 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   /* config options here */
   poweredByHeader: false,
+  // Only for Checks: the image that is deployed is always compiled from scratch.
+  experimental: {
+    turbopackFileSystemCacheForBuild: process.env.HUB_BUILD_CACHE === "1",
+  },
   // Checks runs `typecheck` on its own; repeating it in every build is time lost.
   typescript: { ignoreBuildErrors: process.env.HUB_SKIP_BUILD_TYPES === "1" },
   async headers() {
