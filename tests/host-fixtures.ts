@@ -21,7 +21,8 @@ export function maintenanceSnapshot(
       failed: null,
     },
     security: { pins: [], pending: null, review: [] },
-    backup: { status: "ok", at: "2026-11-13T03:04:49Z" },
+    // Undated: a fixed date would be a late copy for any later test clock.
+    backup: { status: "ok", at: null },
     disks: {
       available: true,
       devices: [

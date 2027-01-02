@@ -141,6 +141,29 @@ describe("maintenance alert signals", () => {
     }
   });
 
+  it.each([
+    ["ok", 35, false],
+    ["ok", 37, true],
+    ["failed", 37, false],
+  ] as const)("a copy that is %s after %i hours is late: %s", (status, hours, late) => {
+    const at = "2026-11-13T03:04:49Z";
+    const signals = maintenanceAlertSignals(
+      maintenance({ backup: { status, at } }),
+      "NAS-HOME",
+      { now: Date.parse(at) + hours * 3_600_000 },
+    );
+    expect(signal(signals, "backup-late")).toMatchObject({ failing: late });
+  });
+
+  it("does not judge the age of a copy without a date", () => {
+    const signals = maintenanceAlertSignals(
+      maintenance({ backup: { status: "ok", at: null } }),
+      "NAS-HOME",
+      { now: Date.now() },
+    );
+    expect(signal(signals, "backup-late")).toBeUndefined();
+  });
+
   it("does not change the backup alert when the status is unknown or degraded", () => {
     const unknown = maintenanceAlertSignals(
       maintenance({ backup: { status: "unknown", at: null } }),
@@ -729,6 +752,7 @@ describe("notification policy", () => {
       "temperature",
       "raid",
       "backup-failed",
+      "backup-late",
       "stack-unit-failed",
       "deploy-failed",
       "disk-pending-increase",
@@ -777,17 +801,24 @@ describe("notification policy", () => {
     }
   });
 
-  it("keeps the container family silent at any severity", () => {
+  it("interrupts for an important service and leaves the others for the digest", () => {
+    for (const pushWarnings of [true, false]) {
+      expect(
+        notificationPolicy("container:radarr", "critical", { pushWarnings }),
+      ).toMatchObject({ channel: "telegram", digest: false, immediate: true });
+      expect(
+        notificationPolicy("container:radarr", "warning", { pushWarnings }),
+      ).toMatchObject({ channel: "digest", digest: true, immediate: false });
+    }
+  });
+
+  it("interrupts for a volume only when it is almost full", () => {
     expect(
-      notificationPolicy("container:radarr", "critical", {
-        pushWarnings: true,
-      }),
-    ).toMatchObject({
-      channel: "silent",
-      reason: "policy_silent",
-      digest: false,
-      immediate: false,
-    });
+      notificationPolicy("disk:media", "critical", { pushWarnings: false }),
+    ).toMatchObject({ channel: "telegram", immediate: true });
+    expect(
+      notificationPolicy("disk:media", "warning", { pushWarnings: false }),
+    ).toMatchObject({ channel: "digest", immediate: false });
   });
 
   it("sends every Seerr issue to Telegram at once, whatever the severity or PUSH_WARNINGS", () => {
@@ -827,7 +858,7 @@ describe("notification policy", () => {
       notificationPolicy("container:radarr", "warning", {
         pushWarnings: true,
       }),
-    ).toMatchObject({ channel: "silent" });
+    ).toMatchObject({ channel: "digest" });
   });
 
   it("reads the opt-in from PUSH_WARNINGS with a false default", () => {

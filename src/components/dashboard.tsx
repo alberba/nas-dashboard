@@ -775,7 +775,11 @@ export function Dashboard({
                 />
               )}
               {view === "settings" && data && (
-                <Settings value={data.settings} refresh={refresh} />
+                <Settings
+                  value={data.settings}
+                  hosts={data.hosts ?? [data.host]}
+                  refresh={refresh}
+                />
               )}
               {view === "alerts" &&
                 data &&

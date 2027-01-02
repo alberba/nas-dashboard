@@ -22,6 +22,7 @@ import {
   type IncidentObservationResult,
 } from "./incident-store";
 import {
+  DISK_CRITICAL_SHARE,
   notificationPolicy,
   pushWarningsEnabled,
 } from "./notification-policy";
@@ -98,14 +99,17 @@ function forgetContainers(host: HostConfig) {
  */
 const TEMPERATURE_SECONDS = 300;
 
+/** An important service interrupts once its episode has been open this long. */
+const IMPORTANT_STOP_MS = 270_000;
+
 function forgetInventoryMark(host: HostConfig) {
   lastInventorySeen.delete(host.id);
 }
 
 /**
  * Audited disposition for the collection path. Severity alone is not enough:
- * `disk-health` escalates from digest to immediate and `container:<name>` is
- * silent at every severity.
+ * `disk-health`, each volume and `container:<name>` escalate from digest to
+ * immediate.
  */
 function deliveryFor(key: string, severity: string): IncidentDelivery {
   const decision = notificationPolicy(
@@ -200,6 +204,7 @@ async function collectSnapshotAlerts(host: HostConfig, now: number) {
     ...(maintenance.status === "fulfilled"
       ? maintenanceAlertSignals(maintenance.value, host.name, {
           helperCleanupAfter: previousCleanupAt,
+          now,
         })
       : []),
     ...(deployments.status === "fulfilled"
@@ -382,13 +387,18 @@ async function collectContainers(
         continue;
       }
       const existing = openByKey.get(key);
+      const interrupts =
+        existing?.severity === "critical" ||
+        (existing !== undefined &&
+          now - existing.at.getTime() >= IMPORTANT_STOP_MS &&
+          Boolean(current.importantContainers?.includes(name)));
       await observe(
         name,
         container.state !== "running" && !finishedOneShot(container),
         `Servicio detenido en ${host.name}: ${name}`,
         "El servicio estaba previsto en ejecución y no está disponible.",
         existing ? 0 : 30,
-        "warning",
+        interrupts ? "critical" : "warning",
         existing ? { clearObservation: true } : {},
       );
     }
@@ -454,15 +464,19 @@ async function collectVolumes(
         now,
       );
   }
-  for (const [key, { name, share }] of volumes)
+  for (const [key, { name, share }] of volumes) {
+    const critical = share >= DISK_CRITICAL_SHARE;
     await condition(
       host,
       key,
       share >= threshold,
       `Queda poco espacio en ${host.name}: ${name}`,
-      `${name} supera el ${threshold} % de ocupación.`,
+      `${name} supera el ${critical ? Math.max(threshold, DISK_CRITICAL_SHARE) : threshold} % de ocupación.`,
       now,
+      0,
+      critical ? "critical" : "warning",
     );
+  }
 }
 
 export async function collectHost(host: HostConfig, now = Date.now()) {

@@ -2,6 +2,9 @@ import type { IncidentDeliveryChannel } from "./incident-store";
 import { madridClock } from "./madrid-day";
 import type { AlertSeverity } from "./maintenance-alerts";
 
+/** Share of a volume past which writes are about to fail. */
+export const DISK_CRITICAL_SHARE = 97;
+
 /** Finite reason persisted when a first notice is not sent immediately. */
 export type NotificationReason =
   | "policy_immediate"
@@ -19,8 +22,7 @@ export type NotificationPolicy = {
 
 /**
  * Audited catalog from phase 1 (`01-AUDIT.md`): hub keys that interrupt
- * immediately, keys that belong to the daily digest and the silent container
- * family. Anything else is not audited yet and stays in the digest rather than
+ * immediately and keys that belong to the daily digest. Anything else is not audited yet and stays in the digest rather than
  * interrupting the operator.
  */
 const CRITICAL_IMMEDIATE_KEYS = new Set([
@@ -28,6 +30,7 @@ const CRITICAL_IMMEDIATE_KEYS = new Set([
   "temperature",
   "raid",
   "backup-failed",
+  "backup-late",
   "stack-unit-failed",
   "deploy-failed",
   "disk-pending-increase",
@@ -41,7 +44,8 @@ const DIGEST_KEYS = new Set([
   "release-retained",
 ]);
 
-const SILENT_PREFIX = "container:";
+const CONTAINER_PREFIX = "container:";
+const DISK_PREFIX = "disk:";
 
 /** D-04: every Seerr issue is an immediate Telegram episode, whatever its severity. */
 export const SEERR_ISSUE_PREFIX = "issue:seerr:";
@@ -73,7 +77,13 @@ const NIGHT_END = "08:00";
 export function noticeIsSilent(key: string, at: number | Date): boolean {
   // A person's report is not a fault.
   if (key.startsWith(SEERR_ISSUE_PREFIX)) return true;
-  if (ALWAYS_AUDIBLE_KEYS.has(key)) return false;
+  if (
+    ALWAYS_AUDIBLE_KEYS.has(key) ||
+    // Only the services marked as important and the nearly full volumes get here.
+    key.startsWith(CONTAINER_PREFIX) ||
+    key.startsWith(DISK_PREFIX)
+  )
+    return false;
   const clock = madridClock(at);
   return clock >= NIGHT_START || clock < NIGHT_END;
 }
@@ -111,13 +121,22 @@ export function notificationPolicy(
   options: { pushWarnings?: boolean } = {},
 ): NotificationPolicy {
   const pushWarnings = options.pushWarnings ?? pushWarningsEnabled();
-  if (key.startsWith(SILENT_PREFIX))
-    return {
-      channel: "silent",
-      reason: "policy_silent",
-      digest: false,
-      immediate: false,
-    };
+  if (key.startsWith(CONTAINER_PREFIX))
+    // Critical means the operator marked the service as important. The branch
+    // is explicit so PUSH_WARNINGS never sends a push for every other one.
+    return severity === "critical"
+      ? {
+          channel: "telegram",
+          reason: "policy_immediate",
+          digest: false,
+          immediate: true,
+        }
+      : {
+          channel: "digest",
+          reason: "digest_pending",
+          digest: true,
+          immediate: false,
+        };
   if (key.startsWith(SEERR_ISSUE_PREFIX))
     // Explicit branch: falling through to the not-audited digest (or letting
     // PUSH_WARNINGS turn a warning into a push) would bury a user's report.
@@ -136,7 +155,7 @@ export function notificationPolicy(
       digest: true,
       immediate: false,
     };
-  if (key === "disk-health") {
+  if (key === "disk-health" || key.startsWith(DISK_PREFIX)) {
     if (severity === "critical")
       return {
         channel: "telegram",

@@ -190,6 +190,8 @@ export type Settings = {
   temperature: number;
   sustainedSeconds: number;
   expectedContainers: string[];
+  /** Services whose stop interrupts; a name stays here while it is not watched. */
+  importantContainers?: string[];
   initialized: boolean;
   /** Optional so older rows and the previous binary keep working. */
   watch?: ContainerWatch;

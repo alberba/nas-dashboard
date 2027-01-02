@@ -1,6 +1,6 @@
 import type { DeploymentsSnapshot } from "./deployments";
 import type { MaintenanceSnapshot } from "./maintenance";
-import { madridClock, madridDateOf } from "./madrid-day";
+import { madridClock, madridDateOf, shortMadridDate } from "./madrid-day";
 
 export type AlertSeverity = "warning" | "critical";
 
@@ -120,11 +120,18 @@ function diskReason(disk: unknown): string {
   ].join(" · ");
 }
 
+/** The copy runs every night: a day and a half without one is a missed run. */
+const BACKUP_LATE_MS = 36 * 3_600_000;
+
 /** Alerts derived from the read-only maintenance snapshot (#17/#18). */
 export function maintenanceAlertSignals(
   snapshot: MaintenanceSnapshot | null | undefined,
   hostName: string,
-  options: { helperCleanupAfter?: number } = {},
+  options: {
+    helperCleanupAfter?: number;
+    /** Pass clock; without it the age of the last copy is not judged. */
+    now?: number;
+  } = {},
 ): AlertSignal[] {
   if (!record(snapshot)) return [];
   const degraded = new Set(
@@ -151,6 +158,19 @@ export function maintenanceAlertSignals(
       severity: "critical",
       ...(Number.isFinite(evidenceAt) ? { evidenceAt } : {}),
     });
+    if (options.now !== undefined && Number.isFinite(evidenceAt)) {
+      // A failed copy already has its own notice.
+      const late = !failed && options.now - evidenceAt > BACKUP_LATE_MS;
+      signals.push({
+        key: "backup-late",
+        failing: late,
+        title: late ? `Copia atrasada en ${hostName}` : "Copia al día",
+        detail: late
+          ? `La última es del ${shortMadridDate(evidenceAt)} a las ${madridClock(evidenceAt)}.`
+          : "",
+        severity: "critical",
+      });
+    }
   }
 
   const disks = snapshot.disks;

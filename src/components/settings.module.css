@@ -30,7 +30,7 @@
 .row > button {
   margin-inline-end: -0.75rem;
 }
-.row > input {
+.row > input:not([type="checkbox"]) {
   inline-size: 5rem;
   min-block-size: 2.25rem;
   padding-block: 0;
@@ -48,6 +48,15 @@
 .row > input:user-invalid {
   border-color: var(--loss);
 }
+.row > input[type="checkbox"] {
+  flex: none;
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  min-block-size: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
 .unit {
   inline-size: 1.25rem;
   color: var(--muted);
@@ -64,7 +73,7 @@
   padding: 0.125rem 1.125rem 1rem;
 }
 @media (pointer: coarse) {
-  .row > input {
+  .row > input:not([type="checkbox"]) {
     min-block-size: 2.75rem;
     font-size: 1rem;
   }

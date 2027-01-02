@@ -1026,7 +1026,7 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
     }
   });
 
-  it("keeps a container condition visible without delivery", async () => {
+  it("leaves a stopped service for the digest", async () => {
     const start = Date.UTC(2026, 10, 25, 10);
     const host = getHosts().find((entry) => entry.id === "nas-home")!;
     await setSettings("nas-home", { expectedContainers: ["nas-service"] });
@@ -1047,10 +1047,67 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
     });
     expect(current.outbox).toHaveLength(1);
     expect(current.outbox[0]).toMatchObject({
-      channel: "silent",
+      channel: "digest",
       status: "suppressed",
     });
-    expect(current.outbox[0].result).toMatchObject({ reason: "policy_silent" });
+    expect(current.outbox[0].result).toMatchObject({ reason: "digest_pending" });
+  });
+
+  it("interrupts once when an important service stays stopped for five minutes", async () => {
+    const start = Date.UTC(2026, 10, 25, 10);
+    const host = getHosts().find((entry) => entry.id === "nas-home")!;
+    await setSettings("nas-home", {
+      expectedContainers: ["jellyfin", "bazarr"],
+      importantContainers: ["jellyfin"],
+    });
+    const read = async (seconds: number, jellyfin: string) => {
+      nas.metrics = metricsSnapshot({
+        timestamp: start / 1000 + seconds,
+        containersObservedAt: start / 1000 + seconds,
+        containers: [
+          containerOf("jellyfin", jellyfin),
+          containerOf("bazarr", "exited"),
+        ],
+      });
+      await collectHost(host, start + seconds * 1000);
+      const { incidents, outbox } = await state();
+      return Object.fromEntries(
+        incidents.map((row) => {
+          const notice = outbox.find((job) => job.incidentId === row.id)!;
+          return [
+            row.key,
+            { severity: row.severity, channel: notice.channel, status: notice.status },
+          ];
+        }),
+      );
+    };
+    const waiting = {
+      severity: "warning",
+      channel: "digest",
+      status: "suppressed",
+    };
+    const interrupted = {
+      severity: "critical",
+      channel: "telegram",
+      status: "pending",
+    };
+    await read(0, "exited");
+    expect(await read(35, "exited")).toEqual({
+      "container:jellyfin": waiting,
+      "container:bazarr": waiting,
+    });
+    expect((await read(200, "exited"))["container:jellyfin"]).toEqual(waiting);
+    for (const seconds of [306, 340])
+      expect(await read(seconds, "exited")).toEqual({
+        "container:jellyfin": interrupted,
+        "container:bazarr": waiting,
+      });
+    expect((await state()).outbox).toHaveLength(2);
+    await read(370, "running");
+    expect(
+      (await state()).incidents.find((row) => row.key === "container:jellyfin")!
+        .resolvedAt,
+    ).not.toBeNull();
   });
 
   it("accredits an absent name only across consecutive fresh complete lists", async () => {
@@ -2131,6 +2188,29 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
       ]);
     });
 
+    it("interrupts when a volume that was filling up is almost full", async () => {
+      const notice = async (used: number, seconds: number) => {
+        await read("nas-home", seconds, [root("media", used)]);
+        const { incidents, outbox } = await state();
+        expect(incidents).toHaveLength(1);
+        return {
+          severity: incidents[0].severity,
+          channel: outbox[0].channel,
+          status: outbox[0].status,
+        };
+      };
+      expect(await notice(92, 0)).toEqual({
+        severity: "warning",
+        channel: "digest",
+        status: "suppressed",
+      });
+      expect(await notice(98, 5)).toEqual({
+        severity: "critical",
+        channel: "telegram",
+        status: "pending",
+      });
+    });
+
     it("opens one episode per volume, and one for a root listed twice", async () => {
       const full = [
         { key: "disk:media", open: true },
@@ -2767,7 +2847,7 @@ describe.skipIf(!baseUrl)("collector incident store", () => {
       (notice) => notice.incidentId === newFailure.id,
     )!;
     expect(newNotice).toMatchObject({
-      channel: "silent",
+      channel: "digest",
       status: "suppressed",
     });
     expect(
