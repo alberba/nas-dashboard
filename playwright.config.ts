@@ -16,7 +16,11 @@ export default defineConfig({
       condition: /Target crashed|worker process exited unexpectedly/,
     },
   ],
-  use: { baseURL: origin, trace: "retain-on-failure" },
+  use: {
+    baseURL: origin,
+    // The trace keeps the DOM of every step; the film strip only slows the tests.
+    trace: { mode: "retain-on-failure", screenshots: false },
+  },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
     command: "bun run start",

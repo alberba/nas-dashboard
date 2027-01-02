@@ -48,6 +48,9 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+      # While starting it is checked every second: a deployment waits for it.
+      start_period: 60s
+      start_interval: 1s
   worker:
     image: nas-dashboard:local
     restart: unless-stopped
@@ -63,6 +66,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+      start_interval: 2s
     depends_on:
       migrate:
         condition: service_completed_successfully

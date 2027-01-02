@@ -45,13 +45,16 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # Todos los pasos comparten una conexión.
+          printf '%s\n' 'Host *' '  ControlMaster auto' '  ControlPath ~/.ssh/control-%C' \
+            '  ControlPersist 60' > ~/.ssh/config
       - name: Wait for the server
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
         run: |
-          for _ in $(seq 1 12); do
+          for _ in $(seq 1 60); do
             nc -z -w 5 "$DEPLOY_HOST" 22 && exit 0
-            sleep 5
+            sleep 1
           done
           echo "El servidor no responde por Tailscale" >&2
           tailscale status >&2 || true
@@ -123,12 +126,12 @@ jobs:
           healthy() {
             [ "$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q "$1" </dev/null)" </dev/null)" = healthy ]
           }
-          for _ in $(seq 1 30); do
+          for _ in $(seq 1 150); do
             if healthy app && healthy worker; then
               docker image prune -f </dev/null >/dev/null || true
               exit 0
             fi
-            sleep 5
+            sleep 1
           done
           echo "La app o el worker no llegaron a estar sanos" >&2
           docker compose ps </dev/null >&2

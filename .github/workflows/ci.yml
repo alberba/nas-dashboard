@@ -10,55 +10,86 @@ permissions:
 concurrency:
   group: checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
+env:
+  HUB_E2E_HARNESS: "1"
+  # Without its database the suite must fail, not skip.
+  HUB_REQUIRE_TEST_DB: "1"
+  DATABASE_URL: postgresql://hub:ci-only-password@localhost:5432/hub
+  BETTER_AUTH_SECRET: ci-only-auth-secret-at-least-thirty-two-characters
+  BETTER_AUTH_URL: http://localhost:3000
+  TRUSTED_ORIGINS: http://localhost:3000
+  SETUP_TOKEN: ci-only-setup-token-at-least-thirty-two-characters
+  NAS_AGENT_URL: http://127.0.0.1:9450
+  AGENT_TOKEN: ci-only-agent-token-at-least-thirty-two-characters
+# The jobs run at the same time so that the whole run stays under a minute.
 jobs:
-  check:
+  # Fewer jobs: each one may have to wait for GitHub to assign it a machine.
+  static:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_USER: hub
-          POSTGRES_DB: hub
-          POSTGRES_PASSWORD: ci-only-password
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U hub" --health-interval 5s --health-timeout 3s --health-retries 10
-    env:
-      HUB_E2E_HARNESS: "1"
-      # Without its database the suite must fail, not skip.
-      HUB_REQUIRE_TEST_DB: "1"
-      DATABASE_URL: postgresql://hub:ci-only-password@localhost:5432/hub
-      BETTER_AUTH_SECRET: ci-only-auth-secret-at-least-thirty-two-characters
-      BETTER_AUTH_URL: http://localhost:3000
-      TRUSTED_ORIGINS: http://localhost:3000
-      SETUP_TOKEN: ci-only-setup-token-at-least-thirty-two-characters
-      NAS_AGENT_URL: http://127.0.0.1:9450
-      AGENT_TOKEN: ci-only-agent-token-at-least-thirty-two-characters
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      # bun installs and runs the scripts; Node runs the code.
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
       - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
+      - uses: ./.github/actions/setup
       - run: python -m pip install -r agent/requirements.txt
-      - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun run lint
-      - run: bun run test
-      - run: bun run test:agent
-      - run: bun run test:audit
-      - run: bun run db:migrate
-      - run: bun run build
-      - run: bunx playwright install --with-deps chromium
-      - run: bun run test:e2e
+      # The agent tests mostly wait, so the rest runs meanwhile.
+      - name: Agent, audit, types and lint
+        run: |
+          bun run test:agent >"$RUNNER_TEMP/agent.log" 2>&1 & agent=$!
+          failed=0
+          bun run test:audit || failed=1
+          # The build skips the types, so the route types it would check come from here.
+          { bunx next typegen && bun run typecheck; } || failed=1
+          bun run lint || failed=1
+          wait "$agent" || failed=1
+          cat "$RUNNER_TEMP/agent.log"
+          exit "$failed"
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The worker process takes as long as a shard of the rest.
+        tests:
+          - tests/worker-process.test.ts
+          - --exclude tests/worker-process.test.ts --shard=1/2
+          - --exclude tests/worker-process.test.ts --shard=2/2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          # Debian, like production: it sorts text the same way.
+          database: postgres:18
+      - run: .github/wait-for-postgres.sh
+      - if: strategy.job-index == 0
+        run: bun run db:migrate
+      - run: bun run test ${{ matrix.tests }}
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          database: postgres:18-alpine
+      # The runner already has the system libraries of Chromium.
+      - name: Build and install the browser
+        run: |
+          bunx playwright install chromium --only-shell & browser=$!
+          HUB_SKIP_BUILD_TYPES=1 bun run build
+          wait "$browser"
+      - run: .github/wait-for-postgres.sh
+      - run: bun run test:e2e:parallel 4 ${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: playwright-results
+          name: playwright-results-${{ matrix.shard }}
           path: test-results/
           retention-days: 7

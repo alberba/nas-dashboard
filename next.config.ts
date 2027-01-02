@@ -3,6 +3,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   /* config options here */
   poweredByHeader: false,
+  // Checks runs `typecheck` on its own; repeating it in every build is time lost.
+  typescript: { ignoreBuildErrors: process.env.HUB_SKIP_BUILD_TYPES === "1" },
   async headers() {
     return [
       {
