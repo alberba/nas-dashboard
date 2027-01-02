@@ -881,7 +881,14 @@ async function dispatchDigestRun(
     {
       chatId: telegram.chatId,
       text: run.payload,
-      buttonUrl: digestAlertsUrl(options.config.betterAuthUrl),
+      keyboard: [
+        [
+          {
+            text: "Abrir en el hub",
+            url: digestAlertsUrl(options.config.betterAuthUrl),
+          },
+        ],
+      ],
       silent: true,
     },
     {

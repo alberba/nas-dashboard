@@ -36,6 +36,7 @@ import {
   type IncidentActionOutcome,
 } from "./incident-actions";
 import { enqueueWhyReply } from "./incident-why";
+import { SEERR_ISSUE_PREFIX } from "./notification-policy";
 import { queueKeyboardEdit, type Transaction } from "./incident-store";
 import {
   answerTelegramCallback,
@@ -236,7 +237,7 @@ async function switchMenu(
     .limit(1)
     .for("update");
   if (!incident || incident.resolvedAt) return "ignored";
-  if (hostActionsFor(incident.key).length === 0) return "ignored";
+  if (incident.key.startsWith(SEERR_ISSUE_PREFIX)) return "ignored";
   const [opening] = await tx
     .select({ view: notificationOutbox.keyboardView })
     .from(notificationOutbox)
@@ -273,9 +274,12 @@ export async function applyTokenAction(
   } as const;
   switch (consumed.action) {
     case "ack":
+      // Its button lives behind «Más…»: once used, the usual keyboard is back.
+      await setKeyboardView(tx, consumed.incidentId, "normal");
       return translate(await applyIncidentAction(tx, { action: "ack", ...target }));
     case "snooze_1h":
     case "snooze_24h":
+      await setKeyboardView(tx, consumed.incidentId, "normal");
       return translate(
         await applyIncidentAction(tx, {
           action: "snooze",

@@ -613,14 +613,15 @@ export async function collectHost(host: HostConfig, now = Date.now()) {
   );
   await collectVolumes(host, metrics, settings.disk, now);
   if (metrics.temperatures.length > 0) {
+    const hottest = metrics.temperatures.reduce((a, b) =>
+      b.value > a.value ? b : a,
+    );
     await condition(
       host,
       "temperature",
-      metrics.temperatures.some(
-        (temperature) => temperature.value >= settings.temperature,
-      ),
+      hottest.value >= settings.temperature,
       `Temperatura elevada en ${host.name}`,
-      `Algún sensor supera ${settings.temperature} °C.`,
+      `${hottest.name} llegó a ${Math.round(hottest.value)} °C. El límite es ${settings.temperature} °C.`,
       now,
       TEMPERATURE_SECONDS,
       "critical",

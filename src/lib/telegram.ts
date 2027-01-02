@@ -67,6 +67,9 @@ export type TelegramActionButton =
   | { text: string; callbackData: string }
   | { text: string; url: string };
 
+/** Formatting of a range of the text, in UTF-16 units like `String.length`. */
+export type TelegramEntity = { type: "bold"; offset: number; length: number };
+
 export type TelegramClientOptions = {
   botToken: string;
   fetchImpl?: TelegramTransport;
@@ -398,30 +401,27 @@ function normalizeOptions(options: TelegramClientOptions) {
   };
 }
 
-function buttons(buttonUrl: string, actionRows?: TelegramActionButton[][]) {
-  const rows: Array<Array<Record<string, unknown>>> = [
-    [{ text: "Abrir en el hub", url: buttonUrl }],
-  ];
-  for (const row of actionRows ?? []) {
-    if (row.length === 0) continue;
-    rows.push(
-      row.map((button) =>
-        "url" in button
-          ? { text: button.text, url: button.url }
-          : { text: button.text, callback_data: button.callbackData },
+function replyMarkup(keyboard: TelegramActionButton[][]) {
+  return {
+    inline_keyboard: keyboard
+      .filter((row) => row.length > 0)
+      .map((row) =>
+        row.map((button) =>
+          "url" in button
+            ? { text: button.text, url: button.url }
+            : { text: button.text, callback_data: button.callbackData },
+        ),
       ),
-    );
-  }
-  return { inline_keyboard: rows };
+  };
 }
 
-/** Sends the plain-text opening with the URL button and any action rows. */
+/** Sends plain text, with its formatting apart, and the keyboard of the notice. */
 export async function sendTelegramMessage(
   input: {
     chatId: string;
     text: string;
-    buttonUrl: string;
-    actionRows?: TelegramActionButton[][];
+    entities?: TelegramEntity[];
+    keyboard: TelegramActionButton[][];
     /** Delivers the message without sound. */
     silent?: boolean;
   },
@@ -435,7 +435,8 @@ export async function sendTelegramMessage(
       text: telegramText(input.text),
       disable_web_page_preview: true,
       ...(input.silent ? { disable_notification: true } : {}),
-      reply_markup: buttons(input.buttonUrl, input.actionRows),
+      ...(input.entities?.length ? { entities: input.entities } : {}),
+      reply_markup: replyMarkup(input.keyboard),
     },
     fallbackChatId: input.chatId,
     ...normalized,
@@ -451,8 +452,8 @@ export async function editTelegramMessage(
     chatId: string;
     messageId: string;
     text: string;
-    buttonUrl: string;
-    actionRows?: TelegramActionButton[][];
+    entities?: TelegramEntity[];
+    keyboard: TelegramActionButton[][];
   },
   options: TelegramClientOptions,
 ): Promise<TelegramEditResult> {
@@ -464,7 +465,8 @@ export async function editTelegramMessage(
       message_id: input.messageId,
       text: telegramText(input.text),
       disable_web_page_preview: true,
-      reply_markup: buttons(input.buttonUrl, input.actionRows),
+      ...(input.entities?.length ? { entities: input.entities } : {}),
+      reply_markup: replyMarkup(input.keyboard),
     },
     fallbackChatId: input.chatId,
     fallbackMessageId: input.messageId,

@@ -498,42 +498,18 @@ describe.skipIf(!baseUrl)("incident why", () => {
     }
   });
 
-  it("offers why in every keyboard state and only why once resolved", async () => {
-    for (const resolved of [false, true])
-      for (const acknowledged of [false, true])
-        for (const snoozed of [false, true]) {
-          const state = { resolved, acknowledged, snoozed };
-          const offered = keyboard.keyboardActions(state);
-          expect(offered).toContain("why");
-          expect(new Set(offered).size).toBe(offered.length);
-        }
-    expect(
-      keyboard.keyboardActions({
-        resolved: true,
-        acknowledged: true,
-        snoozed: true,
-      }),
-    ).toEqual(["why"]);
-    expect(
-      keyboard.keyboardActions({
-        resolved: false,
-        acknowledged: true,
-        snoozed: true,
-      }),
-    ).toContain("why");
-
-    // The explanation keeps its own row and is the only action of a resolved
-    // notice (D-10).
-    const rows = keyboard.renderActionRows({ why: "v1:token" });
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveLength(1);
-    expect(rows[0][0]).toEqual({
-      text: "Por qué me llegó esto",
-      callbackData: "v1:token",
-    });
+  it("offers why behind the menu of every open notice and never once resolved", () => {
+    for (const acknowledged of [false, true])
+      for (const snoozed of [false, true]) {
+        const state = { acknowledged, snoozed, view: "actions" as const };
+        expect(
+          keyboard.keyboardActions({ ...state, resolved: false }),
+        ).toContain("why");
+        expect(keyboard.keyboardActions({ ...state, resolved: true })).toEqual([]);
+      }
   });
 
-  it("renders a single why row on the resolved notice edit", async () => {
+  it("leaves only the link on the resolved notice edit", async () => {
     const fake = createFakeBotApi({ chatId: Number(CHAT_ID) });
     const client = await lockOwner();
     try {
@@ -562,14 +538,9 @@ describe.skipIf(!baseUrl)("incident why", () => {
           Array<{ text?: string; url?: string; callback_data?: string }>
         >;
       };
-      // The URL button keeps its row; the only state control left is why.
-      expect(markup.inline_keyboard).toHaveLength(2);
+      expect(markup.inline_keyboard).toHaveLength(1);
       expect(markup.inline_keyboard[0]).toHaveLength(1);
-      const actionButtons = markup.inline_keyboard.slice(1).flat();
-      expect(actionButtons).toHaveLength(1);
-      expect(typeof actionButtons[0].callback_data).toBe("string");
-      expect(actionButtons[0].callback_data).toMatch(/^v1:[A-Za-z0-9_-]{22}$/);
-      expect(markup.inline_keyboard[1][0]).toBe(actionButtons[0]);
+      expect(typeof markup.inline_keyboard[0][0].url).toBe("string");
       expect(incidentId).toBeGreaterThan(0);
     } finally {
       await safeEnd(client);

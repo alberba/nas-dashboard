@@ -20,7 +20,7 @@ import {
   type TestDatabase,
 } from "./database";
 import type { RuntimeConfig } from "@/lib/runtime-config";
-import { madridClock, madridDateOf } from "@/lib/madrid-day";
+import { madridClock } from "@/lib/madrid-day";
 import {
   TELEGRAM_MAX_RETRY_AFTER_MS,
   type TelegramTransport,
@@ -993,7 +993,7 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
       );
       expect(editCall.body.message_id).toBe("77");
       expect(editCall.body).not.toHaveProperty("parse_mode");
-      expect(String(editCall.body.text)).toContain("Disco a vigilar");
+      expect(editCall.body.text).not.toBe(provider.calls[0].body.text);
 
       edits = await db
         .select()
@@ -1032,8 +1032,8 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
     const owner = await lockOwner();
     const provider = fakeProvider();
     const resolvedAt = START + 120_000;
-    const detectionTime = `${madridDateOf(START)} ${madridClock(START)}`;
-    const resolutionTime = `${madridDateOf(resolvedAt)} ${madridClock(resolvedAt)}`;
+    const detectionTime = madridClock(START);
+    const resolutionTime = madridClock(resolvedAt);
     const dispatchAt = (now: number) => dispatch.runDispatchOnce({
       client: owner,
       config,

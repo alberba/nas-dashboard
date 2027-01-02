@@ -739,19 +739,21 @@ describe.skipIf(!baseUrl)("telegram intents", () => {
   }
 
   describe("actions menu", () => {
-    it("offers the menu on a notice with actions and not on one without", async () => {
+    it("offers the fix on a notice that has one and the menu on every notice", async () => {
       const fake = createFakeBotApi({ chatId: Number(CHAT_ID) });
       const client = await lockOwner();
       await sendNotice(fake, client, "backup-failed");
       const withActions = await actionsOf(sends(fake)[0]);
       expect(withActions.has("menu_open")).toBe(true);
-      expect(withActions.has("act_backup_now")).toBe(false);
+      expect(withActions.has("act_backup_now")).toBe(true);
 
       const plain = createFakeBotApi({ chatId: Number(CHAT_ID) });
       await sendNotice(plain, client, "connection");
       const without = await actionsOf(sends(plain)[0]);
-      expect(without.has("menu_open")).toBe(false);
-      expect(without.has("ack")).toBe(true);
+      expect(without.has("menu_open")).toBe(true);
+      expect([...without.keys()].some((action) => action.startsWith("act_"))).toBe(
+        false,
+      );
     });
 
     it("opens and closes the menu with silent edits of the same message", async () => {
@@ -774,7 +776,9 @@ describe.skipIf(!baseUrl)("telegram intents", () => {
       );
 
       const opened = await actionsOf(await deliverEdit(fake, client, START + 120_000));
-      expect(opened.has("act_backup_now")).toBe(true);
+      expect(opened.has("ack")).toBe(true);
+      expect(opened.has("why")).toBe(true);
+      expect(opened.has("act_backup_now")).toBe(false);
       expect(opened.has("menu_close")).toBe(true);
       expect(opened.has("menu_open")).toBe(false);
 
@@ -782,7 +786,7 @@ describe.skipIf(!baseUrl)("telegram intents", () => {
       expect(await viewOf(incidentId)).toBe("normal");
       const closed = await actionsOf(await deliverEdit(fake, client, START + 140_000));
       expect(closed.has("menu_open")).toBe(true);
-      expect(closed.has("act_backup_now")).toBe(false);
+      expect(closed.has("act_backup_now")).toBe(true);
       expect(closed.has("menu_close")).toBe(false);
 
       // Only edits of the one message: nothing new was sent.
@@ -823,10 +827,10 @@ describe.skipIf(!baseUrl)("telegram intents", () => {
       expect(await keyboardEdits(incidentId)).toHaveLength(queuedBefore.length);
     });
 
-    it("ignores a menu press on a notice that offers no action", async () => {
+    it("ignores a menu press on a person's report", async () => {
       const fake = createFakeBotApi({ chatId: Number(CHAT_ID) });
       const client = await lockOwner();
-      const incidentId = await sendNotice(fake, client, "connection");
+      const incidentId = await sendNotice(fake, client, "issue:seerr:12");
       const forged = await issueToken(incidentId, "menu_open");
 
       await press(fake, client, forged, 342);
@@ -850,22 +854,15 @@ describe.skipIf(!baseUrl)("telegram intents", () => {
       expect(await viewOf(incidentId)).toBe("normal");
     });
 
-    it("never offers update, stop or remove in the menu", async () => {
+    it("never offers update, stop or remove on a notice", async () => {
       const fake = createFakeBotApi({ chatId: Number(CHAT_ID) });
       const client = await lockOwner();
-      const incidentId = await sendNotice(fake, client, "container:plex");
-      await press(
-        fake,
-        client,
-        (await actionsOf(sends(fake)[0])).get("menu_open")!,
-        351,
-      );
-      const opened = await actionsOf(await deliverEdit(fake, client, START + 120_000));
-      expect([...opened.keys()].filter((action) => action.startsWith("act_")).sort()).toEqual([
+      await sendNotice(fake, client, "container:plex");
+      const offered = await actionsOf(sends(fake)[0]);
+      expect([...offered.keys()].filter((action) => action.startsWith("act_")).sort()).toEqual([
         "act_restart",
         "act_start",
       ]);
-      expect(await viewOf(incidentId)).toBe("actions");
     });
   });
 
@@ -1052,7 +1049,7 @@ describe.skipIf(!baseUrl)("telegram intents", () => {
         expect(sends(fake)).toHaveLength(1);
       });
 
-    it("keeps the result and only the explanation once the episode resolves", async () => {
+    it("keeps the result and offers nothing once the episode resolves", async () => {
       const { fake, client, incidentId, closedAt } = await finished("executed");
       await store.recordIncidentObservation({
         hostId: "nas-home",
@@ -1072,7 +1069,7 @@ describe.skipIf(!baseUrl)("telegram intents", () => {
         call = edits(fake).at(-1);
       }
       expect(String(call!.body.text)).toContain(madridClock(closedAt));
-      expect([...(await actionsOf(call!)).keys()]).toEqual(["why"]);
+      expect([...(await actionsOf(call!)).keys()]).toEqual([]);
       expect(incidentId).toBeGreaterThan(0);
     });
   });

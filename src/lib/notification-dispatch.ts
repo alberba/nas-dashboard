@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { and, desc, eq, inArray, isNotNull, isNull, lt } from "drizzle-orm";
 import { incidentHref, routeHref } from "../components/views/routes";
 import type { RuntimeConfig } from "./runtime-config";
-import { madridClock, madridDateOf, shortMadridDate } from "./madrid-day";
+import { madridClock } from "./madrid-day";
 import * as schema from "./schema";
 import {
   incidents,
@@ -25,7 +25,7 @@ import {
 import {
   issueActionTokens,
   keyboardActions,
-  renderActionRows,
+  renderKeyboard,
   type KeyboardView,
 } from "./telegram-keyboard";
 import { activeSnooze, SNOOZE_SUPPRESSION_REASON } from "./incident-snooze";
@@ -42,9 +42,17 @@ import {
   noticeIsSilent,
   notificationPolicy,
   RELAPSE_WINDOW_MS,
+  SEERR_ISSUE_PREFIX,
 } from "./notification-policy";
 import { takeRelapsedNotices } from "./incident-store";
 import { renderWhyText, whyFacts } from "./incident-why";
+import {
+  MAX_COUNTED_EPISODES,
+  noticeText,
+  type NoticeInput,
+  type NoticeText,
+  type Relapse,
+} from "./notice-text";
 import { deliverPush, type PushTransport } from "./push";
 
 /** Session-level PostgreSQL advisory lock already used by the collector. */
@@ -386,11 +394,6 @@ async function loadIncident(
   return row ?? null;
 }
 
-/** Past this many relapses the exact figure says nothing new. */
-const MAX_COUNTED_EPISODES = 100;
-
-type Relapse = { count: number; since: Date };
-
 /**
  * Run of episodes of the same condition that ends in this one without a gap as
  * long as the relapse window. Null for a condition that fails once.
@@ -425,42 +428,14 @@ async function relapseOf(
   return count > 1 ? { count, since } : null;
 }
 
-function relapseLines(
+/** The notice as the chat shows it, whatever its state. */
+function textOf(
+  context: DispatcherContext,
   incident: typeof incidents.$inferSelect,
-  relapse: Relapse | null,
-): string[] {
-  if (!relapse) return [];
-  const times =
-    relapse.count < MAX_COUNTED_EPISODES
-      ? `${relapse.count}.ª vez`
-      : `Más de ${MAX_COUNTED_EPISODES - 1} veces`;
-  const day = madridDateOf(relapse.since);
-  const since =
-    day === madridDateOf(incident.at)
-      ? `las ${madridClock(relapse.since)}`
-      : `el ${shortMadridDate(relapse.since)} a las ${madridClock(relapse.since)}`;
-  return [`${times} desde ${since}`];
-}
-
-function openingText(
-  incident: typeof incidents.$inferSelect,
-  relapse: Relapse | null,
-): string {
-  const lines = [incident.title];
-  if (incident.detail) lines.push(incident.detail);
-  lines.push(...relapseLines(incident, relapse));
-  if (incident.key === "stack-unit-failed")
-    lines.push(...stackIncidentTimes(incident));
-  lines.push(`${incident.hostId} · ${incident.severity}`);
-  return lines.join("\n");
-}
-
-function stackIncidentTimes(incident: typeof incidents.$inferSelect): string[] {
-  const { at, resolvedAt } = incident;
-  const lines = [`Detectado · ${madridDateOf(at)} ${madridClock(at)} (Madrid)`];
-  if (resolvedAt)
-    lines.push(`Resuelto · ${madridDateOf(resolvedAt)} ${madridClock(resolvedAt)} (Madrid)`);
-  return lines;
+  state: Omit<NoticeInput, "incident" | "host">,
+): NoticeText {
+  const host = context.config.hosts.find(({ id }) => id === incident.hostId);
+  return noticeText({ incident, host: host?.name ?? incident.hostId, ...state });
 }
 
 async function suppressJob(
@@ -767,7 +742,7 @@ async function recordTelegramUncertain(
  * render rebuilds it, so no edit can resurrect a control the state no longer
  * allows (D-05, D-06, D-07).
  */
-async function composeActionRows(
+async function composeKeyboard(
   context: DispatcherContext,
   input: {
     incident: typeof incidents.$inferSelect;
@@ -788,10 +763,16 @@ async function composeActionRows(
       offered: hostActionsFor(incident.key),
       view: input.view,
       liveIntent: intent !== null,
+      report: incident.key.startsWith(SEERR_ISSUE_PREFIX),
     }),
     now: context.now,
   });
-  return renderActionRows(issued, {
+  return renderKeyboard(issued, {
+    openUrl: incidentHref(
+      context.config.betterAuthUrl,
+      incident.hostId,
+      incident.id,
+    ),
     confirm: intent
       ? {
           text: `Confirmar en el hub: ${INTENT_VERBS[intent.action as IntentActionId]} ${intent.target}`,
@@ -835,7 +816,7 @@ async function dispatchTelegramOpening(
   const relapse = await relapseOf(db, incident);
   // Tokens are rendered with the notice: a failed send only leaves harmless
   // unused rows, never a button that outlived its message.
-  const actionRows = await composeActionRows(context, {
+  const keyboard = await composeKeyboard(context, {
     incident,
     chatId: telegram.chatId,
     snoozed: false,
@@ -855,14 +836,9 @@ async function dispatchTelegramOpening(
   const result = await sendTelegramMessage(
     {
       chatId: telegram.chatId,
-      text: openingText(incident, relapse),
+      ...textOf(context, incident, { relapse }),
       silent: noticeIsSilent(incident.key, context.now),
-      buttonUrl: incidentHref(
-        context.config.betterAuthUrl,
-        incident.hostId,
-        incident.id,
-      ),
-      actionRows,
+      keyboard,
     },
     {
       botToken: telegram.botToken,
@@ -1232,34 +1208,6 @@ function resultLine(result: IntentResult): string {
     : `Sin confirmar: ${verb} · ${at}`;
 }
 
-function editText(
-  incident: typeof incidents.$inferSelect,
-  snoozed: { until: Date } | null,
-  result: IntentResult | null,
-  relapse: Relapse | null,
-): string {
-  const lines = [incident.title];
-  if (incident.detail) lines.push(incident.detail);
-  lines.push(...relapseLines(incident, relapse));
-  if (incident.key === "stack-unit-failed")
-    lines.push(...stackIncidentTimes(incident));
-  // Only an open, acknowledged episode shows the moment it was read; a
-  // resolved notice carries its closure state instead.
-  if (!incident.resolvedAt && incident.acknowledgedAt)
-    lines.push(`Reconocida ${madridClock(incident.acknowledgedAt)}`);
-  // A live silence keeps interrupting nothing, so the notice says until when.
-  if (!incident.resolvedAt && snoozed)
-    lines.push(`Silenciada hasta ${madridClock(snoozed.until)}`);
-  // Acting never acknowledges: the outcome is a line, not a state change.
-  if (result) lines.push(resultLine(result));
-  lines.push(
-    `${incident.hostId} · ${incident.severity}${
-      incident.resolvedAt ? " · resuelta" : ""
-    }`,
-  );
-  return lines.join("\n");
-}
-
 /**
  * Edits the confirmed original message. Pending changes for the same episode
  * coalesce on the highest seq so a stale revision never overwrites a newer
@@ -1331,7 +1279,7 @@ async function dispatchEdit(
   );
   const outcome = await latestIntentResult(workerDb(context.client), incident.id);
   const relapse = await relapseOf(db, incident);
-  const actionRows = await composeActionRows(context, {
+  const keyboard = await composeKeyboard(context, {
     incident,
     chatId: original.chatId,
     snoozed: snoozed !== null,
@@ -1355,13 +1303,12 @@ async function dispatchEdit(
     {
       chatId: original.chatId,
       messageId: original.messageId,
-      text: editText(incident, snoozed, outcome, relapse),
-      buttonUrl: incidentHref(
-        context.config.betterAuthUrl,
-        incident.hostId,
-        incident.id,
-      ),
-      actionRows,
+      ...textOf(context, incident, {
+        relapse,
+        snoozedUntil: snoozed?.until,
+        outcome: outcome && resultLine(outcome),
+      }),
+      keyboard,
     },
     {
       botToken: telegram.botToken,

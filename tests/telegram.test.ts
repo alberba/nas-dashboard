@@ -283,7 +283,7 @@ describe("telegram client", () => {
       {
         chatId: CHAT_ID,
         text: "Incidencia de prueba",
-        buttonUrl: incidentHref(BASE_URL, "nas-home", 12),
+        keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 12) }]],
       },
       { botToken: BOT_TOKEN, fetchImpl: provider.transport },
     );
@@ -321,7 +321,7 @@ describe("telegram client", () => {
       {
         chatId: CHAT_ID,
         text: "x".repeat(TELEGRAM_TEXT_LIMIT + 50),
-        buttonUrl: incidentHref(BASE_URL, "nas-home", 1),
+        keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 1) }]],
       },
       { botToken: BOT_TOKEN, fetchImpl: provider.transport },
     );
@@ -345,7 +345,7 @@ describe("telegram client", () => {
       ),
     );
     const result = await sendTelegramMessage(
-      { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+      { chatId: CHAT_ID, text: "aviso", keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 1) }]] },
       { botToken: BOT_TOKEN, fetchImpl: provider.transport },
     );
     expect(result).toMatchObject({
@@ -359,7 +359,7 @@ describe("telegram client", () => {
   it("classifies 429 without a usable wait as a retry with no deadline", async () => {
     const provider = fakeFetch(() => json({ ok: false }, 429));
     const result = await sendTelegramMessage(
-      { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+      { chatId: CHAT_ID, text: "aviso", keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 1) }]] },
       { botToken: BOT_TOKEN, fetchImpl: provider.transport },
     );
     expect(result).toMatchObject({ state: "retry", retryAfterMs: null });
@@ -374,7 +374,7 @@ describe("telegram client", () => {
         ),
       );
       const result = await sendTelegramMessage(
-        { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+        { chatId: CHAT_ID, text: "aviso", keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 1) }]] },
         { botToken: BOT_TOKEN, fetchImpl: provider.transport },
       );
       expect(result).toMatchObject({
@@ -389,7 +389,7 @@ describe("telegram client", () => {
     for (const status of [400, 403, 404]) {
       const provider = fakeFetch(() => json({ ok: false }, status));
       const result = await sendTelegramMessage(
-        { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+        { chatId: CHAT_ID, text: "aviso", keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 1) }]] },
         { botToken: BOT_TOKEN, fetchImpl: provider.transport },
       );
       expect(result).toMatchObject({ state: "rejected", status });
@@ -400,7 +400,7 @@ describe("telegram client", () => {
     const server = fakeFetch(() => json({ ok: false }, 500));
     expect(
       await sendTelegramMessage(
-        { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+        { chatId: CHAT_ID, text: "aviso", keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 1) }]] },
         { botToken: BOT_TOKEN, fetchImpl: server.transport },
       ),
     ).toMatchObject({ state: "uncertain", reason: "telegram_server_error" });
@@ -408,7 +408,7 @@ describe("telegram client", () => {
     const broken = fakeFetch(() => new Response("{", { status: 200 }));
     expect(
       await sendTelegramMessage(
-        { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+        { chatId: CHAT_ID, text: "aviso", keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 1) }]] },
         { botToken: BOT_TOKEN, fetchImpl: broken.transport },
       ),
     ).toMatchObject({ state: "uncertain", reason: "invalid_response" });
@@ -416,7 +416,7 @@ describe("telegram client", () => {
     const noId = fakeFetch(() => json({ ok: true, result: {} }));
     expect(
       await sendTelegramMessage(
-        { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+        { chatId: CHAT_ID, text: "aviso", keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 1) }]] },
         { botToken: BOT_TOKEN, fetchImpl: noId.transport },
       ),
     ).toMatchObject({ state: "uncertain", reason: "missing_message_id" });
@@ -427,7 +427,7 @@ describe("telegram client", () => {
       throw new Error("network down");
     };
     const result = await sendTelegramMessage(
-      { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+      { chatId: CHAT_ID, text: "aviso", keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 1) }]] },
       { botToken: BOT_TOKEN, fetchImpl: failed },
     );
     expect(result).toMatchObject({ state: "uncertain", reason: "network" });
@@ -438,7 +438,7 @@ describe("telegram client", () => {
       Object.assign(new Error(code), syscall ? { code, syscall } : { code });
     const sendFailingWith = (cause: unknown) =>
       sendTelegramMessage(
-        { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+        { chatId: CHAT_ID, text: "aviso", keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 1) }]] },
         {
           botToken: BOT_TOKEN,
           fetchImpl: async () => {
@@ -506,7 +506,7 @@ describe("telegram client", () => {
         const { port } = server.address() as AddressInfo;
         await new Promise((resolve) => server.close(resolve));
         const result = await sendTelegramMessage(
-          { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+          { chatId: CHAT_ID, text: "aviso", keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 1) }]] },
           {
             botToken: BOT_TOKEN,
             fetchImpl: (_url, init) => fetch(`http://${host}:${port}/`, init),
@@ -528,7 +528,7 @@ describe("telegram client", () => {
       const { port } = server.address() as AddressInfo;
       try {
         return await sendTelegramMessage(
-          { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+          { chatId: CHAT_ID, text: "aviso", keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 1) }]] },
           {
             botToken: BOT_TOKEN,
             fetchImpl: (_url, init) => fetch(`${protocol}://127.0.0.1:${port}/`, init),
@@ -567,7 +567,7 @@ describe("telegram client", () => {
     it("reports as unsent a request cancelled before it starts", async () => {
       const provider = fakeFetch(() => json({ ok: true, result: { message_id: 1 } }));
       const result = await sendTelegramMessage(
-        { chatId: CHAT_ID, text: "aviso", buttonUrl: incidentHref(BASE_URL, "nas-home", 1) },
+        { chatId: CHAT_ID, text: "aviso", keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 1) }]] },
         { botToken: BOT_TOKEN, fetchImpl: provider.transport, signal: AbortSignal.abort() },
       );
       expect(result).toMatchObject({ state: "unsent", reason: "aborted" });
@@ -584,7 +584,7 @@ describe("telegram client", () => {
         chatId: CHAT_ID,
         messageId: "77",
         text: "Severidad actualizada",
-        buttonUrl: incidentHref(BASE_URL, "nas-home", 12),
+        keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 12) }]],
       },
       { botToken: BOT_TOKEN, fetchImpl: applied.transport },
     );
@@ -615,7 +615,7 @@ describe("telegram client", () => {
         chatId: CHAT_ID,
         messageId: "77",
         text: "Cierre",
-        buttonUrl: incidentHref(BASE_URL, "nas-home", 12),
+        keyboard: [[{ text: "Abrir", url: incidentHref(BASE_URL, "nas-home", 12) }]],
       },
       { botToken: BOT_TOKEN, fetchImpl: provider.transport },
     );

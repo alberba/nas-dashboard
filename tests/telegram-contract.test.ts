@@ -102,12 +102,6 @@ function realUpdate(options: UpdateOptions = {}) {
   };
 }
 
-type Keyboard = {
-  inline_keyboard: Array<
-    Array<{ text?: string; url?: string; callback_data?: string }>
-  >;
-};
-
 describe.skipIf(!baseUrl)("telegram update contract", () => {
   let context: TestDatabase;
   let db: typeof import("@/lib/db").db;
@@ -201,11 +195,11 @@ describe.skipIf(!baseUrl)("telegram update contract", () => {
     return opened.incidentId!;
   }
 
-  /** Sends the real opening and returns the rendered `ack` token. */
+  /** Sends the real opening and returns its episode. */
   async function sendOpening(
     fake: ReturnType<typeof createFakeBotApi>,
     client: Client,
-  ): Promise<{ incidentId: number; token: string }> {
+  ): Promise<{ incidentId: number }> {
     const incidentId = await openCritical();
     const sent = await dispatch.runDispatchOnce({
       client,
@@ -214,12 +208,7 @@ describe.skipIf(!baseUrl)("telegram update contract", () => {
       fetchImpl: fake.transport,
     });
     expect(sent.action).toBe("sent");
-    const [call] = fake.calls.filter((entry) => entry.method === "sendMessage");
-    const keyboard = call.body.reply_markup as Keyboard;
-    return {
-      incidentId,
-      token: keyboard.inline_keyboard[1][0].callback_data!,
-    };
+    return { incidentId };
   }
 
   it("classifies every real-shaped fixture without throwing", () => {

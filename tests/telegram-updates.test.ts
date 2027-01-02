@@ -140,7 +140,7 @@ describe.skipIf(!baseUrl)("telegram updates", () => {
     return opened.incidentId!;
   }
 
-  /** Sends the real opening and returns the rendered `ack` token. */
+  /** Sends the real opening and returns an `ack` token for it. */
   async function sendOpening(
     fake: ReturnType<typeof createFakeBotApi>,
     client: Client,
@@ -153,11 +153,15 @@ describe.skipIf(!baseUrl)("telegram updates", () => {
       fetchImpl: fake.transport,
     });
     expect(sent.action).toBe("sent");
-    const keyboards = fake.calls.filter((call) => call.method === "sendMessage");
-    const keyboard = keyboards[0].body.reply_markup as Keyboard;
-    const token = keyboard.inline_keyboard[1]?.[0]?.callback_data;
-    expect(typeof token).toBe("string");
-    return { incidentId, token: token! };
+    // «Visto» waits behind «Más…», so the press uses a token of its own.
+    const { issueActionTokens } = await import("@/lib/telegram-keyboard");
+    const issued = await issueActionTokens(db, {
+      incidentId,
+      chatId: CHAT_ID,
+      actions: ["ack"],
+      now: START + 1_000,
+    });
+    return { incidentId, token: issued.ack! };
   }
 
   it("acknowledges a real notice once and edits the same message", async () => {
@@ -167,11 +171,10 @@ describe.skipIf(!baseUrl)("telegram updates", () => {
       const { incidentId, token } = await sendOpening(fake, client);
 
       const markup = fake.calls[0].body.reply_markup as Keyboard;
-      expect(markup.inline_keyboard[0]).toHaveLength(1);
+      // One row: the link, the long silence and the way into «Más…».
+      expect(markup.inline_keyboard).toHaveLength(1);
+      expect(markup.inline_keyboard[0]).toHaveLength(3);
       expect(typeof markup.inline_keyboard[0][0].url).toBe("string");
-      // Acknowledging keeps its own row; the two silence controls share the next.
-      expect(markup.inline_keyboard[1]).toHaveLength(1);
-      expect(markup.inline_keyboard[2]).toHaveLength(2);
       expect(token).toMatch(/^v1:[A-Za-z0-9_-]{22}$/);
       expect(Buffer.byteLength(token, "utf8")).toBe(25);
 
@@ -244,8 +247,7 @@ describe.skipIf(!baseUrl)("telegram updates", () => {
       expect(answers).toHaveLength(1);
       expect(answers[0].body.callback_query_id).toBe("cb-101");
 
-      // The silent edit drops the Reconocer button: it cannot be undone, and the
-      // two silence controls remain.
+      // The silent edit issues new buttons for the same message.
       const edited = await dispatch.runDispatchOnce({
         client,
         config,
@@ -254,8 +256,7 @@ describe.skipIf(!baseUrl)("telegram updates", () => {
       });
       expect(edited.action).toBe("edited");
       const editTokens = fake.lastKeyboard();
-      // The two silence controls plus the explanation that every state keeps.
-      expect(editTokens).toHaveLength(3);
+      expect(editTokens).toHaveLength(2);
       expect(editTokens).not.toContain(token);
       for (const value of editTokens)
         expect(value).toMatch(/^v1:[A-Za-z0-9_-]{22}$/);
@@ -265,11 +266,7 @@ describe.skipIf(!baseUrl)("telegram updates", () => {
       expect(editCalls).toHaveLength(1);
       expect(editCalls[0].body.message_id).toBe("501");
       const editMarkup = editCalls[0].body.reply_markup as Keyboard;
-      // The URL button keeps its row; the silence controls take the next one
-      // and the explanation its own row.
-      expect(editMarkup.inline_keyboard).toHaveLength(3);
-      expect(editMarkup.inline_keyboard[1]).toHaveLength(2);
-      expect(editMarkup.inline_keyboard[2]).toHaveLength(1);
+      expect(editMarkup.inline_keyboard).toHaveLength(1);
       expect(editMarkup.inline_keyboard[0][0].url).toBe(
         `https://hub.example.com/?view=alerts&host=nas-home&incident=${incidentId}`,
       );
@@ -505,7 +502,11 @@ describe.skipIf(!baseUrl)("telegram updates", () => {
       const editCall = fake.calls
         .filter((call) => call.method === "editMessageText")
         .at(-1)!;
-      expect(String(editCall.body.text)).not.toMatch(/\b\d{2}:\d{2}\b/);
+      // Only the start and the end of the episode: no third clock.
+      expect(String(editCall.body.text).match(/\b\d{2}:\d{2}\b/g)).toEqual([
+        madridClockOf(incident.at),
+        madridClockOf(incident.resolvedAt!),
+      ]);
     } finally {
       await safeEnd(client);
     }

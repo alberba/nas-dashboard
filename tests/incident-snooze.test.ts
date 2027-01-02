@@ -522,12 +522,16 @@ describe.skipIf(!baseUrl)("incident snooze", () => {
   });
 
   it("offers silence controls only while they make sense", () => {
-    // The "why" explanation accompanies every state since 05-03; this matrix
-    // only owns the state controls.
+    // Both keyboards of the notice, without the explanation and the menu.
+    const controls = ["ack", "snooze_1h", "snooze_24h", "unsnooze"];
     const stateActions = (
       state: Parameters<typeof keyboard.keyboardActions>[0],
-    ): string[] => keyboard.keyboardActions(state).filter((a) => a !== "why");
-
+    ): string[] => {
+      const offered = (["normal", "actions"] as const).flatMap((view) =>
+        keyboard.keyboardActions({ ...state, view }),
+      );
+      return controls.filter((action) => offered.some((item) => item === action));
+    };
     expect(
       stateActions({
         resolved: false,
