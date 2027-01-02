@@ -41,6 +41,7 @@ const conditions: Record<string, Target> = {
     place: { tab: "deployments" },
   },
   "backup-failed": { icon: "backup", view: "maintenance" },
+  "backup-late": { icon: "backup", view: "maintenance" },
   "reboot-pending": { icon: "restart", view: "maintenance" },
   "stack-unit-failed": { icon: "other", view: "maintenance" },
   "helper-cleanup": { icon: "other", view: "maintenance" },

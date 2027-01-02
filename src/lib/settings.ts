@@ -11,6 +11,7 @@ export const defaults: Settings = {
   temperature: 85,
   sustainedSeconds: 300,
   expectedContainers: [],
+  importantContainers: [],
   initialized: false,
 };
 
@@ -29,6 +30,9 @@ export function normalizeSettings(value: Partial<Settings> | null | undefined) {
     ...(value ?? {}),
     expectedContainers: Array.isArray(value?.expectedContainers)
       ? [...value.expectedContainers]
+      : [],
+    importantContainers: Array.isArray(value?.importantContainers)
+      ? [...value.importantContainers]
       : [],
   } satisfies Settings;
 }

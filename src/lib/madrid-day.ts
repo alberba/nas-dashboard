@@ -95,6 +95,12 @@ export function madridClock(at: number | Date = Date.now()): string {
   return `${parts.get("hour")}:${parts.get("minute")}`;
 }
 
+/** Day and month of an instant in Europe/Madrid, as `13/11`. */
+export function shortMadridDate(at: number | Date): string {
+  const [, month, day] = madridDateOf(at).split("-").map(Number);
+  return `${day}/${month}`;
+}
+
 /** Civil date and wall clock of an instant in Europe/Madrid. */
 function wallParts(instant: Date): {
   date: string;

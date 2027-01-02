@@ -368,4 +368,26 @@ describe.skipIf(!baseUrl)("multi-host API", () => {
     expect(appsOverview.settings.cpu).toBe(75);
     expect(nasOverview.settings.cpu).toBe(90);
   });
+
+  it("saves the important services of one host apart from its thresholds", async () => {
+    const important = ["web", "stopped-from-the-hub"];
+    const before = await (await api("GET", "/api/settings?host=apps")).json();
+    const save = await api("POST", "/api/settings?host=apps", {
+      importantContainers: important,
+    });
+    expect(save.status).toBe(200);
+    const after = await (await api("GET", "/api/settings?host=apps")).json();
+    expect(after.settings).toEqual({
+      ...before.settings,
+      importantContainers: important,
+    });
+    const other = await (await api("GET", "/api/settings?host=nas-home")).json();
+    expect(other.settings.importantContainers).toEqual([]);
+
+    const mixed = await api("POST", "/api/settings?host=apps", {
+      importantContainers: important,
+      watch: {},
+    });
+    expect(mixed.status).toBe(400);
+  });
 });

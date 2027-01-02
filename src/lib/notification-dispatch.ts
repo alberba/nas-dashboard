@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { and, desc, eq, inArray, isNotNull, isNull, lt } from "drizzle-orm";
 import { incidentHref, routeHref } from "../components/views/routes";
 import type { RuntimeConfig } from "./runtime-config";
-import { madridClock, madridDateOf } from "./madrid-day";
+import { madridClock, madridDateOf, shortMadridDate } from "./madrid-day";
 import * as schema from "./schema";
 import {
   incidents,
@@ -438,7 +438,7 @@ function relapseLines(
   const since =
     day === madridDateOf(incident.at)
       ? `las ${madridClock(relapse.since)}`
-      : `el ${Number(day.slice(8))}/${Number(day.slice(5, 7))} a las ${madridClock(relapse.since)}`;
+      : `el ${shortMadridDate(relapse.since)} a las ${madridClock(relapse.since)}`;
   return [`${times} desde ${since}`];
 }
 

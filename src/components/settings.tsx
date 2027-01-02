@@ -8,7 +8,8 @@ import {
 } from "@/lib/api-response";
 import { authClient } from "@/lib/auth-client";
 import { shortDate } from "@/lib/format";
-import type { Settings as SettingsType } from "@/lib/types";
+import type { HostInfo, Settings as SettingsType } from "@/lib/types";
+import { ImportantServices } from "./important-services";
 import { useSensitiveAction } from "./sensitive-action/sensitive-action";
 import { Panel } from "./ui";
 import styles from "./settings.module.css";
@@ -54,9 +55,11 @@ function passkeyResponse(
 }
 export function Settings({
   value,
+  hosts,
   refresh,
 }: {
   value: SettingsType;
+  hosts: HostInfo[];
   refresh: () => void;
 }) {
   const [keys, setKeys] = useState<PasskeyItem[] | null>([]);
@@ -271,6 +274,7 @@ export function Settings({
             ))}
           </Panel>
         </form>
+        <ImportantServices hosts={hosts} />
         <div
           className={styles.column}
           data-passkeys={loadingKeys ? "loading" : keys ? keys.length : "error"}

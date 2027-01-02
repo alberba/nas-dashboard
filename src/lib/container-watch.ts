@@ -340,6 +340,9 @@ export async function reconcileContainers(input: {
       delete watch.identities[transfer.from];
       watch.identities[transfer.to] = identityOf(transfer.container);
       changed = true;
+      current.importantContainers = current.importantContainers?.map((name) =>
+        name === transfer.from ? transfer.to : name,
+      );
       await transferContainerWatchIn(tx, {
         hostId: input.host.id,
         fromName: transfer.from,

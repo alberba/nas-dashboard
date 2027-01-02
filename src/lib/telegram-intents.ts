@@ -65,13 +65,13 @@ const CONTAINER_PREFIX = "container:";
 
 /**
  * What a notice offers, by its durable key (D-01 to D-03): a container may be
- * started or restarted, and three maintenance conditions offer their own fix.
+ * started or restarted, and the maintenance conditions offer their own fix.
  * Everything else, the outage included, offers nothing.
  */
 export function hostActionsFor(key: string): IntentActionId[] {
   if (key.startsWith(CONTAINER_PREFIX) && key.length > CONTAINER_PREFIX.length)
     return ["start", "restart"];
-  if (key === "backup-failed") return ["backup-now"];
+  if (key === "backup-failed" || key === "backup-late") return ["backup-now"];
   if (key === "deploy-failed") return ["deploy-now"];
   if (key === "reboot-pending") return ["reboot"];
   return [];

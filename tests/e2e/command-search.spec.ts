@@ -222,6 +222,42 @@ test("settings tell unread passkeys from none and can retry", async ({
   await expect(panel).toHaveAttribute("data-passkeys", "1");
 });
 
+test("settings mark the services that interrupt, host by host", async ({
+  page,
+}) => {
+  const saved: unknown[] = [];
+  let refuse = false;
+  await page.route("**/api/settings?host=*", (r) => {
+    const host = new URL(r.request().url()).searchParams.get("host");
+    const body = r.request().postDataJSON();
+    if (body && refuse)
+      return r.fulfill({ status: 503, json: { error: "offline" } });
+    if (body) saved.push({ host, ...body });
+    return r.fulfill({
+      json: {
+        settings: {
+          expectedContainers: ["web", "proxy"],
+          importantContainers: body?.importantContainers ?? [],
+        },
+      },
+    });
+  });
+  await open(page, "/?view=settings", nas);
+  const services = page.locator(`[data-important-host="${apps.id}"]`);
+  await services.locator("summary").click();
+  const web = services.getByRole("checkbox", { name: "web" });
+  await expect(web).not.toBeChecked();
+  await web.click();
+  await expect(web).toBeChecked();
+  expect(saved).toEqual([{ host: apps.id, importantContainers: ["web"] }]);
+
+  // A refused change leaves the box as it is stored.
+  refuse = true;
+  await web.click();
+  await expect(services.getByRole("alert")).toBeVisible();
+  await expect(web).toBeChecked();
+});
+
 test("a new passkey is named after the day in Madrid", async ({ page }) => {
   // Already the next day in Madrid.
   await page.clock.setFixedTime("2026-07-05T22:05:03Z");
