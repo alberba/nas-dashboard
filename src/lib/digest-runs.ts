@@ -13,7 +13,11 @@ import {
   madridTarget,
   shiftCivilDate,
 } from "./madrid-day";
-import { buildDigestSnapshot, digestAlertsUrl } from "./digest-content";
+import {
+  buildDigestSnapshot,
+  digestAlertsUrl,
+  digestEntities,
+} from "./digest-content";
 import {
   beginTelegramCooldown,
   CollectionLockLost,
@@ -358,20 +362,15 @@ export async function prepareDigestRuns(
     });
 
   if (live.length > 0) {
-    const alertsUrl = digestAlertsUrl(options.config.betterAuthUrl);
-    const hostIds = options.config.hosts.map((host) => host.id);
-    const hostNames = Object.fromEntries(
-      options.config.hosts.map((host) => [host.id, host.name]),
-    );
     let changed = false;
     await options.client.query("BEGIN");
     try {
       for (const candidate of live) {
-        // The period starts where the last delivered (or empty) digest ended,
-        // so a day that was lost leaves its alerts to the next one. A stored
+        // The period only dates the run: the message lists what is open, old or
+        // new. It starts where the last delivered (or empty) digest ended, so a
+        // day that was lost belongs to the next one. A stored
         // target also keeps the cuts contiguous across a schedule change. An
-        // `uncertain` digest does not count: repeating it is harmless, losing
-        // its alerts is not.
+        // `uncertain` digest does not count as delivered.
         const previous = await options.client.query<{ start: Date | null }>(
           `SELECT COALESCE(
                     max("targetAt") FILTER (WHERE status IN ('sent', 'empty')),
@@ -404,10 +403,8 @@ export async function prepareDigestRuns(
       const { rows } = await options.client.query<{
         id: number;
         date: string;
-        targetAt: Date;
-        periodStartAt: Date;
       }>(
-        `SELECT id, "date", "targetAt", "periodStartAt"
+        `SELECT id, "date"
            FROM digest_runs
           WHERE "date" = ANY($1) AND status = 'prepared' AND payload IS NULL
           ORDER BY "targetAt" ASC, id ASC`,
@@ -434,13 +431,8 @@ export async function prepareDigestRuns(
         }
         const snapshot = await buildDigestSnapshot({
           client: options.client,
-          hostIds,
-          hostNames,
-          date: row.date,
-          periodStart: row.periodStartAt,
-          periodEnd: row.targetAt,
+          hosts: options.config.hosts,
           snapshotAt: at,
-          alertsUrl,
         });
         if (!snapshot) {
           await options.client.query(
@@ -881,10 +873,11 @@ async function dispatchDigestRun(
     {
       chatId: telegram.chatId,
       text: run.payload,
+      entities: digestEntities(run.payload),
       keyboard: [
         [
           {
-            text: "Abrir en el hub",
+            text: "Abrir avisos",
             url: digestAlertsUrl(options.config.betterAuthUrl),
           },
         ],

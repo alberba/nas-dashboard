@@ -93,7 +93,7 @@ const digestStates: Record<PublicDigestStatus, { label: string; tone: Tone }> = 
  */
 const digestReasons: Record<PublicDigestReason, string> = {
   telegram_disabled: "Telegram está desactivado",
-  digest_empty: "El periodo no tenía nada que contar",
+  digest_empty: "No había nada pendiente",
   window_closed: "La ventana de recuperación terminó",
   digest_missed: "No hubo ejecución dentro de la ventana",
   retry_budget_exhausted: "Se agotaron los reintentos permitidos",

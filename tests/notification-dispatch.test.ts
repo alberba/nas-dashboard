@@ -1760,30 +1760,19 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
     return row.id;
   }
 
-  function digestSnapshotInput(overrides: {
-    date?: string;
-    periodStart?: number;
-    periodEnd?: number;
-    snapshotAt?: number;
-    alertsUrl?: string;
-  } = {}) {
+  function digestSnapshotInput() {
     return {
-      hostIds: ["nas-home"],
-      hostNames: { "nas-home": "NAS-HOME" },
-      date: overrides.date ?? DIGEST_DAY,
-      periodStart: new Date(overrides.periodStart ?? DIGEST_PERIOD_START),
-      periodEnd: new Date(overrides.periodEnd ?? DIGEST_TARGET),
-      snapshotAt: new Date(overrides.snapshotAt ?? DIGEST_TARGET + 60_000),
-      alertsUrl:
-        overrides.alertsUrl ?? content.digestAlertsUrl(BETTER_AUTH_URL),
+      hosts: [{ id: "nas-home", name: "NAS-HOME" }],
+      snapshotAt: new Date(DIGEST_TARGET + 60_000),
     };
   }
 
+  /** The lines of the message that are an episode. */
   function bulletLines(text: string): string[] {
-    return text.split("\n").filter((line) => line.startsWith("· "));
+    return text.split("\n").filter((line) => /^(🟡|🔴) /u.test(line));
   }
 
-  it("builds the daily cohorts and counters from the durable disposition", async () => {
+  it("lists what is open from the durable disposition, old and new", async () => {
     const ids = {
       old: await digestEpisode({
         key: "disk",
@@ -1910,30 +1899,25 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
     }
     expect(snapshot).not.toBeNull();
     const built = snapshot!;
-    expect(built.counts).toEqual({
-      openNow: 7,
-      newInPeriod: 7,
-      newOpen: 5,
-      newClosed: 2,
-      critical: 2,
-      resolved: 2,
-    });
+    expect(built.openNow).toBe(7);
     expect(built.listed).toEqual([
+      ids.oldSecond,
+      ids.old,
       ids.start,
       ids.helper,
       ids.escalated,
       ids.recovered,
       ids.end,
     ]);
-    expect(built.entries).toBe(7);
     expect(built.omitted).toBe(0);
     expect(built.text.length).toBeLessThanOrEqual(4096);
-    expect(built.text.endsWith(digestSnapshotInput().alertsUrl)).toBe(true);
 
     const bullets = bulletLines(built.text);
-    expect(bullets).toHaveLength(6);
+    expect(bullets).toHaveLength(7);
     expect(built.text).toContain("NAS-HOME");
     for (const title of [
+      "Antigua todavía abierta",
+      "Segunda antigua abierta",
       "Frontera inicial",
       "Ayudante pendiente",
       "Escalada y vuelta",
@@ -1941,7 +1925,6 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
       "Abierta tras el corte",
     ])
       expect(bullets.some((line) => line.includes(title))).toBe(true);
-    expect(bullets.some((line) => line.includes("2 anteriores"))).toBe(true);
     // Only the agents' own fields leave the database.
     expect(built.text).not.toContain("Detalle interno");
     for (const hidden of [
@@ -1949,7 +1932,6 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
       "Silenciosa",
       "Individual cerrada",
       "Crítica por escalada posterior",
-      "Antigua todavía abierta",
       "Histórica duplicada",
     ])
       expect(built.text).not.toContain(hidden);
@@ -1975,7 +1957,7 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
     }
   });
 
-  it("sends a footer-only digest when there is activity but no eligible row", async () => {
+  it("sends nothing when what happened is already closed or was notified", async () => {
     await digestEpisode({
       key: "cpu",
       at: DIGEST_PERIOD_START + HOUR,
@@ -1990,47 +1972,48 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
       title: "Crítica inmediata",
     });
 
-    const client = await connect();
-    let snapshot: Awaited<ReturnType<typeof content.buildDigestSnapshot>>;
-    try {
-      snapshot = await content.buildDigestSnapshot({
-        client,
-        ...digestSnapshotInput(),
-      });
-    } finally {
-      await safeEnd(client);
-    }
-    expect(snapshot).not.toBeNull();
-    const built = snapshot!;
-    expect(built.counts).toEqual({
-      openNow: 0,
-      newInPeriod: 2,
-      newOpen: 1,
-      newClosed: 1,
-      critical: 1,
-      resolved: 1,
-    });
-    expect(built.entries).toBe(0);
-    expect(built.omitted).toBe(0);
-    expect(bulletLines(built.text)).toHaveLength(0);
-    expect(built.text).toContain(content.digestCountersLine(built.counts));
-    expect(built.text.endsWith(digestSnapshotInput().alertsUrl)).toBe(true);
-
     const owner = await lockOwner();
     const provider = fakeProvider();
     try {
-      const delivered = await digest.runDigestOnce({
+      await digest.runDigestOnce({
         client: owner,
         config: digestConfig(),
         now: () => DIGEST_TARGET + 60_000,
         fetchImpl: provider.transport,
       });
-      expect(delivered).toMatchObject({ action: "sent", date: DIGEST_DAY });
-      expect(provider.calls).toHaveLength(1);
-      expect(provider.calls[0].body.text).toBe(built.text);
-      expect((await digestRun()).payload).toBe(built.text);
+      expect(provider.calls).toHaveLength(0);
+      expect(await digestRun()).toMatchObject({ status: "empty", payload: null });
     } finally {
       await safeEnd(owner);
+    }
+  });
+
+  it("reads the share of a volume only from a fresh sample", async () => {
+    await digestEpisode({
+      key: "disk:media",
+      at: DIGEST_TARGET - HOUR,
+      title: "Volumen",
+    });
+    const client = await connect();
+    const text = async () =>
+      (await content.buildDigestSnapshot({ client, ...digestSnapshotInput() }))!
+        .text;
+    const sample = (used: number, at: number) =>
+      db.insert(tables.samples).values({
+        hostId: "nas-home",
+        at: new Date(at),
+        data: {
+          disks: [{ name: "Media", root: "media", used, total: 100 }],
+        } as unknown as typeof tables.samples.$inferInsert.data,
+      });
+    try {
+      await sample(81, DIGEST_TARGET - 2 * HOUR);
+      expect(await text()).not.toContain("81 %");
+      await sample(92, DIGEST_TARGET - 60_000);
+      expect(await text()).toContain("92 %");
+    } finally {
+      await db.delete(tables.samples);
+      await safeEnd(client);
     }
   });
 
@@ -2149,15 +2132,11 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
     }
     expect(snapshot).not.toBeNull();
     const built = snapshot!;
-    expect(built.counts.openNow).toBe(total);
-    expect(built.entries).toBe(content.DIGEST_DETAIL_LIMIT);
+    expect(built.openNow).toBe(total);
+    expect(built.listed).toHaveLength(content.DIGEST_DETAIL_LIMIT);
     expect(built.omitted).toBe(5);
     expect(bulletLines(built.text)).toHaveLength(content.DIGEST_DETAIL_LIMIT);
     expect(built.text).toContain("+5 más");
-    expect(built.text.endsWith(content.digestAlertsUrl(BETTER_AUTH_URL))).toBe(
-      true,
-    );
-    expect(built.entries + built.omitted).toBe(total);
   });
 
   it("delivers a bounded digest with exact omissions when the details exceed the text", async () => {
@@ -2182,16 +2161,14 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
     }
     expect(snapshot).not.toBeNull();
     const built = snapshot!;
-    const alertsUrl = content.digestAlertsUrl(BETTER_AUTH_URL);
-    expect(built.counts.openNow).toBe(total);
+    expect(built.openNow).toBe(total);
     expect(built.text.length).toBeLessThanOrEqual(4096);
-    expect(built.text.endsWith(alertsUrl)).toBe(true);
     expect(built.omitted).toBeGreaterThanOrEqual(
       total - content.DIGEST_DETAIL_LIMIT,
     );
-    expect(built.entries + built.omitted).toBe(total);
+    expect(built.listed.length + built.omitted).toBe(total);
     expect(built.text).toContain(`+${built.omitted} más`);
-    expect(bulletLines(built.text)).toHaveLength(built.entries);
+    expect(bulletLines(built.text)).toHaveLength(built.listed.length);
 
     const owner = await lockOwner();
     const provider = fakeProvider();
@@ -2207,7 +2184,6 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
       const wire = String(provider.calls[0].body.text);
       expect(wire.length).toBeLessThanOrEqual(4096);
       expect(wire).toBe(built.text);
-      expect(wire.endsWith(alertsUrl)).toBe(true);
       expect(wire).toContain(`+${built.omitted} más`);
     } finally {
       await safeEnd(owner);
@@ -2237,7 +2213,6 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
       });
       const frozen = (await digestRun()).payload!;
       const alertsUrl = content.digestAlertsUrl(BETTER_AUTH_URL);
-      expect(frozen.endsWith(alertsUrl)).toBe(true);
 
       // The hub moves between attempts: the listed episode is resolved and a
       // new one opens. An authorized repetition must still send the old bytes.
@@ -2300,10 +2275,16 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
       expect(run.targetAt.getTime()).toBe(DIGEST_TARGET);
       expect(run.dueAt.getTime()).toBe(DIGEST_DUE);
       expect(run.preparedAt).not.toBeNull();
-      // The wire text is exactly the frozen payload, footer included.
+      // The wire text is exactly the frozen payload, with its bold.
       expect(String(call.body.text)).toBe(run.payload);
+      expect(call.body.entities).toEqual(content.digestEntities(run.payload!));
       expect(run.payload).toContain("Disco casi lleno");
-      const link = new URL(run.payload!.split("\n").at(-1)!);
+      const [[button]] = (
+        call.body.reply_markup as {
+          inline_keyboard: Array<Array<{ url: string }>>;
+        }
+      ).inline_keyboard;
+      const link = new URL(button.url);
       expect(link.origin).toBe(BETTER_AUTH_URL);
       expect(link.searchParams.get("view")).toBe("alerts");
 
@@ -2566,12 +2547,6 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
       });
       expect(result).toMatchObject({ action: "sent", date: "2026-11-26" });
       expect(provider.calls).toHaveLength(1);
-      // The message names the civil date of the run, not the next day the
-      // prepare instant happens to fall on.
-      expect(String(provider.calls[0].body.text)).toContain(
-        "Resumen diario · 2026-11-26",
-      );
-      expect(String(provider.calls[0].body.text)).not.toContain("2026-11-27");
       const run = await digestRun();
       expect(run.targetAt.getTime()).toBe(
         Date.parse("2026-11-26T22:30:00.000Z"),
@@ -2672,26 +2647,18 @@ describe.skipIf(!baseUrl)("notification dispatch", () => {
         day("2026-11-24", "2026-11-23", "sent"),
         day("2026-11-25", "2026-11-24", status),
       ]);
-    // Opened and closed inside the period of the 25th.
-    await digestEpisode({ key: "disk", at: Date.parse("2026-11-24T12:00:00.000Z") });
-    await resolveEpisode("disk", Date.parse("2026-11-24T13:00:00.000Z"));
     const owner = await lockOwner();
-    const provider = fakeProvider();
     try {
-      await digest.runDigestOnce({
+      await digest.prepareDigestRuns({
         client: owner,
         config: digestConfig(),
         now: () => DIGEST_TARGET + 60_000,
-        fetchImpl: provider.transport,
       });
       const [run] = await db
         .select()
         .from(tables.digestRuns)
         .where(eq(tables.digestRuns.date, DIGEST_DAY));
       expect(run.periodStartAt.toISOString()).toBe(start);
-      const covered = start.startsWith("2026-11-24");
-      expect(run.status).toBe(covered ? "sent" : "empty");
-      expect(provider.calls).toHaveLength(covered ? 1 : 0);
     } finally {
       await safeEnd(owner);
     }

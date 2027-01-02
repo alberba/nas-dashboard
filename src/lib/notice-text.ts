@@ -54,6 +54,11 @@ export function spanText(ms: number): string {
   return hours % 24 ? `${days} d ${hours % 24} h` : `${days} d`;
 }
 
+/** `CPU elevada en NAS-HOME` under a heading that already names the host. */
+export function titleWithoutHost(title: string, host: string): string {
+  return title.replace(` en ${host}`, "");
+}
+
 /**
  * The title without the host it repeats: the notice already starts with it.
  * Titles that are a sentence about the host, and those of a person's report,
@@ -66,7 +71,7 @@ export function headlineOf(
   const { key, title } = incident;
   if (key.startsWith(SEERR_ISSUE_PREFIX) || title.startsWith(`${host} `))
     return title;
-  return `${host}${SEPARATOR}${title.replace(` en ${host}`, "")}`;
+  return `${host}${SEPARATOR}${titleWithoutHost(title, host)}`;
 }
 
 /** What closing the episode means, for the conditions where it is certain. */

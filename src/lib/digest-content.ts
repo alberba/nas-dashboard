@@ -1,17 +1,18 @@
 import type { Client } from "pg";
 import { routeHref } from "../components/views/routes";
 import { madridClock } from "./madrid-day";
-import { TELEGRAM_TEXT_LIMIT, telegramText } from "./telegram";
+import { diskVolumes } from "./incident-why";
+import { titleWithoutHost } from "./notice-text";
+import { TELEGRAM_TEXT_LIMIT, type TelegramEntity } from "./telegram";
+import type { Metrics } from "./types";
 
 /**
  * Daily digest snapshot composition.
  *
  * The content is frozen inside the transaction that prepares the row: retries
  * reuse those exact bytes instead of rendering a moving picture of the hub.
- * One PostgreSQL statement reads the cohorts, the counters and the bounded
- * detail rows, so every part of the message describes the same instant. Only
- * configured hosts contribute, the durable opening disposition decides what is
- * listed and the aggregate never writes a delivery result on an episode.
+ * Only configured hosts contribute and the durable opening disposition decides
+ * what is listed.
  */
 
 /** Detail rows materialised before the rest is folded into `+N`. */
@@ -19,29 +20,14 @@ export const DIGEST_DETAIL_LIMIT = 40;
 /** Conservative ceiling for the identifying fields of one line. */
 const HOST_LIMIT = 40;
 const TITLE_LIMIT = 120;
-const SEVERITY_LIMIT = 16;
-
-export type DigestCounts = {
-  /** Digest episodes open at the snapshot instant. */
-  openNow: number;
-  /** New episodes of the period with a visible disposition. */
-  newInPeriod: number;
-  /** New episodes that are still open at the snapshot instant. */
-  newOpen: number;
-  /** New episodes that were already closed at the snapshot instant. */
-  newClosed: number;
-  /** Distinct episodes with an opening or escalada crítica in the period. */
-  critical: number;
-  /** Episodes of the period closed with a digest or individual disposition. */
-  resolved: number;
-};
 
 export type DigestDetail = {
   id: number;
   hostId: string;
+  key: string;
   title: string;
   severity: string;
-  /** Instant used only for a stable order; already bounded by the query. */
+  /** Opening instant in epoch milliseconds: orders the lines and dates them. */
   at: number;
   /** True when the operator acknowledged the episode by any channel. */
   acknowledged?: boolean;
@@ -49,64 +35,40 @@ export type DigestDetail = {
   snoozeUntil?: number | null;
 };
 
-export type DigestAggregate = {
-  hostId: string;
-  count: number;
-};
-
-export type DigestSnapshot = {
-  /** Plain text ready for the Telegram client; never empty. */
-  text: string;
-  /** Distinct episodes represented by an explicit or aggregated line. */
-  entries: number;
-  /** Distinct episodes without a line; the `+N` figure. */
-  omitted: number;
-  /** Episodes with an explicit line, in message order. */
-  listed: number[];
-  /** Exact totals the sections and the footer describe. */
-  counts: DigestCounts;
+export type DigestSnapshot = DigestRendered & {
+  /** Digest episodes open at the snapshot instant. */
+  openNow: number;
 };
 
 export type DigestSnapshotInput = {
   /** Session of the transaction that prepares the run. */
   client: Client;
-  /** Hosts the runtime configuration actually knows. */
-  hostIds: readonly string[];
-  /** Optional display names by configured host id. */
-  hostNames?: Readonly<Record<string, string>>;
-  /**
-   * Civil date the run belongs to, `YYYY-MM-DD`. It names the title, so a
-   * delivery that lands after midnight still labels its own day instead of the
-   * next one: the recovery window exists precisely for that crossing.
-   */
-  date: string;
-  /** Previous target: start of the period folded by the sections. */
-  periodStart: Date;
-  /** Current target: exclusive end of that period. */
-  periodEnd: Date;
+  /** Hosts the runtime configuration actually knows, in display order. */
+  hosts: readonly DigestHost[];
   /** Instant the snapshot was taken. */
   snapshotAt: Date;
-  /** Absolute, token-free URL to Avisos already validated by the caller. */
-  alertsUrl: string;
 };
 
+export type DigestHost = { id: string; name: string };
+
 export type DigestRenderInput = {
-  /** Civil date shown in the title, `YYYY-MM-DD`. */
-  date: string;
-  counts: DigestCounts;
+  openNow: number;
   details: readonly DigestDetail[];
-  aggregates: readonly DigestAggregate[];
-  hostNames?: Readonly<Record<string, string>>;
-  alertsUrl: string;
+  hosts: readonly DigestHost[];
+  /** Latest reading of each host, for the share of its volumes. */
+  metrics?: ReadonlyMap<string, Metrics>;
+  snapshotAt: Date;
   /** UTF-16 ceiling; the provider limit unless a test exercises a narrow one. */
   limit?: number;
 };
 
 export type DigestRendered = {
+  /** Plain text ready for the Telegram client; never empty. */
   text: string;
-  entries: number;
-  omitted: number;
+  /** Episodes with a line, in message order. */
   listed: number[];
+  /** Episodes without a line; the `+N` figure. */
+  omitted: number;
 };
 
 /**
@@ -137,178 +99,127 @@ function field(value: string, limit: number): string {
   return clip(clean(value), limit);
 }
 
-function hostLabel(
-  hostId: string,
-  names?: Readonly<Record<string, string>>,
-): string {
-  const name = names?.[hostId];
-  return field(name && name.trim() ? name : hostId, HOST_LIMIT);
-}
+const DAY_MS = 86_400_000;
+const WARNING_MARK = "🟡";
+const CRITICAL_MARK = "🔴";
 
-function detailLine(detail: DigestDetail, names?: Readonly<Record<string, string>>): string {
-  // The operator state is a label at the end of the line, never a second row:
-  // acknowledging or silencing does not change what the episode is (D-04).
-  const labels: string[] = [];
-  if (detail.acknowledged) labels.push("Reconocida");
+/** One episode: what is wrong, its figure, its age and what was done about it. */
+function detailLine(
+  detail: DigestDetail,
+  host: string,
+  input: DigestRenderInput,
+): string {
+  // Only the share of a volume moves slowly enough to still be true when read.
+  const metrics = input.metrics?.get(detail.hostId);
+  const volume = metrics && diskVolumes(metrics).get(detail.key);
+  const parts = [
+    volume
+      ? `${field(volume.name, TITLE_LIMIT)} al ${Math.round(volume.share)} %`
+      : field(titleWithoutHost(detail.title, host), TITLE_LIMIT),
+  ];
+  const days = Math.floor((input.snapshotAt.getTime() - detail.at) / DAY_MS);
+  if (days > 0) parts.push(`desde hace ${days} ${days === 1 ? "día" : "días"}`);
+  // Acknowledging or silencing does not change what the episode is (D-04).
+  if (detail.acknowledged) parts.push("Visto");
   if (typeof detail.snoozeUntil === "number")
-    labels.push(`Silenciada hasta ${madridClock(detail.snoozeUntil)}`);
-  const suffix = labels.length ? ` · ${labels.join(" · ")}` : "";
-  return `· ${hostLabel(detail.hostId, names)} · ${field(detail.severity, SEVERITY_LIMIT)} · ${field(detail.title, TITLE_LIMIT)}${suffix}`;
-}
-
-function aggregateLine(
-  aggregate: DigestAggregate,
-  names?: Readonly<Record<string, string>>,
-): string {
-  const noun = aggregate.count === 1 ? "anterior" : "anteriores";
-  return `· ${hostLabel(aggregate.hostId, names)} · ${aggregate.count} ${noun}`;
-}
-
-function plural(count: number, singular: string, pluralForm: string): string {
-  return `${count} ${count === 1 ? singular : pluralForm}`;
-}
-
-/** Counter line of the footer: observed activity, never a delivery claim. */
-export function digestCountersLine(counts: DigestCounts): string {
-  return `Actividad observada · ${plural(counts.critical, "crítica", "críticas")} · ${plural(counts.resolved, "resuelta", "resueltas")}`;
-}
-
-/** New-episodes line; null when the period observed no visible episode. */
-export function digestNewLine(counts: DigestCounts): string | null {
-  if (counts.newInPeriod === 0) return null;
-  const open = plural(counts.newOpen, "abierta", "abiertas");
-  const closed = plural(counts.newClosed, "cerrada", "cerradas");
-  return `Nuevas en el periodo (${counts.newInPeriod}) · ${open} · ${closed}`;
-}
-
-type RenderLine = {
-  text: string;
-  weight: number;
-  ids: number[];
-};
-
-function compose(
-  input: Pick<DigestRenderInput, "date" | "counts" | "alertsUrl">,
-  lines: readonly RenderLine[],
-  omitted: number,
-): string {
-  const parts = [`Resumen diario · ${input.date}`];
-  if (input.counts.openNow > 0) {
-    parts.push("", `Abiertas ahora (${input.counts.openNow})`);
-    for (const line of lines) parts.push(line.text);
-    if (omitted > 0) parts.push(`+${omitted} más`);
-  }
-  const newLine = digestNewLine(input.counts);
-  if (newLine) parts.push("", newLine);
-  parts.push("", digestCountersLine(input.counts), "", input.alertsUrl);
-  return parts.join("\n");
+    parts.push(`Silenciado hasta ${madridClock(detail.snoozeUntil)}`);
+  const mark = detail.severity === "critical" ? CRITICAL_MARK : WARNING_MARK;
+  return `${mark} ${parts.join(" · ")}`;
 }
 
 /**
- * Renders the sections of one snapshot. Lines are dropped from the end until
- * the exact `+N` fits, so the footer, the counters and the authenticated link
- * always survive. An aggregated host row represents its whole group while it
- * stays; once dropped, the whole group joins the omitted figure.
+ * Renders what is pending, grouped by server. Lines are dropped from the end
+ * until the exact `+N` fits, so the message never hides that there is more.
  */
 export function renderDigestSnapshot(input: DigestRenderInput): DigestRendered {
   const limit = input.limit ?? TELEGRAM_TEXT_LIMIT;
-  const explicit: RenderLine[] = [...input.details]
-    .sort((left, right) => left.at - right.at || left.id - right.id)
-    .map((detail) => ({
-      text: detailLine(detail, input.hostNames),
-      weight: 1,
-      ids: [detail.id],
-    }));
-  const aggregates: RenderLine[] = [...input.aggregates]
-    .filter((aggregate) => aggregate.count > 0)
-    .sort((left, right) => (left.hostId < right.hostId ? -1 : left.hostId > right.hostId ? 1 : 0))
-    .map((aggregate) => ({
-      text: aggregateLine(aggregate, input.hostNames),
-      weight: aggregate.count,
-      ids: [],
-    }));
-  const candidates = [...explicit, ...aggregates];
+  const groups = input.hosts.map(({ id, name }) => {
+    const host = field(name.trim() ? name : id, HOST_LIMIT);
+    return input.details
+      .filter((detail) => detail.hostId === id)
+      .sort((left, right) => left.at - right.at || left.id - right.id)
+      .map((detail) => ({
+        id: detail.id,
+        host,
+        hostId: id,
+        text: detailLine(detail, host, input),
+      }));
+  });
+  const candidates = groups.flat();
+  const title = `☀️ ${input.openNow} ${input.openNow === 1 ? "cosa pendiente" : "cosas pendientes"}`;
 
-  let kept = candidates.length;
-  let text = "";
-  for (;;) {
+  for (let kept = candidates.length; ; kept -= 1) {
     const lines = candidates.slice(0, kept);
-    const entries = lines.reduce((total, line) => total + line.weight, 0);
-    // Every candidate that is not kept is unrepresented: the rows the bounded
-    // query never materialised fall in the same figure by construction.
-    const omitted = Math.max(0, input.counts.openNow - entries);
-    text = compose(input, lines, omitted);
-    if (text.length <= limit) break;
-    if (kept === 0) {
-      // Only a pathological link or title reaches this: keep the provider
-      // bound even though the footer may then be cut.
-      text = telegramText(text);
-      break;
-    }
-    kept -= 1;
+    // The rows the bounded query never read fall in the same figure.
+    const omitted = Math.max(0, input.openNow - kept);
+    const parts = [title];
+    lines.forEach((line, index) => {
+      if (line.hostId !== lines[index - 1]?.hostId) parts.push("", line.host);
+      parts.push(line.text);
+    });
+    if (omitted > 0) parts.push("", `+${omitted} más`);
+    const text = parts.join("\n");
+    if (text.length <= limit || kept === 0)
+      return { text, listed: lines.map((line) => line.id), omitted };
   }
+}
 
-  const lines = candidates.slice(0, kept);
-  const entries = lines.reduce((total, line) => total + line.weight, 0);
-  return {
-    text,
-    entries,
-    omitted: Math.max(0, input.counts.openNow - entries),
-    listed: lines.flatMap((line) => line.ids),
-  };
+/**
+ * Bold of a frozen digest: its title and the name of each server, which are the
+ * first line and the ones after a blank. Only the text is stored, so the spans
+ * are read back from it.
+ */
+export function digestEntities(text: string): TelegramEntity[] {
+  const entities: TelegramEntity[] = [];
+  let offset = 0;
+  let heading = true;
+  for (const line of text.split("\n")) {
+    if (heading && line && !line.startsWith("+"))
+      entities.push({ type: "bold", offset, length: line.length });
+    heading = line === "";
+    offset += line.length + 1;
+  }
+  return entities;
 }
 
 type DigestQueryRow = {
-  totals: Omit<DigestCounts, "critical">;
-  critical: number;
+  openNow: number;
   detail: DigestDetail[];
-  aggregated: DigestAggregate[];
 };
 
 /**
- * Cohorts, counters and bounded detail rows from one statement.
+ * What is open and nobody was told about one by one, from one statement.
  *
- * `temperature` episodes never contribute, in any cohort or counter: they are
- * immediate criticals notified at the moment, and the NVMe sensor that drives
- * them idles just below the threshold, so its brief excursions would otherwise
- * make almost every digest non-empty with activity that needs no summary.
+ * `temperature` episodes never contribute: they are immediate criticals notified
+ * at the moment.
  *
- * The detail set follows the durable opening disposition, not today's policy:
+ * The set follows the durable opening disposition, not today's policy:
  * `incident-open` recorded as `channel=digest`, `status=suppressed` and
  * `reason=digest_pending`, or an opening or escalation a live silence withheld
  * (`status=suppressed`, `reason=snoozed`). D-01 keeps the latter visible: the
  * digest is the safety net when the individual notice never left. A later
  * escalada rewrites that row, so an episode that became an individual notice
- * stops being a digest line. Legacy, silent and individually delivered
- * episodes never become details.
+ * stops being a digest line.
  *
  * The incident timestamps are stored by Drizzle as UTC wall-clock values, so
- * every comparison normalises them with `AT TIME ZONE 'UTC'` before applying
- * the instant range: the period keeps meaning instants across a DST change.
- * `acknowledgedAt` and the silence deadline are already `timestamptz`, so they
- * are compared as instants and never normalised.
+ * every comparison normalises them with `AT TIME ZONE 'UTC'`. The silence
+ * deadline is already `timestamptz` and is compared as an instant.
  */
 async function readSnapshot(
   input: DigestSnapshotInput,
 ): Promise<DigestQueryRow> {
   const { rows } = await input.client.query<DigestQueryRow>(
-    `WITH watched AS MATERIALIZED (
+    `WITH pending AS MATERIALIZED (
        SELECT i.id,
               i."hostId" AS "hostId",
               i.key,
               i.title,
               i.severity,
-              i.at,
-              i."resolvedAt" AS "resolvedAt",
-              i.origin,
-              i."closedBy" AS "closedBy",
-              i."acknowledgedAt" AS "acknowledgedAt",
-              opening.channel AS "openChannel",
-              opening.status AS "openStatus",
-              opening.reason AS "openReason",
-              silence.until AS "snoozeUntil"
+              (extract(epoch FROM (i.at AT TIME ZONE 'UTC')) * 1000)::double precision AS at,
+              (i."acknowledgedAt" IS NOT NULL) AS acknowledged,
+              (extract(epoch FROM silence.until) * 1000)::double precision AS "snoozeUntil"
          FROM incidents i
-         LEFT JOIN LATERAL (
+         JOIN LATERAL (
            SELECT o.channel, o.status, o.result->>'reason' AS reason
              FROM notification_outbox o
             WHERE o."incidentId" = i.id AND o.kind = 'incident-open'
@@ -320,79 +231,26 @@ async function readSnapshot(
              FROM incident_snoozes s
             WHERE s."hostId" = i."hostId"
               AND s.key = i.key
-              AND s.until > $4::timestamptz
+              AND s.until > $2::timestamptz
             LIMIT 1
          ) silence ON true
-        WHERE i."hostId" = ANY($3::text[])
-     ),
-     flagged AS MATERIALIZED (
-       SELECT w.*,
-              (w."resolvedAt" IS NULL
-                OR w."resolvedAt" AT TIME ZONE 'UTC' > $4::timestamptz) AS "openNow",
-              (w.at AT TIME ZONE 'UTC' >= $1::timestamptz
-                AND w.at AT TIME ZONE 'UTC' < $2::timestamptz) AS "newInPeriod",
-              (w.origin <> 'legacy'
-                AND w."openChannel" IN ('digest', 'telegram', 'push')
-                AND w.key <> 'temperature') AS visible,
-              (w.key <> 'temperature'
-               AND ((w."openChannel" = 'digest'
-                AND w."openStatus" = 'suppressed'
-                AND w."openReason" = 'digest_pending')
-               OR (w."openStatus" = 'suppressed'
-                   AND w."openReason" = 'snoozed'))) AS "digestOpen"
-         FROM watched w
-     ),
-     totals AS (
-       SELECT count(*) FILTER (WHERE "openNow" AND "digestOpen")::int AS "openNow",
-              count(*) FILTER (WHERE "newInPeriod" AND visible)::int AS "newInPeriod",
-              count(*) FILTER (WHERE "newInPeriod" AND visible AND "openNow")::int AS "newOpen",
-              count(*) FILTER (WHERE "newInPeriod" AND visible AND NOT "openNow")::int AS "newClosed",
-              count(*) FILTER (WHERE "resolvedAt" AT TIME ZONE 'UTC' >= $1::timestamptz
-                                 AND "resolvedAt" AT TIME ZONE 'UTC' < $2::timestamptz
-                                 AND visible
-                                 AND "closedBy" IS DISTINCT FROM 'migration-dedup')::int AS resolved
-         FROM flagged
+        WHERE i."hostId" = ANY($1::text[])
+          AND (i."resolvedAt" IS NULL
+            OR i."resolvedAt" AT TIME ZONE 'UTC' > $2::timestamptz)
+          AND i.key <> 'temperature'
+          AND opening.status = 'suppressed'
+          AND (opening.reason = 'snoozed'
+            OR (opening.channel = 'digest' AND opening.reason = 'digest_pending'))
      ),
      detail AS (
-       SELECT f.id,
-              f."hostId" AS "hostId",
-              f.title,
-              f.severity,
-              (extract(epoch FROM (f.at AT TIME ZONE 'UTC')) * 1000)::double precision AS at,
-              (f."acknowledgedAt" IS NOT NULL) AS acknowledged,
-              (extract(epoch FROM f."snoozeUntil") * 1000)::double precision AS "snoozeUntil"
-         FROM flagged f
-        WHERE f."openNow" AND f."digestOpen"
-          AND f.at AT TIME ZONE 'UTC' >= $1::timestamptz
-        ORDER BY f.at ASC, f.id ASC
-        LIMIT $5
-     ),
-     aggregated AS (
-       SELECT f."hostId" AS "hostId", count(*)::int AS count
-         FROM flagged f
-        WHERE f."openNow" AND f."digestOpen"
-          AND f.at AT TIME ZONE 'UTC' < $1::timestamptz
-        GROUP BY f."hostId"
-     ),
-     critical AS (
-       SELECT count(DISTINCT e."incidentId")::int AS critical
-         FROM incident_events e
-         JOIN flagged f ON f.id = e."incidentId"
-        WHERE e.kind IN ('opened', 'severity')
-          AND f.key <> 'temperature'
-          AND e.severity = 'critical'
-          AND e.at AT TIME ZONE 'UTC' >= $1::timestamptz
-          AND e.at AT TIME ZONE 'UTC' < $2::timestamptz
+       SELECT * FROM pending
+        ORDER BY array_position($1::text[], "hostId"), at, id
+        LIMIT $3
      )
-     SELECT to_json(t) AS totals,
-            (SELECT critical FROM critical) AS critical,
-            COALESCE((SELECT json_agg(d ORDER BY d.at, d.id) FROM detail d), '[]'::json) AS detail,
-            COALESCE((SELECT json_agg(a ORDER BY a."hostId") FROM aggregated a), '[]'::json) AS aggregated
-       FROM totals t`,
+     SELECT (SELECT count(*)::int FROM pending) AS "openNow",
+            COALESCE((SELECT json_agg(d) FROM detail d), '[]'::json) AS detail`,
     [
-      input.periodStart,
-      input.periodEnd,
-      [...input.hostIds],
+      input.hosts.map((host) => host.id),
       input.snapshotAt,
       DIGEST_DETAIL_LIMIT,
     ],
@@ -400,34 +258,48 @@ async function readSnapshot(
   return rows[0];
 }
 
+/** Older readings than this say nothing about the volume now. */
+const READING_MAX_AGE_MS = 3_600_000;
+
+async function latestMetrics(
+  input: DigestSnapshotInput,
+): Promise<Map<string, Metrics>> {
+  const { rows } = await input.client.query<{ hostId: string; data: Metrics }>(
+    `SELECT h.id AS "hostId", s.data
+       FROM unnest($1::text[]) AS h(id)
+       JOIN LATERAL (
+         SELECT data FROM samples
+          WHERE "hostId" = h.id
+            AND at AT TIME ZONE 'UTC' > $2::timestamptz
+          ORDER BY at DESC
+          LIMIT 1
+       ) s ON true`,
+    [
+      input.hosts.map((host) => host.id),
+      new Date(input.snapshotAt.getTime() - READING_MAX_AGE_MS),
+    ],
+  );
+  return new Map(rows.map((row) => [row.hostId, row.data]));
+}
+
 /**
- * Renders the daily snapshot, or returns null when the cut has no content: an
- * empty day is a terminal state, never a message. A footer with observed
- * activity is content even when no episode deserves a detailed line.
+ * Renders the daily snapshot, or returns null when nothing is pending: a day
+ * with nothing to do is a terminal state, never a message.
  */
 export async function buildDigestSnapshot(
   input: DigestSnapshotInput,
 ): Promise<DigestSnapshot | null> {
-  if (input.hostIds.length === 0) return null;
-  const row = await readSnapshot(input);
-  const counts: DigestCounts = { ...row.totals, critical: row.critical };
-  if (
-    counts.openNow === 0 &&
-    counts.newInPeriod === 0 &&
-    counts.critical === 0 &&
-    counts.resolved === 0
-  )
-    return null;
-
+  if (input.hosts.length === 0) return null;
+  const { openNow, detail } = await readSnapshot(input);
+  if (openNow === 0) return null;
   const rendered = renderDigestSnapshot({
-    date: input.date,
-    counts,
-    details: row.detail,
-    aggregates: row.aggregated,
-    hostNames: input.hostNames,
-    alertsUrl: input.alertsUrl,
+    openNow,
+    details: detail,
+    hosts: input.hosts,
+    metrics: await latestMetrics(input),
+    snapshotAt: input.snapshotAt,
   });
-  return { ...rendered, counts };
+  return { ...rendered, openNow };
 }
 
 /**
