@@ -10,14 +10,27 @@ inputs:
 runs:
   using: composite
   steps:
+    # One entry for everything that is downloaded: each one costs about 2 s before
+    # it starts.
+    - id: tools
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.bun/bin
+          ${{ inputs.database == 'true' && '~/postgres' || '' }}
+          ${{ inputs.browser == 'true' && '~/.cache/ms-playwright' || '' }}
+        key: test-tools-${{ inputs.database }}-${{ inputs.browser }}-${{ hashFiles('package.json', 'bun.lock', '.github/postgres.sh') }}
     # bun installs and runs the scripts; Node runs the code.
-    - uses: oven-sh/setup-bun@v2
+    - if: steps.tools.outputs.cache-hit != 'true'
+      uses: oven-sh/setup-bun@v2
       with:
         bun-version-file: package.json
+        no-cache: true
     # The runner image already carries Node 26; setup-node would take 4 s to say so.
     - id: node
       shell: bash
       run: |
+        echo "$HOME/.bun/bin" >>"$GITHUB_PATH"
         bin=$(ls -d "$RUNNER_TOOL_CACHE"/node/26.*/x64/bin 2>/dev/null | sort -V | tail -n 1)
         if [ -n "$bin" ]; then echo "$bin" >>"$GITHUB_PATH"; else echo "missing=true" >>"$GITHUB_OUTPUT"; fi
     - if: steps.node.outputs.missing == 'true'
@@ -25,17 +38,6 @@ runs:
       with:
         node-version: 26
         package-manager-cache: false
-    - shell: bash
-      run: bun install --frozen-lockfile
-    # One entry for PostgreSQL and the browser: each one costs about 2 s before it starts to download.
-    - if: inputs.database == 'true'
-      id: tools
-      uses: actions/cache@v6
-      with:
-        path: |
-          ~/postgres
-          ${{ inputs.browser == 'true' && '~/.cache/ms-playwright' || '' }}
-        key: test-tools-${{ inputs.browser }}-${{ hashFiles('.github/postgres.sh', 'node_modules/.bun/playwright-core*/node_modules/playwright-core/browsers.json') }}
     - if: inputs.database == 'true'
       shell: bash
       env:
@@ -43,3 +45,5 @@ runs:
       run: |
         [ "$CACHED" = true ] || .github/postgres.sh fetch ~/postgres
         .github/postgres.sh start ~/postgres
+    - shell: bash
+      run: bun install --frozen-lockfile
